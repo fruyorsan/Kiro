@@ -47,6 +47,28 @@ Follow-up, only if they reply, never as a second cold message:
 >
 > İşinize yararsa kullanın, hiçbir şart yok.
 
+## Cold DM with the link in it
+
+The message without a link is the one that survives the spam filter, so use it
+when the account matters. When the link has to be in the first message anyway,
+put it on its own line at the end, as plain text with no `https://`: Instagram
+links a bare `github.com/...` by itself, and a message that is mostly text with
+one line of address reads less like an advert than a message built around a URL.
+
+> hey — your "this app changed my desktop forever" reel is the best format in
+> this niche.
+>
+> i built a free open-source Windows shell: notch + dock instead of the taskbar,
+> four seasonal themes, AI in the notch, and it hides itself when a game goes
+> fullscreen. GPLv3, no telemetry, no account.
+>
+> 28-second vertical clip ready to post, no credit needed. github.com/fruyorsan/Kiro
+>
+> want it? say the word and i'll send the file.
+
+The last line is the point of the message. It asks for a one-word reply, which is
+the only thing a cold DM can realistically get.
+
 ## X / Twitter
 
 > I replaced the Windows taskbar with a notch.
