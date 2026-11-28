@@ -122,3 +122,50 @@ local files.
      that signing is being set up
 6. Update the antivirus section of `README.md` and the VirusTotal block, as noted
    at the end of [SIGNING.md](SIGNING.md).
+
+## Result: declined, 28 November 2026
+
+The Foundation declined the application. The reply said the program is meant for
+projects that already have a level of public trust and visibility, and that it
+looks for community adoption (stars, forks, contributors), external articles,
+independent references or discussion (Reddit, Stack Overflow, YouTube) and
+corporate backing. Kiro had none of those at three weeks old, so the application
+was declined on visibility, not on quality — the reply says so explicitly and
+invites another application once the project is better known.
+
+The rejection is also the clearest specification of what to build next, because
+it lists the signals that count. Reapply when most of these are true:
+
+| Signal | Target | Where it comes from |
+| --- | --- | --- |
+| Stars | 150+ | a launch post that lands, not a slow trickle |
+| Forks | 10+ | people running their own builds |
+| Outside contributors | 3+ merged PRs from other accounts | good-first-issue labels, the AI agent docs |
+| External writing | 2+ independent articles or videos | a press kit in `PRESS.md` makes this cheap |
+| Discussion | a Reddit or HN thread with real comments | r/desktopmods, Show HN |
+| Distribution | `winget install fruyorsan.Kiro` works | the open winget PR |
+| Install base | 2,000+ Windows downloads | follows from the above |
+
+Do not reapply on a schedule; reapply when the table is mostly filled. A second
+rejection with the same numbers wastes the strongest argument available, which is
+that the project grew after being told what it lacked.
+
+## Alternative: buy a certificate
+
+The paid SignPath subscription is sold through a demo call and is priced for
+companies, so it is not an option here. The cheaper route is a code-signing
+certificate bought directly:
+
+- **Certum Open Source Code Signing**, about €69 including the card and reader.
+  The certificate is issued to a natural person with the `Open Source Developer`
+  prefix, is trusted by SmartScreen, and removes the "unknown publisher" prompt.
+  It lives on a hardware card, so signing happens on the maintainer's machine
+  rather than in GitHub Actions, and the SmartScreen reputation starts from zero
+  on a new certificate — the warning fades with downloads, it does not vanish on
+  day one.
+- **Azure Trusted Signing** is cheaper still but requires a verifiable business
+  history, which an individual maintainer does not have.
+
+Neither route is required to keep shipping. Unsigned builds cost conversions, not
+users: the download page says plainly that the installers are unsigned and links
+the checksums, which is the honest version of the same trade-off.
