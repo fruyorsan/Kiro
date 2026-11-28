@@ -16,6 +16,7 @@ level and boosts the game instead of competing with it.
 
 [![Download for Windows](https://img.shields.io/github/v/release/fruyorsan/Kiro?style=for-the-badge&label=Download%20for%20Windows&color=0078D4&labelColor=0078D4&logo=windows&logoColor=white)](https://github.com/fruyorsan/Kiro/releases/latest)
 [![Download for Linux](https://img.shields.io/github/v/release/fruyorsan/Kiro?style=for-the-badge&label=Download%20for%20Linux&color=FCC624&labelColor=333333&logo=linux&logoColor=white)](https://github.com/fruyorsan/Kiro/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/fruyorsan/Kiro/total?style=for-the-badge&label=Downloads&color=6E7681&labelColor=2D333B&logo=github&logoColor=white)](https://github.com/fruyorsan/Kiro/releases)
 
 <br />
 
