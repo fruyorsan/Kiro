@@ -382,12 +382,29 @@ feature ships to everyone, sponsored or not.
 If you would rather help without money, a star, a bug report and a screenshot of
 your setup help just as much.
 
+## Forks
+
+Fork Kiro, change it, ship it. The GPLv3 allows all of that, including selling
+your fork — there is no way to prevent it and this project does not try.
+
+Two things are not part of the code licence: the name and the logo. A fork ships
+under its own name and its own icon, and the mascot stays here. That is what
+[TRADEMARK.md](TRADEMARK.md) is for, and it applies to forks that are sold as
+much as to ones that are free.
+
+There is no paid edition of Kiro and no plan to make one. Every feature ships to
+everyone in the GPLv3 build. The [commercial licence](COMMERCIAL.md) is not a
+different product: it exists for the cases the GPLv3 cannot serve, such as
+embedding Kiro's code in something closed source, or shipping it under a venue's
+own brand.
+
+If you fork it and it turns out well, open an issue and say so — a good fork is
+worth linking from here.
+
 ## License
 
 Kiro is open source under the [GPLv3](LICENSE). Third-party notices are listed in
-[NOTICE.md](NOTICE.md). The Kiro name, logo and mascot are covered by the
-[trademark policy](TRADEMARK.md) — fork the code freely, but ship your fork under
-its own name.
+[NOTICE.md](NOTICE.md).
 
 Using Kiro in a closed-source product, or shipping it under your own brand, needs
 a [commercial or OEM licence](COMMERCIAL.md).
