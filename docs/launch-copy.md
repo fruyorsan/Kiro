@@ -15,18 +15,32 @@ Rules that matter more than the wording:
 
 ## Cold DM, English
 
-> Hey — the [specific video] you posted is great.
+The one that works best is the one that sounds like a person, not a launch. Three
+things make the difference: a first line that could only have been sent to that
+account, a reason the thing exists (a small frustration, not a feature list), and
+no ask beyond a reply. Nothing about growth, reach or collaboration.
+
+> hey — your Windows 11 redesign reels are genuinely good; they are the reason i
+> follow you.
 >
-> I build Kiro, a free open-source Windows shell: dynamic-island notch, dock,
-> seasonal themes, AI in the notch, and a game layer that steps aside for
-> fullscreen play.
+> a few weeks ago my taskbar was eating frames in games, so i built a replacement.
+> it became a free open-source Windows shell: notch + dock instead of the taskbar,
+> four seasonal themes, AI in the notch, and it steps aside when a game goes
+> fullscreen. no telemetry, no account, nothing to buy.
 >
-> 10-second clip you can use as-is: [link]
+> i am not asking you to sell anything. i made a 28-second vertical clip and
+> thought you would enjoy it — use it, cut it, or ignore it, all fine.
 >
-> Repo: github.com/fruyorsan/Kiro
+> github.com/fruyorsan/Kiro
 >
-> If it fits your feed, take it — no strings. Either way, thanks for the desktop
-> content.
+> if it is useful, say the word and i will send the file. either way, thanks for
+> the desktop content — it is what made me want to build this.
+
+Why this shape and not the shorter one: the shorter version reads like a press
+release. "i am not asking you to sell anything" is the sentence that earns the
+rest of the message, because it answers the question every creator asks before
+reading a DM from a stranger — what does this cost me. The last sentence gives
+the message a reason to exist beyond the link.
 
 Follow-up, only if they reply, never as a second cold message:
 
