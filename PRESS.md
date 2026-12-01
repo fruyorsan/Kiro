@@ -10,7 +10,7 @@ seasonal themes, AI in the notch, and a game layer that steps aside.
 ## Three lines
 
 Kiro replaces the Windows taskbar with a notch and a dock. It is themed rather
-than skinned — four surface styles and four seasonal effects — and Claude,
+than skinned — four surface styles and twelve seasonal themes — and Claude,
 ChatGPT and Gemini answer inside the notch. When a game goes fullscreen,
 everything hides at the OS level so the game keeps its direct-to-screen flip.
 
@@ -20,7 +20,7 @@ Kiro is a desktop shell for Windows 10 and 11, written in Rust with Tauri. The
 taskbar is replaced by two pieces of furniture: a spring-animated notch holding
 music, system controls, a calendar, notes and a file shelf, and a dock that
 mirrors the apps the user actually runs. Appearance is first-class — solid,
-frosted or liquid glass, a Material You palette, four seasonal effects and a
+frosted or liquid glass, a Material You palette, twelve seasonal themes and a
 custom mascot. AI lives in the notch, including a coding agent that reports its
 state there. A performance layer raises the game's priority, mutes toasts and
 hides Kiro's windows when a fullscreen game starts, then reverts everything on

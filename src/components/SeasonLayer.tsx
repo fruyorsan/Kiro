@@ -1944,7 +1944,6 @@ export function SeasonLayer({
   const snowmanRefs = useRef<(HTMLSpanElement | null)[]>([]);
   const petRef = useRef<HTMLSpanElement | null>(null);
   const petEmoteRef = useRef<HTMLSpanElement | null>(null);
-  const petFollowingRef = useRef(false);
   const popRefs = useRef<(HTMLSpanElement | null)[]>([]);
   const simRef = useRef<{
     bins: Float32Array;
@@ -2329,31 +2328,6 @@ export function SeasonLayer({
       unlistenAck?.();
     };
   }, [petAllowedOnSurface, petSettings.surface, effectivePetSeason, surfaceId, effectivePaused]);
-
-  useEffect(() => {
-    let alive = true;
-    let unlistenFollow: (() => void) | undefined;
-    listen<boolean>("kiro-pet-follow-state", (event) => {
-      if (!alive) return;
-      const following = Boolean(event.payload);
-      petFollowingRef.current = following;
-      if (!following) {
-        const cr = simRef.current.crab;
-        cr.hopVy = -115;
-        cr.hopY = -2;
-        cr.mood = "happy";
-        cr.moodTimer = 1.2;
-      }
-    }).then((fn) => {
-      if (!alive) fn();
-      else unlistenFollow = fn;
-    }).catch(() => {});
-
-    return () => {
-      alive = false;
-      unlistenFollow?.();
-    };
-  }, []);
 
   useEffect(() => {
     if (!season || effectivePaused || !scatter || geom.w <= 0) return;
@@ -3183,13 +3157,8 @@ export function SeasonLayer({
             petEl.classList.toggle("is-curled", cr.mood === "curled");
             petEl.classList.toggle("is-tongue", cr.mood === "tongue");
             petEl.classList.toggle("is-webdrop", cr.mood === "webdrop");
-            if (petFollowingRef.current) {
-              petEl.style.opacity = "0";
-              petEl.style.pointerEvents = "none";
-            } else {
-              petEl.style.opacity = "1";
-              petEl.style.pointerEvents = "";
-            }
+            petEl.style.opacity = "1";
+            petEl.style.pointerEvents = "";
             petEl.style.transform = `translate3d(${cr.x.toFixed(1)}px, ${totalY.toFixed(1)}px, 0) scale(${(faceFlip * sc).toFixed(3)}, ${sc.toFixed(3)}) rotate(${tiltDeg.toFixed(1)}deg)`;
             if (emoteEl) {
               if (cr.emoteTimer > 0 && cr.emote) {

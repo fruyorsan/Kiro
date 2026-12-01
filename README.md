@@ -49,7 +49,7 @@ out of the way the moment a game goes fullscreen.
   battery, weather, calendar and timers live in the notch.
 - **A dock that behaves like a dock.** Real icons, real window previews, pinned
   apps, running apps and notification dots, without the taskbar.
-- **Dressed for the season.** Four seasonal effects curl around the notch and dock
+- **Dressed for the season.** Twelve seasonal themes curl around the notch and dock
   edges, four surface styles go from solid to liquid glass, and the accent, presets,
   opacity and mascot are yours.
 - **AI without a browser tab.** Seven assistants answer inside the notch —
@@ -78,10 +78,15 @@ out of the way the moment a game goes fullscreen.
 
 ## Themes and seasons
 
-Kiro ships four surfaces and four seasonal effects that work together. Everything
+Kiro ships four surfaces and twelve seasonal themes that work together. Everything
 lives in **Settings › Appearance**, behind a live preview of the notch and dock.
 
-<img src="docs/screenshots/season-blossom.webp" width="360" alt="The notch with the Blossom seasonal effect" />
+<div align="center">
+<img src="docs/screenshots/season-blossom.webp" height="104" alt="The notch with the Blossom seasonal effect" />
+<img src="docs/screenshots/season-wave.webp" height="104" alt="The notch with the Great Wave seasonal effect and its crab pet" />
+<img src="docs/screenshots/season-tentacle.webp" height="104" alt="The notch with the Black Tentacles seasonal effect and its octopus pet" />
+<img src="docs/screenshots/season-eclipse.webp" height="104" alt="The notch with the Black Eclipse seasonal effect and its owl pet" />
+</div>
 
 **Surfaces.** Solid, Frosted Glass, Liquid Glass and Material You. The two glass
 styles can show a blurred copy of your wallpaper — and of the window behind the
@@ -96,9 +101,12 @@ and brightness sliders. Screen corners and a UI &amp; font scale round it out.
 **Seasons.** **Snow &amp; Ice** frosts the rim and hangs icicles you can break —
 they shatter into shards and slowly grow back. **Rain Ivy** grows stems,
 dew and wet leaves. **Autumn** hangs leaves and berries. **Blossom** adds petals
-and closed buds. **Automatic** follows the calendar month, or pin one effect, or
-turn the layer off. The effect is about twenty composited spans per window — no
-canvas, no timers, no per-frame React work — so it costs no measurable memory, and
+and closed buds. Free alongside them: **Marble Ivy**, **Gilded**, **Black
+Eclipse**, **Solar Halo** and **Great Wave**; the store adds Venom, Blood and
+Black Tentacles. Each theme brings its own pet. **Automatic** follows the
+calendar month, or pin one effect, or turn the layer off. The effect is about
+twenty composited spans per window — no canvas, no timers, no per-frame React
+work — so it costs no measurable memory, and
 it stops during Automatic Performance Mode or when Windows' reduced-motion
 setting is on.
 

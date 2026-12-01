@@ -9,11 +9,9 @@ import { useT } from "../i18n";
 import { GlassWallpaper } from "./GlassWallpaper";
 import {
   PET_ENABLED_SETTING,
-  PET_SCALE_SETTING,
   PET_SURFACE_SETTING,
   SEASON_SETTING,
   setSeasonTheme,
-  type PetScalePreset,
   type PetSurfaceMode,
 } from "../season";
 import { THEME_PRESETS, hexToHsl, hslToHex, type ThemePreset } from "../theme";
@@ -111,10 +109,6 @@ export function AppearanceTab({
   const [petSurface, setPetSurface] = useState<PetSurfaceMode>(() => {
     const v = localStorage.getItem(PET_SURFACE_SETTING);
     return v === "dock" || v === "notch" ? v : "both";
-  });
-  const [petScale, setPetScale] = useState<PetScalePreset>(() => {
-    const v = localStorage.getItem(PET_SCALE_SETTING);
-    return v === "normal" ? "normal" : "small";
   });
 
   const savePetSetting = (key: string, value: string) => {
@@ -495,25 +489,6 @@ export function AppearanceTab({
                               }}
                             >
                               {t(`appearance.pet.surface.${mode}`)}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="pet-control-group">
-                        <span className="pet-control-label">{t("appearance.pet.scale")}</span>
-                        <div className="pet-option-pills">
-                          {(["small", "normal"] as const).map((sc) => (
-                            <button
-                              key={sc}
-                              type="button"
-                              className={`pet-pill ${petScale === sc ? "active" : ""}`}
-                              onClick={() => {
-                                setPetScale(sc);
-                                savePetSetting(PET_SCALE_SETTING, sc);
-                              }}
-                            >
-                              {t(`appearance.pet.scale.${sc}`)}
                             </button>
                           ))}
                         </div>

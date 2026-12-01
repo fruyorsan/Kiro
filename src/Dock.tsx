@@ -358,6 +358,12 @@ const Dock = memo(function Dock() {
 
   const [pinnedApps, setPinnedApps] = useState<AppInfo[]>([]);
   const [activeApps, setActiveApps] = useState<AppInfo[]>([]);
+  // Identities the user removed from the dock while the app was still running.
+  // The dock mirrors every open window, so without this "Dock'tan Kaldır" looked
+  // like a dead button: the pin was gone but the icon stayed until the app was
+  // closed. An entry is dropped as soon as that app stops running, so the next
+  // launch shows it again like any other running app.
+  const [hiddenUnpinned, setHiddenUnpinned] = useState<Set<string>>(() => new Set());
   const iconsRef = useRef<Record<string, string>>({});
   const [, setIconsTick] = useState(0); 
   const [dockMode, setDockMode] = useState(() => {
@@ -971,6 +977,17 @@ const Dock = memo(function Dock() {
       // pointing at the .exe have different keys, so "Dock'tan Kaldır" did
       // nothing and the icon stayed. Remove every entry that is the same app.
       newPinned = pinnedApps.filter(a => itemKey(a) !== itemKey(app) && !isSameApp(a, app));
+      // A running app still owns a window, and the dock lists running windows
+      // too, so dropping the pin alone left the icon in place. Remember it
+      // until the app exits so the click visibly does what it says.
+      if (app.is_running) {
+        setHiddenUnpinned(prev => {
+          const next = new Set(prev);
+          // itemKey is exactly the identity the running-app list uses.
+          next.add(itemKey(app));
+          return next;
+        });
+      }
     } else {
       // Same app pinned under another entry shape (running window vs shortcut) must not duplicate.
       if (pinnedApps.some(a => isSameApp(a, app))) return;
@@ -1171,12 +1188,30 @@ const Dock = memo(function Dock() {
     // dock. Settings, Calendar and Notepad are reached from the menu instead.
     const unpinned = activeOrder
       .map(id => activeApps.find(a => appIdentity(a.path, a.executable, a.name) === id))
-      .filter((a): a is AppInfo => !!a && !isKiroWindow(a) && !matchedRunningKeys.has(appIdentity(a.path, a.executable, a.name)));
+      .filter((a): a is AppInfo =>
+        !!a
+        && !isKiroWindow(a)
+        && !matchedRunningKeys.has(appIdentity(a.path, a.executable, a.name))
+        // Removed from the dock by hand while still open: stay hidden until the
+        // window closes, then the entry is forgotten and it can appear again.
+        && !hiddenUnpinned.has(appIdentity(a.path, a.executable, a.name))
+      );
 
     return [...pinned, ...unpinned];
-  }, [pinnedApps, activeApps, activeOrder]);
+  }, [pinnedApps, activeApps, activeOrder, hiddenUnpinned]);
 
   const startItem = useMemo(() => dockItems.find(i => i.path === 'start') as AppInfo, [dockItems]);
+
+  // Forget "removed while running" entries once that window is gone, so the app
+  // is listed again the next time it is opened.
+  useEffect(() => {
+    if (hiddenUnpinned.size === 0) return;
+    const running = new Set(activeApps.map(a => appIdentity(a.path, a.executable, a.name)));
+    setHiddenUnpinned(prev => {
+      const next = new Set([...prev].filter(key => running.has(key)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [activeApps, hiddenUnpinned]);
 
   const attentionBadge = (app: AppInfo) => {
     if (!dockAttentionEnabled || legacyMode || !app.is_running) return null;
