@@ -2870,6 +2870,82 @@ pub fn hide_overlay(app: AppHandle) {
     crate::memory_saver::trim_soon();
 }
 
+/// Double-clicking a pet sends it out as a little assistant that rides beside
+/// the cursor for `duration_ms`, then slips back to the dock.
+///
+/// The pet lives in its own tiny, click-through always-on-top window: the dock
+/// window only spans the bottom of the screen and stops receiving mouse events
+/// the moment it turns click-through, so a follower drawn inside it could never
+/// leave the taskbar. This window is moved by a cheap physical-pixel loop, so
+/// the pet keeps up with the pointer across the whole desktop.
+#[tauri::command]
+pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+
+    let Some(win) = app.get_webview_window("pet") else { return };
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let dur = duration_ms.unwrap_or(10_000).clamp(1_500, 30_000);
+
+    #[cfg(kiro_windows)]
+    let _ = win.set_ignore_cursor_events(true);
+
+    // Hide the dock/notch pet while the desktop follower is active so there is
+    // only one pet on screen — it genuinely leaves the dock to chase the pointer.
+    let _ = app.emit("kiro-pet-follow-state", true);
+
+    let initial = app.cursor_position().unwrap_or(tauri::PhysicalPosition::new(500.0, 500.0));
+    let mut cur_x = initial.x + 28.0 - 75.0;
+    let mut cur_y = initial.y + 90.0 - 85.0;
+    let _ = win.set_position(tauri::PhysicalPosition::new(cur_x as i32, cur_y as i32));
+    let _ = win.show();
+
+    std::thread::spawn(move || {
+        let start = std::time::Instant::now();
+        let mut last_facing: i8 = 1;
+        while start.elapsed().as_millis() < dur as u128 {
+            if let Ok(pos) = app.cursor_position() {
+                let target_x = pos.x + 26.0 - 75.0;
+                let target_y = pos.y + 28.0 - 85.0;
+                let dx = target_x - cur_x;
+                let dy = target_y - cur_y;
+
+                // Smooth spring-like chase so it feels like a living companion
+                // running behind the cursor rather than glued to it.
+                cur_x += dx * 0.16;
+                cur_y += dy * 0.16;
+
+                let new_facing: i8 = if dx > 3.0 {
+                    1
+                } else if dx < -3.0 {
+                    -1
+                } else {
+                    last_facing
+                };
+                if new_facing != last_facing {
+                    last_facing = new_facing;
+                    let _ = app.emit("kiro-pet-follow-facing", new_facing);
+                }
+
+                if let Some(w) = app.get_webview_window("pet") {
+                    let _ = w.set_position(tauri::PhysicalPosition::new(
+                        cur_x.round() as i32,
+                        cur_y.round() as i32,
+                    ));
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(16));
+        }
+        if let Some(w) = app.get_webview_window("pet") {
+            let _ = w.hide();
+        }
+        let _ = app.emit("kiro-pet-follow-state", false);
+        RUNNING.store(false, Ordering::SeqCst);
+    });
+}
+
 #[tauri::command]
 pub fn set_splash_fullscreen(app: AppHandle, fullscreen: bool) {
     let already_fullscreen = crate::state::OVERLAY_IN_SPLASH.swap(fullscreen, Ordering::Relaxed);

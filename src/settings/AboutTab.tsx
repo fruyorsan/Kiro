@@ -1,7 +1,7 @@
 ﻿import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
-import { Compass, Download, FlaskConical, RefreshCw, FileDown, Upload, RotateCcw, Trash2, ClipboardCopy, FolderOpen, Crosshair, Image as ImageIcon, Coffee, HeartHandshake } from "lucide-react";
+import { Compass, Download, FlaskConical, RefreshCw, FileDown, Upload, RotateCcw, Trash2, ClipboardCopy, FolderOpen, Crosshair, Image as ImageIcon, Coffee, HeartHandshake, Scale, ShieldCheck, FileCode2 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { SettingRow } from "./SettingRow";
 import { useT } from "../i18n";
@@ -231,6 +231,37 @@ export function AboutTab({
             {t("about.support.cta")}
           </button>
         </div>
+      </div>
+
+      <div className="setting-group-label">{t("about.legal.group")}</div>
+      <div className="setting-group">
+        <SettingRow
+          icon={Scale}
+          label={t("about.legal.terms")}
+          desc={t("about.legal.terms.desc")}
+          action
+          onClick={() =>
+            void openUrl("https://github.com/fruyorsan/Kiro/blob/main/TERMS.md").catch(() => {})
+          }
+        />
+        <SettingRow
+          icon={ShieldCheck}
+          label={t("about.legal.privacy")}
+          desc={t("about.legal.privacy.desc")}
+          action
+          onClick={() =>
+            void openUrl("https://github.com/fruyorsan/Kiro/blob/main/PRIVACY.md").catch(() => {})
+          }
+        />
+        <SettingRow
+          icon={FileCode2}
+          label={t("about.legal.source")}
+          desc={t("about.legal.source.desc")}
+          action
+          onClick={() =>
+            void openUrl("https://github.com/fruyorsan/Kiro").catch(() => {})
+          }
+        />
       </div>
 
       <div className="setting-group-label">{t("about.updates.group")}</div>

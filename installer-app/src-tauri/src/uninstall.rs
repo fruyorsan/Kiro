@@ -45,8 +45,17 @@ fn run_once_key(all_users: bool) -> &'static str {
     }
 }
 
-// Files Kiro itself puts in the install folder (the payload is just kiro.exe)
-const APP_FILES: &[&str] = &["kiro.exe", "uninstall.exe", ".install-scope"];
+// Files Kiro itself puts in the install folder: the payload is the exe plus the
+// licence, notices, sale terms and privacy policy that must ship with it.
+const APP_FILES: &[&str] = &[
+    "kiro.exe",
+    "uninstall.exe",
+    ".install-scope",
+    "LICENSE.txt",
+    "NOTICE.txt",
+    "PRIVACY.txt",
+    "TERMS.txt",
+];
 
 // True when the folder belongs to Kiro alone and can be removed as a whole.
 // The installer extracts straight into the picked folder, so it may be shared (e.g. D:\Apps).

@@ -32,17 +32,17 @@ exit. GPLv3, no telemetry, no account, no paid tier. Windows and Linux.
 | --- | --- |
 | Platform | Windows 10, Windows 11, Linux |
 | Licence | GPL-3.0-only |
-| Price | Free, no paid tier |
+| Price | Free core; premium themes and pets are optional one-time purchases |
 | Telemetry | None. No account, no analytics |
 | Built with | Rust, Tauri, React, TypeScript |
 | Install | `Kiro-Setup-<version>.exe`, AppImage or `.deb` from [releases](https://github.com/fruyorsan/Kiro/releases/latest) |
 | Package managers | `winget` (pending), everything else through GitHub releases |
-| Languages | English, Turkish |
+| Languages | English, Turkish (full); 14 further languages in beta |
 | Source | <https://github.com/fruyorsan/Kiro> |
 
 ## Screenshots
 
-All in [`docs/screenshots/`](screenshots), WebP, free to use in articles and
+All in [`docs/screenshots/`](docs/screenshots), WebP, free to use in articles and
 posts with credit.
 
 - `season-winter.webp` — Snow & Ice over a fullscreen game (hero)
@@ -55,13 +55,15 @@ posts with credit.
 - `dock-menu.webp` — dock context menu
 - `game.webp` — Autumn over a game
 
-Logo: [`docs/logo.png`](logo.png). Social card: [`docs/social-preview.png`](social-preview.png).
+Logo: [`docs/logo.png`](docs/logo.png). Social card: [`docs/social-preview.png`](docs/social-preview.png).
 
 ## What it is not
 
 - Not a Windows modification, not a patcher, no DLL injection, nothing that
   touches game files. Anti-cheat protected processes are left alone.
-- Not a paid product with a free tier. There is one build and it is the GPLv3 one.
+- Not a freemium product with a locked build. The core is GPLv3 and free; premium
+  themes and pets are optional add-ons bought through Polar, and the full source
+  is public.
 
 ## Contact
 

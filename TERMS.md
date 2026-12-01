@@ -1,0 +1,95 @@
+# Terms of sale
+
+These terms cover the paid add-ons sold for Kiro: the premium themes (Venom,
+Blood, Octopus), the **Kiro Pets** pack and the **Kiro Themes Lifetime** bundle.
+The app itself is free software under the GPLv3 — see [LICENSE](LICENSE).
+
+Last updated: 1 December 2026.
+
+## Who you are buying from
+
+- **Seller:** Furkan Taha Akkose, an individual developer, Turkey.
+- **Contact:** Kirotaskbar@outlook.com
+- **Merchant of record:** Polar Software, Inc. Polar runs the checkout, takes the
+  payment, issues the invoice, collects and pays the applicable taxes, and handles
+  card data. Polar's own [buyer terms](https://polar.sh/legal/terms) apply to the
+  payment itself.
+
+Kiro never receives or stores your card details, your name or your address.
+
+## What you buy
+
+One licence key. Entering it in **Settings → Store** turns on the product you
+bought in every Kiro window on that device:
+
+| Product | What the key turns on |
+| --- | --- |
+| Venom / Blood / Octopus | That one premium theme, with its pet |
+| Kiro Pets | Every pet, on both the dock and the notch, including pets added later |
+| Kiro Themes Lifetime | Every premium theme **and** every pet, including later releases, plus the Kiro Boost+ toggle |
+
+A key is a one-time purchase. There is no subscription, nothing renews, and no
+account is created.
+
+## Delivery
+
+The key is emailed by Polar as soon as the payment clears, and it is also shown on
+the order confirmation page. Delivery is normally instant. If it has not arrived
+within an hour, check the spam folder, then mail the address above with your
+Polar order id.
+
+## About the GPLv3
+
+Kiro's source code is public and licensed under the GPLv3. That means you are
+free to read it, build it and share your build — the paid products are **not** a
+lock on code you are not allowed to have. What a key buys is the convenience of
+the official, signed build with the extra content switched on, and it funds the
+work that keeps the weekly releases coming. Nothing in these terms takes away a
+right the GPLv3 gives you.
+
+You may not resell, rent or share keys, or publish them, as a way of giving other
+people paid access. You may of course share the GPLv3 source and your own builds
+of it.
+
+## Refunds and the right of withdrawal
+
+The products are digital content delivered immediately. By completing the
+purchase you ask for it to be delivered straight away and you acknowledge that,
+once the key has been issued, the statutory 14-day right of withdrawal for
+distance contracts no longer applies (Turkish Distance Contracts Regulation,
+art. 15/1-ğ; EU Consumer Rights Directive, art. 16(m)).
+
+This does not affect your mandatory consumer rights. If a key does not work, is
+not delivered, or the product is not what was described, contact the address
+above and you will get a working key or a full refund. Refund requests are also
+handled through Polar, which is the merchant of record.
+
+## Support and updates
+
+Support is by email, best effort, usually within one to two business days. Updates
+to Kiro are free and automatic; a lifetime key covers products released later.
+
+## Liability
+
+Kiro is provided as it is. To the extent the law allows, the seller is not liable
+for indirect damage, lost data or lost profit arising from the use of the app.
+Nothing here limits liability for intent, gross negligence, or any right a
+consumer has under mandatory law.
+
+## Applicable law
+
+Turkish law applies. If you are a consumer, you keep the right to bring a claim
+before your local consumer arbitration committee (*Tüketici Hakem Heyeti*) or
+consumer court, and, if you live in the EU, before the courts and authorities of
+your country of residence.
+
+## Changes
+
+These terms live in the repository, so every change is visible in the commit
+history of `TERMS.md`. A purchase is governed by the version that was live when
+you bought it.
+
+## Privacy
+
+What the app stores and which servers it talks to is described in
+[PRIVACY.md](PRIVACY.md).

@@ -120,6 +120,40 @@ html.perf-lite .season-layer {
   height: 6px;
 }
 
+/* Aurora: the same snow, lit from above by the sky. Crystals run mint at the
+   top and violet at the bottom, so the fall looks like it is passing through
+   a curtain of light. */
+.season-aurora .season-flake {
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    #ffffff 30%,
+    rgba(180, 255, 236, 0.85) 62%,
+    rgba(170, 150, 255, 0.35) 100%
+  );
+  box-shadow: 0 0 5px rgba(160, 245, 230, 0.6);
+}
+
+.season-aurora .season-flake.season-variant-1 {
+  width: 4px;
+  height: 4px;
+  background: radial-gradient(circle, #ffffff 30%, rgba(200, 220, 255, 0.8) 70%, transparent 100%);
+  box-shadow: 0 0 4px rgba(190, 210, 255, 0.55);
+}
+
+.season-aurora .season-flake.season-variant-2 {
+  width: 4.5px;
+  height: 4.5px;
+}
+
+.season-aurora .season-flake.season-variant-3 {
+  width: 6.5px;
+  height: 6.5px;
+  box-shadow: 0 0 7px rgba(175, 200, 255, 0.7);
+}
+
 /* Delicate light rain streaks */
 .season-rain .season-flake {
   width: 1.4px;
@@ -179,6 +213,60 @@ html.perf-lite .season-layer {
   background: linear-gradient(135deg, #fff0f6, #ffbfd8);
 }
 
+/* Ember: molten maple. Each leaf carries its own heat, so the fall reads as
+   live coals rather than orange paper. */
+.season-ember .season-flake {
+  width: 9px;
+  height: 6.5px;
+  border-radius: 0 75% 0 75%;
+  background: radial-gradient(circle at 30% 25%, #ffe6a4 0%, #ffa02e 42%, #d8400f 78%, #6f1002 100%);
+  box-shadow: 0 0 6px rgba(255, 138, 40, 0.55);
+}
+
+.season-ember .season-flake.season-variant-1 {
+  background: radial-gradient(circle at 35% 30%, #fff2c6 0%, #ffc247 40%, #e2571a 80%, #7d1503 100%);
+}
+
+.season-ember .season-flake.season-variant-2 {
+  width: 7px;
+  height: 5px;
+  background: radial-gradient(circle at 30% 30%, #ffd37a 0%, #ff8c22 45%, #b52c08 100%);
+}
+
+.season-ember .season-flake.season-variant-3 {
+  width: 7.5px;
+  height: 5.5px;
+  box-shadow: 0 0 7px rgba(255, 160, 60, 0.6);
+}
+
+/* Yozakura: petals that are lit from inside, falling through a night sky. */
+.season-yozakura .season-flake {
+  width: 7px;
+  height: 5px;
+  border-radius: 70% 10% 70% 10%;
+  background: radial-gradient(circle at 34% 28%, #fff6fd 0%, #ffc2e4 48%, #b9367c 100%);
+  box-shadow: 0 0 6px rgba(255, 150, 210, 0.55);
+}
+
+.season-yozakura .season-flake.season-variant-1 {
+  background: radial-gradient(circle at 34% 28%, #fffdf5 0%, #ffe0c2 50%, #c9741f 100%);
+  box-shadow: 0 0 6px rgba(255, 210, 150, 0.5);
+}
+
+.season-yozakura .season-flake.season-variant-2 {
+  width: 5.5px;
+  height: 4px;
+  background: radial-gradient(circle at 34% 28%, #ffffff 0%, #ffd8ec 55%, #d3579a 100%);
+}
+
+.season-yozakura .season-flake.season-variant-3 {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fffbe8 30%, rgba(255, 200, 140, 0.5) 70%, transparent 100%);
+  box-shadow: 0 0 6px rgba(255, 220, 160, 0.6);
+}
+
 /* Interactive cursor scatter sprites */
 .season-scattered[data-kind="snow"] {
   width: 5px;
@@ -193,6 +281,46 @@ html.perf-lite .season-layer {
   clip-path: polygon(50% 0%, 100% 42%, 55% 100%, 0% 52%);
   background: linear-gradient(135deg, #ffffff 10%, #c4e6ff 60%, #78b9ef 100%);
   filter: drop-shadow(0 1px 2px rgba(120, 190, 255, 0.45));
+}
+
+.season-scattered[data-kind="ember"] {
+  width: 7px;
+  height: 5px;
+  border-radius: 0 75% 0 75%;
+  background: radial-gradient(circle at 32% 28%, #ffe8ae 0%, #ff9a2a 50%, #b92c06 100%);
+  box-shadow: 0 0 5px rgba(255, 140, 40, 0.6);
+}
+
+.season-scattered[data-kind="glow"] {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fffdf2 25%, rgba(255, 196, 228, 0.85) 62%, rgba(255, 140, 200, 0.15) 100%);
+  box-shadow: 0 0 6px rgba(255, 170, 215, 0.6);
+}
+
+.season-pile-leaf[data-kind="glow"] {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fffdf2 0%, #ffc7e6 55%, #c4498d 100%);
+  box-shadow: 0 0 3px rgba(255, 170, 215, 0.5);
+}
+
+.season-pile-leaf[data-kind="glow"][data-variant="1"] {
+  background: radial-gradient(circle at 35% 30%, #fffdf2 0%, #ffe3c4 55%, #d08a34 100%);
+  box-shadow: 0 0 3px rgba(255, 215, 160, 0.5);
+}
+
+.season-pile-leaf[data-kind="glow"][data-variant="2"] {
+  width: 4px;
+  height: 4px;
+}
+
+.season-pile-leaf[data-kind="glow"][data-variant="3"] {
+  width: 6px;
+  height: 6px;
+  background: radial-gradient(circle at 35% 30%, #ffffff 0%, #ffd9ee 50%, #b9367c 100%);
 }
 
 .season-scattered[data-kind="droplet"] {
@@ -796,19 +924,31 @@ html.perf-lite .season-layer {
   background: radial-gradient(circle at 35% 35%, #ffffff 30%, #9fd0f2 75%, #1d4e7d 100%);
 }
 
-/* Unified Theme Pets: walk/hop/flutter along the top ridge of the dock. */
+/* Unified Theme Pets: walk/hop/flutter along the top ridge of the dock.
+   The box is bottom-aligned so every pet stands on the same line no matter
+   how tall its own artwork is; the svg fills the box height, width follows. */
 .season-crab {
   position: absolute;
-  top: -17px;
-  left: -13px;
-  width: 26px;
-  height: 20px;
+  top: -26px;
+  left: -17px;
+  width: 34px;
+  height: 29px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
   pointer-events: auto;
   cursor: pointer;
   z-index: 6;
   filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.78));
   transition: opacity 0.25s ease;
   will-change: transform;
+}
+
+.season-crab > svg {
+  display: block;
+  height: 100%;
+  width: auto;
+  overflow: visible;
 }
 
 .season-crab .pet-wing-l {
@@ -851,6 +991,17 @@ html.perf-lite .season-layer {
   transform-box: fill-box;
   transform-origin: 50% 0%;
   animation: kiroPetSway 1.6s ease-in-out infinite;
+}
+
+.season-crab .pet-legs {
+  transform-box: fill-box;
+  transform-origin: 50% 30%;
+  animation: kiroPetLegs 0.45s ease-in-out infinite alternate;
+}
+
+@keyframes kiroPetLegs {
+  0%   { transform: translateY(0px) scaleY(1); }
+  100% { transform: translateY(-0.6px) scaleY(0.95); }
 }
 
 @keyframes kiroPetWingL {

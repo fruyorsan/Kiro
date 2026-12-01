@@ -34,7 +34,7 @@ level and boosts the game instead of competing with it.
 </div>
 
 <img src="docs/screenshots/snowman-dock.png" alt="The snowman pet standing on the dock's snowy edge in the Snow &amp; Ice seasonal effect" />
-<div align="center"><sub>The snowman pet — roll a snowball over the dock's edge and it piles itself into a snowman. Included with the Kiro Themes Lifetime bundle.</sub></div>
+<div align="center"><sub>The snowman pet — roll a snowball over the dock's edge and it piles itself into a snowman. Included with the Kiro Pets pack and the Lifetime bundle.</sub></div>
 <img src="docs/screenshots/season-winter.webp" alt="Kiro's notch, dock and Control Center with the Snow &amp; Ice seasonal effect over a fullscreen game" />
 
 <div align="center"><sub>Snow &amp; Ice on the notch rim and the dock edge — one of four seasonal effects, each with its own rim decoration and falling particles. Go fullscreen and it all steps aside at the OS level, so the game keeps its direct-to-screen flip.</sub></div>
@@ -76,7 +76,7 @@ out of the way the moment a game goes fullscreen.
 | **Notes with pictures** | A small notebook in the dock: name a note, give it a colour, attach up to six pictures and export it as text. Pictures are downscaled so the notebook stays light. |
 | **Automatic Performance Mode** | When a fullscreen game or app is in front, Kiro stops capturing previews/icons, slows background polling, disables blur and animation work, stops trimming memory, and hides its always-on-top windows at the OS level so the game keeps direct-to-screen flip. Everything returns on exit. |
 
-<div align="center"><sub>Kiro is free and has no paid tier. If it earns a place on your desktop, <a href="#support">sponsoring</a> or a star keeps the weekly releases coming.</sub></div>
+<div align="center"><sub>Kiro's core is free and open source. Optional premium themes and pets are sold as one-time purchases; sponsoring or a star keeps the weekly releases coming.</sub></div>
 
 ## Themes and seasons
 
@@ -108,24 +108,34 @@ setting is on.
 square and scaled down automatically, then appears on the notch, the dock, the
 splash and Settings at once.
 
-## Premium themes
+## Premium themes and pets
 
-Kiro ships with four free seasonal themes (Snow & Ice, Autumn, Blossom, Ivy).
-The store adds three more, each with its own pet, sold as a one-time lifetime
-bundle or individually:
+Kiro ships with nine free seasonal themes (Snow & Ice, Autumn, Blossom, Ivy,
+Rain, Marble, Gilded, Eclipse, Helios). The store adds three more, sold
+individually or as one lifetime bundle:
 
 - **Venom** — toxic green, spider pet
-- **Bordeaux** — deep blood red, bat pet
+- **Bordeaux** — deep blood red, raven pet
 - **Tentacle** — dark violet, octopus pet
 
-**Kiro Themes Lifetime** — ₺129 launch price (₺179 regular) unlocks every
-premium theme and pet, including everything released later, plus **Kiro Boost+**
-(the forced GPU profile, Game DVR off and a higher process priority while you
-play). Single themes are ₺30 each. Keys are issued by Polar and pasted in
-Settings → Store.
+Pets are their own pack: **Kiro Pets** (₺75) unlocks every pet on both the dock
+and the notch — the snowman, rabbit, cat, crab, frog, spider, raven, octopus and
+anything added later, including new pet features and interactions at no extra
+cost. The theme decides which one walks the edge.
 
-Free users keep the full snow experience — pile and roll snow, and the snowman
-builds itself when you roll a ball over the dock's edge.
+**Kiro Themes Lifetime** — ₺129 unlocks every
+premium theme *and* every pet, including everything released later, plus
+**Kiro Boost+** (the forced GPU profile, Game DVR off and a higher process
+priority while you play). Single themes are ₺49 each and the pets pack is ₺75.
+Keys are issued by Polar and pasted in Settings → Store.
+
+Everything is a one-time payment through [Polar](https://polar.sh), which acts
+as the merchant of record and handles the invoice and taxes. Refunds, the right
+of withdrawal and what a key covers are set out in [TERMS.md](TERMS.md).
+
+Rolling snow and shaking a ball off the dock's edge stays free for everyone;
+the snowman only builds itself once the pets pack or the lifetime bundle is
+unlocked.
 
 ## AI in the notch
 
@@ -416,11 +426,11 @@ under its own name and its own icon, and the mascot stays here. That is what
 [TRADEMARK.md](TRADEMARK.md) is for, and it applies to forks that are sold as
 much as to ones that are free.
 
-There is no paid edition of Kiro and no plan to make one. Every feature ships to
-everyone in the GPLv3 build. The [commercial licence](COMMERCIAL.md) is not a
-different product: it exists for the cases the GPLv3 cannot serve, such as
-embedding Kiro's code in something closed source, or shipping it under a venue's
-own brand.
+Kiro's core is free and open source under GPLv3. Premium themes and pets are
+optional one-time purchases sold through the in-app store; they are not a
+different product or a paywall on the core. The [commercial licence](COMMERCIAL.md)
+exists for the cases the GPLv3 cannot serve, such as embedding Kiro's code in
+something closed source, or shipping it under a venue's own brand.
 
 If you fork it and it turns out well, open an issue and say so — a good fork is
 worth linking from here.

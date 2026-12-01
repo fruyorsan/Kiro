@@ -196,6 +196,14 @@ p {
   color: rgba(255, 255, 255, 0.6);
 }
 
+.installer-legal {
+  margin: 0 0 12px;
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.42);
+}
+
 .spacer {
   flex: 1;
   min-height: 16px;

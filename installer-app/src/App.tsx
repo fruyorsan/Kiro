@@ -314,6 +314,10 @@ export default function App() {
                 computer.
               </p>
               <div className="spacer" />
+              <p className="installer-legal">
+                Free software under the GPLv3. The licence, third-party notices,
+                sale terms and privacy policy are installed next to Kiro.
+              </p>
               <div className="actions">
                 <SecondaryButton onClick={() => closeWindow()}>Cancel</SecondaryButton>
                 <PrimaryButton onClick={() => setScreen("options")}>Continue</PrimaryButton>

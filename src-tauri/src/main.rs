@@ -174,6 +174,7 @@ fn main() {
             open_sound_settings,
             open_notification_center,
             set_ignore_cursor_events,
+            show_pet_follow,
             set_window_height,
             resize_settings_window,
             hide_overlay,
@@ -375,7 +376,7 @@ fn main() {
             // several distributions "just did not start"). The Linux watcher
             // opts each notch in and out of click-through once it is on screen.
             #[cfg(kiro_windows)]
-            for label in ["main", "dock", "overlay"] {
+            for label in ["main", "dock", "overlay", "pet"] {
                 if let Some(w) = app.get_webview_window(label) {
                     let _ = w.set_ignore_cursor_events(true);
                 }

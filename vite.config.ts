@@ -49,6 +49,7 @@ export default defineConfig(async () => ({
         calendar: "calendar.html",
         notepad: "notepad.html",
         dock: "dock.html",
+        pet: "pet.html",
       },
     },
   },

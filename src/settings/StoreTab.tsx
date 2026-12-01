@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Check, Crown, Eye, KeyRound, RefreshCw, Skull, Square, Trash2, Waves, Wine } from "lucide-react";
+import { Check, Crown, Eye, KeyRound, PawPrint, RefreshCw, Skull, Square, Trash2, Waves, Wine } from "lucide-react";
 import { useT } from "../i18n";
 import {
   SEASON_PREVIEW_MAX_MS,
@@ -11,10 +11,14 @@ import {
   setSeasonTheme,
   startSeasonPreview,
   stopSeasonPreview,
+  startPetPreview,
+  stopPetPreview,
+  readPetPreview,
   type SeasonEffect,
 } from "../season";
 import {
   LIFETIME_PRODUCT,
+  PETS_PRODUCT,
   STORE_PRODUCTS,
   isPremiumTheme,
   productForBenefit,
@@ -52,13 +56,30 @@ function formatChecked(ms: number): string {
 
 export function StoreTab() {
   const t = useT();
+  const isTurkish = (navigator.language || "en").toLowerCase().startsWith("tr");
   const entitlements = useEntitlements();
+  const formatPrice = (product: { price: string; usd?: string }) => {
+    // Polar charges in the buyer's local currency, so the TL figure is only the
+    // Turkish shelf price. The parenthesis names the other region's price next
+    // to it instead of pretending one number covers everyone.
+    if (isTurkish) {
+      return {
+        primary: product.price,
+        secondary: product.usd ? `${t("store.price.regional")} ${product.usd}` : undefined,
+      };
+    }
+    return {
+      primary: product.usd || product.price,
+      secondary: `${t("store.price.regional")} ${product.price}`,
+    };
+  };
   const [keyInput, setKeyInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [licenses, setLicenses] = useState<StoredLicense[]>(() => getLicenses());
   const [message, setMessage] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [preview, setPreview] = useState(() => readSeasonPreview());
+  const [petPreview, setPetPreview] = useState(() => readPetPreview());
   const [tick, setTick] = useState(() => Date.now());
 
   // A live preview runs on the real dock and notch, so this panel only counts it
@@ -77,8 +98,25 @@ export function StoreTab() {
     return () => window.clearInterval(id);
   }, [preview]);
 
+  useEffect(() => {
+    if (!petPreview) return;
+    const id = window.setInterval(() => {
+      const live = readPetPreview();
+      setTick(Date.now());
+      if (!live) {
+        setPetPreview(null);
+        window.clearInterval(id);
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [petPreview]);
+
   const previewSecondsLeft = preview
     ? Math.max(0, Math.ceil((preview.until - tick) / 1000))
+    : 0;
+
+  const petPreviewSecondsLeft = petPreview
+    ? Math.max(0, Math.ceil((petPreview.until - tick) / 1000))
     : 0;
 
   const handlePreview = (theme: SeasonEffect) => {
@@ -86,6 +124,20 @@ export function StoreTab() {
     const started = readSeasonPreview();
     setTick(Date.now());
     setPreview(started);
+  };
+
+  const handlePetPreview = () => {
+    // Preview the snowman: the most recognisable pet, and the one free users
+    // can build by rolling snow even without the pack.
+    startPetPreview("snow", SEASON_PREVIEW_MAX_MS);
+    const started = readPetPreview();
+    setTick(Date.now());
+    setPetPreview(started);
+  };
+
+  const handleStopPetPreview = () => {
+    stopPetPreview();
+    setPetPreview(null);
   };
 
   const handleStopPreview = () => {
@@ -179,6 +231,7 @@ export function StoreTab() {
   };
 
   const lifetimeOwned = entitlements.allAccess;
+  const petsOwned = entitlements.pets;
 
   return (
     <div className="store-page">
@@ -217,13 +270,17 @@ export function StoreTab() {
             <span><Check size={13} /> {t("store.hero.perk1")}</span>
             <span><Check size={13} /> {t("store.hero.perk2")}</span>
             <span><Check size={13} /> {t("store.hero.perk3")}</span>
+            <span><Check size={13} /> {t("store.hero.perk4")}</span>
           </div>
         </div>
         <div className="store-hero-buy">
-          {LIFETIME_PRODUCT.oldPrice && (
-            <span className="store-old-price">{LIFETIME_PRODUCT.oldPrice}</span>
-          )}
-          <span className="store-price">{LIFETIME_PRODUCT.price}</span>
+          <span className="store-price">
+            {formatPrice(LIFETIME_PRODUCT).primary}
+            {formatPrice(LIFETIME_PRODUCT).secondary && (
+              <span className="store-usd store-usd--hero">{formatPrice(LIFETIME_PRODUCT).secondary}</span>
+            )}
+            {LIFETIME_PRODUCT.doner && <span className="store-doner store-doner--hero">{LIFETIME_PRODUCT.doner}</span>}
+          </span>
           <button
             type="button"
             className={`store-btn primary ${lifetimeOwned ? "is-owned" : ""}`}
@@ -242,13 +299,71 @@ export function StoreTab() {
 
       <section className="store-section">
         <div className="store-section-head">
+          <h3>{t("store.pets.title")}</h3>
+          <p>{t("store.pets.desc")}</p>
+        </div>
+        <article className={`store-card store-card-wide ${petsOwned ? "is-owned" : ""}`}>
+          <span className="store-card-icon store-tone-pets">
+            <PawPrint size={19} strokeWidth={1.7} />
+          </span>
+          <div className="store-card-copy">
+            <h4>{t(PETS_PRODUCT.nameKey)}</h4>
+            <p>{t(PETS_PRODUCT.descKey)}</p>
+            <span className="store-card-pets">{t("store.pets.every")}</span>
+          </div>
+          <div className="store-card-foot">
+            <span className="store-card-price">
+              {formatPrice(PETS_PRODUCT).primary}
+              {formatPrice(PETS_PRODUCT).secondary && (
+                <span className="store-usd">{formatPrice(PETS_PRODUCT).secondary}</span>
+              )}
+              {PETS_PRODUCT.doner && <span className="store-doner">{PETS_PRODUCT.doner}</span>}
+            </span>
+            <span>
+              {!petsOwned && (
+                <button
+                  type="button"
+                  className="store-btn ghost"
+                  onClick={petPreview ? handleStopPetPreview : handlePetPreview}
+                >
+                  {petPreview
+                    ? t("store.preview.stop")
+                    : t("store.preview.button")}
+                </button>
+              )}
+            </span>
+            <button
+              type="button"
+              className="store-btn"
+              disabled={petsOwned}
+              onClick={() => handleBuy(PETS_PRODUCT)}
+            >
+              {petsOwned
+                ? t("store.owned")
+                : PETS_PRODUCT.checkoutUrl
+                  ? t("store.buy")
+                  : t("store.soon")}
+            </button>
+          </div>
+          {petPreview && (
+            <p className="store-preview-hint">
+              {t("store.preview.running", { name: t("store.product.pets") })} · {petPreviewSecondsLeft}s
+            </p>
+          )}
+        </article>
+      </section>
+
+      <section className="store-section">
+        <div className="store-section-head">
           <h3>{t("store.premium")}</h3>
           <p>{t("store.premium.desc")}</p>
         </div>
         <div className="store-grid">
           {STORE_PRODUCTS.map((product) => {
-            const theme = product.themes[0];
-            const owned = entitlementHasTheme(entitlements, theme);
+            const theme = product.themes.find((th) => !entitlementHasTheme(entitlements, th)) ?? product.themes[0];
+            // A pack is only "owned" once every theme in it is unlocked; a single
+            // theme card flips as soon as that theme is unlocked.
+            const owned = product.themes.every((th) => entitlementHasTheme(entitlements, th));
             return (
               <article key={product.nameKey} className={`store-card ${owned ? "is-owned" : ""}`}>
                 <span className={`store-card-icon store-tone-${theme}`}>
@@ -257,10 +372,15 @@ export function StoreTab() {
                 <div className="store-card-copy">
                   <h4>{t(product.nameKey)}</h4>
                   <p>{t(product.descKey)}</p>
-                  <span className="store-card-pets">{t("store.pets.included")}</span>
                 </div>
                 <div className="store-card-foot">
-                  <span className="store-card-price">{product.price}</span>
+                  <span className="store-card-price">
+                    {formatPrice(product).primary}
+                    {formatPrice(product).secondary && (
+                      <span className="store-usd">{formatPrice(product).secondary}</span>
+                    )}
+                    {product.doner && <span className="store-doner">{product.doner}</span>}
+                  </span>
                   {!owned && (
                     <button
                       type="button"
@@ -373,7 +493,30 @@ export function StoreTab() {
         </section>
       )}
 
-      <p className="store-footnote">{t("store.footnote")}</p>
+      <p className="store-footnote">
+        <span>{t("store.footnote")}</span>
+        <span className="store-legal-links">
+          <button
+            type="button"
+            className="store-legal-link"
+            onClick={() =>
+              void openUrl("https://github.com/fruyorsan/Kiro/blob/main/TERMS.md").catch(() => {})
+            }
+          >
+            {t("store.legal.terms")}
+          </button>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            className="store-legal-link"
+            onClick={() =>
+              void openUrl("https://github.com/fruyorsan/Kiro/blob/main/PRIVACY.md").catch(() => {})
+            }
+          >
+            {t("store.legal.privacy")}
+          </button>
+        </span>
+      </p>
     </div>
   );
 }

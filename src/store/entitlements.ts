@@ -62,6 +62,12 @@ function compute(list: StoredLicense[]): Entitlements {
   let pets = false;
   let checkedAt = 0;
   for (const license of list) {
+    // A revoked/disabled key must not keep granting access, even if the
+    // cached benefit id still matches a product.
+    const status = (license.status || "").toLowerCase();
+    if (status && status !== "granted" && status !== "active" && status !== "valid") {
+      continue;
+    }
     const product = productForBenefit(license.benefitId);
     if (!product) continue;
     if (product.allAccess) {
@@ -140,6 +146,7 @@ async function validateKey(key: string): Promise<PolarValidateResponse> {
 export async function activateLicense(rawKey: string): Promise<ActivationResult> {
   const key = rawKey.trim();
   if (!key) throw new Error("empty");
+
   const result = await validateKey(key);
   const product = productForBenefit(result.benefit_id);
   if (!product) throw new Error("unknown-product");
@@ -179,6 +186,11 @@ export async function refreshLicenses(): Promise<{ offline: boolean; dropped: nu
   for (const license of list) {
     try {
       const result = await validateKey(license.key);
+      const newStatus = (result.status || "").toLowerCase();
+      if (newStatus && newStatus !== "granted" && newStatus !== "active" && newStatus !== "valid") {
+        dropped += 1;
+        continue;
+      }
       next.push({
         ...license,
         benefitId: result.benefit_id,

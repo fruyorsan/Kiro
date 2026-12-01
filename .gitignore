@@ -37,3 +37,15 @@ DEGISIKLIKLER.html
 # Marketing site — hosted separately (Apache, own domain), not part of this repo
 /website/
 
+# Dev / marketing scratch — never ship these
+/brag-output/
+/reel/
+/reel-v2/
+/video/
+/window-debug.log
+/pets-preview.html
+/store-preview.html
+/season-preview.html
+/src/pets-preview.tsx
+/src/store-preview.tsx
+

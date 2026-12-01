@@ -54,6 +54,25 @@
         "visible": false
       },
       {
+        "label": "pet",
+        "title": "Kiro Pet",
+        "url": "pet.html",
+        "width": 150,
+        "height": 170,
+        "decorations": false,
+        "transparent": true,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "closable": false,
+        "alwaysOnTop": true,
+        "visibleOnAllWorkspaces": true,
+        "focus": false,
+        "skipTaskbar": true,
+        "shadow": false,
+        "visible": false
+      },
+      {
         "label": "dock",
         "title": "Kiro Dock",
         "url": "dock.html",

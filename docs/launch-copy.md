@@ -44,16 +44,17 @@ the message a reason to exist beyond the link.
 
 Follow-up, only if they reply, never as a second cold message:
 
-> Everything is free and GPLv3, screenshots and a press kit are here:
+> The core is free and GPLv3; optional premium themes and pets are sold through
+> Polar. Screenshots and a press kit are here:
 > github.com/fruyorsan/Kiro/blob/main/PRESS.md
 
 ## Cold DM, Turkish
 
 > Selam, [şu video]'nuz çok iyi olmuş.
 >
-> Windows için Kiro diye ücretsiz, açık kaynak bir shell yaptım: çentik, dock,
+> Windows için Kiro diye açık kaynak bir shell yaptım: çentik, dock,
 > mevsim temaları, çentikte yapay zekâ, oyunlarda kendi kendine kenara çekilen
-> bir katman.
+> bir katman. Çekirdek ücretsiz; premium temalar ve petler isteğe bağlı.
 >
 > 10 saniyelik hazır klip: [link]
 >

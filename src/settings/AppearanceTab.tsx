@@ -114,7 +114,7 @@ export function AppearanceTab({
   });
   const [petScale, setPetScale] = useState<PetScalePreset>(() => {
     const v = localStorage.getItem(PET_SCALE_SETTING);
-    return v === "small" || v === "large" ? v : "normal";
+    return v === "normal" ? "normal" : "small";
   });
 
   const savePetSetting = (key: string, value: string) => {
@@ -466,6 +466,19 @@ export function AppearanceTab({
                     </label>
                   </SettingRow>
 
+                  {!entitlements.pets && (
+                    <div className="pet-locked-note">
+                      <span>{t("appearance.pet.locked")}</span>
+                      <button
+                        type="button"
+                        className="pet-pill"
+                        onClick={() => void emit("settings-navigate", "store")}
+                      >
+                        {t("appearance.pet.openStore")}
+                      </button>
+                    </div>
+                  )}
+
                   {petEnabled && (
                     <div className="pet-customizer-controls">
                       <div className="pet-control-group">
@@ -490,7 +503,7 @@ export function AppearanceTab({
                       <div className="pet-control-group">
                         <span className="pet-control-label">{t("appearance.pet.scale")}</span>
                         <div className="pet-option-pills">
-                          {(["small", "normal", "large"] as const).map((sc) => (
+                          {(["small", "normal"] as const).map((sc) => (
                             <button
                               key={sc}
                               type="button"

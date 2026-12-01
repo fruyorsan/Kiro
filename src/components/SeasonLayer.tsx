@@ -3,6 +3,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import {
   usePetSettings,
   useSeason,
+  usePetPreview,
   type SeasonEffect,
 } from "../season";
 import {
@@ -12,7 +13,13 @@ import {
   type ClumpSpec,
 } from "./clumpSim";
 import { useEntitlements } from "../store/entitlements";
+import { renderThemePetSvg } from "./petArt";
 import "../season.css";
+
+/** Themes that paint the rolling snow surface (and build snowmen). */
+function isSnowSurface(season: SeasonEffect | null | undefined): boolean {
+  return season === "snow";
+}
 
 type Props = {
   /** Legacy count knobs kept compatible across Dock / App / preview callers. */
@@ -84,7 +91,7 @@ interface FallingParticle {
 
 interface ScatteredParticle {
   active: boolean;
-  kind: "snow" | "shard" | "droplet" | "leaf" | "petal" | "dust" | "ink" | "spark" | "wine";
+  kind: "snow" | "shard" | "droplet" | "leaf" | "petal" | "dust" | "ink" | "spark" | "wine" | "ember" | "glow";
   x: number;
   y: number;
   vx: number;
@@ -207,315 +214,14 @@ const MAX_RIPPLES = 8;
 const MAX_CLUMP_PARTS = 8;
 /** Short pause between one ball being set down and the next being rolled. */
 const CLUMP_COOLDOWN = 0.7;
-const MAX_PILE = 170;
+const MAX_PILE = 140;
 /** Half-width of one heap on the ridge, in px. */
-const PILE_SPREAD = 30;
+const PILE_SPREAD = 44;
 /** How high a heap may grow before leaves slide off it. */
-const PILE_HEIGHT = 19;
+const PILE_HEIGHT = 9.5;
 const DRIFT_BIN_PX = 2;
 const PERIM_PAD = 18;
 
-/**
- * High-craft SVG pets that roam the top ridge of the dock for each theme.
- * Controlled by `PET_SYSTEM_ENABLED` alongside the Snowman pet.
- */
-function renderThemePetSvg(season: SeasonEffect | null): React.ReactNode {
-  switch (season) {
-    case "wave":
-      return (
-        <svg viewBox="0 0 30 22" width="26" height="19" fill="none">
-          <defs>
-            <radialGradient id="petCrabBody" cx="38%" cy="30%" r="65%">
-              <stop offset="0%" stopColor="#ff8866"/>
-              <stop offset="55%" stopColor="#e04324"/>
-              <stop offset="100%" stopColor="#821b09"/>
-            </radialGradient>
-          </defs>
-          <path className="pet-legs" d="M8.5,14 L4,17 L3,19.5 M9.5,15.5 L5.5,19 M21.5,14 L26,17 L27,19.5 M20.5,15.5 L24.5,19" stroke="#b02c15" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
-          <g className="pet-claw-l">
-            <path d="M8.5,11 C5,7.5 3.5,4 6,2 C7.8,3.8 7.5,6.5 9.5,8" fill="url(#petCrabBody)" stroke="#751707" strokeWidth="0.85" strokeLinecap="round"/>
-          </g>
-          <g className="pet-claw-r">
-            <path d="M21.5,11 C25,7.5 26.5,4 24,2 C22.2,3.8 22.5,6.5 20.5,8" fill="url(#petCrabBody)" stroke="#751707" strokeWidth="0.85" strokeLinecap="round"/>
-          </g>
-          <ellipse cx="15" cy="13" rx="7.2" ry="5.0" fill="url(#petCrabBody)" stroke="#751707" strokeWidth="0.95"/>
-          <ellipse cx="13.2" cy="10.8" rx="3.0" ry="1.25" fill="rgba(255,230,215,0.48)"/>
-          <line x1="12.2" y1="8.6" x2="11.6" y2="5.8" stroke="#751707" strokeWidth="1.2" strokeLinecap="round"/>
-          <line x1="17.8" y1="8.6" x2="18.4" y2="5.8" stroke="#751707" strokeWidth="1.2" strokeLinecap="round"/>
-          <g className="pet-eye">
-            <circle cx="11.6" cy="5.4" r="1.35" fill="#111"/><circle cx="18.4" cy="5.4" r="1.35" fill="#111"/>
-            <circle cx="11.1" cy="5.0" r="0.45" fill="#fff"/><circle cx="17.9" cy="5.0" r="0.45" fill="#fff"/>
-          </g>
-        </svg>
-      );
-    case "rain":
-      return (
-        <svg viewBox="0 0 28 22" width="25" height="19" fill="none">
-          <defs>
-            <radialGradient id="petFrogBody" cx="35%" cy="28%" r="70%">
-              <stop offset="0%" stopColor="#80f28b"/>
-              <stop offset="55%" stopColor="#35b346"/>
-              <stop offset="100%" stopColor="#145920"/>
-            </radialGradient>
-          </defs>
-          <path d="M7.5,16 C4.5,16.5 3.5,19.5 6.5,19.8 M20.5,16 C23.5,16.5 24.5,19.5 21.5,19.8" stroke="#145920" strokeWidth="1.7" strokeLinecap="round"/>
-          <ellipse cx="14" cy="14.5" rx="7.6" ry="5.0" fill="url(#petFrogBody)" stroke="#145920" strokeWidth="0.95"/>
-          <ellipse className="pet-breathe" cx="14" cy="15.5" rx="4.8" ry="2.9" fill="#c2fad0"/>
-          <circle cx="10" cy="9" r="2.9" fill="url(#petFrogBody)" stroke="#145920" strokeWidth="0.9"/>
-          <circle cx="18" cy="9" r="2.9" fill="url(#petFrogBody)" stroke="#145920" strokeWidth="0.9"/>
-          <g className="pet-eye">
-            <circle cx="10" cy="8.9" r="1.35" fill="#111"/><circle cx="18" cy="8.9" r="1.35" fill="#111"/>
-            <circle cx="9.5" cy="8.4" r="0.5" fill="#fff"/><circle cx="17.5" cy="8.4" r="0.5" fill="#fff"/>
-          </g>
-          <ellipse cx="8.2" cy="12.5" rx="1.2" ry="0.65" fill="rgba(255,140,160,0.45)"/>
-          <ellipse cx="19.8" cy="12.5" rx="1.2" ry="0.65" fill="rgba(255,140,160,0.45)"/>
-          <path d="M11.6,12.8 Q14,14.3 16.4,12.8" stroke="#145920" strokeWidth="0.85" strokeLinecap="round"/>
-          <path className="pet-tongue" d="M14,13.2 Q19.5,11.5 23.8,9.2" stroke="#ff5e8a" strokeWidth="1.9" strokeLinecap="round"/>
-          <circle className="pet-tongue" cx="23.8" cy="9.2" r="1.4" fill="#ff5e8a"/>
-        </svg>
-      );
-    case "leaves":
-      return (
-        <svg viewBox="0 0 30 26" width="28" height="24" fill="none">
-          <defs>
-            <radialGradient id="petCatFur" cx="34%" cy="22%" r="80%">
-              <stop offset="0%" stopColor="#4a4354"/>
-              <stop offset="46%" stopColor="#241f2b"/>
-              <stop offset="100%" stopColor="#09080c"/>
-            </radialGradient>
-            <radialGradient id="petCatHeadFur" cx="34%" cy="20%" r="78%">
-              <stop offset="0%" stopColor="#544c5f"/>
-              <stop offset="50%" stopColor="#282231"/>
-              <stop offset="100%" stopColor="#0b0910"/>
-            </radialGradient>
-            <linearGradient id="petCatTailFur" x1="0.1" y1="0.9" x2="0.9" y2="0.1">
-              <stop offset="0%" stopColor="#332c3d"/>
-              <stop offset="55%" stopColor="#1a1621"/>
-              <stop offset="100%" stopColor="#07060a"/>
-            </linearGradient>
-            <radialGradient id="petCatEye" cx="42%" cy="30%" r="72%">
-              <stop offset="0%" stopColor="#ddffa2"/>
-              <stop offset="52%" stopColor="#8fd94f"/>
-              <stop offset="100%" stopColor="#3a7318"/>
-            </radialGradient>
-          </defs>
-
-          <ellipse cx="14.6" cy="24.7" rx="9.2" ry="1.7" fill="rgba(0,0,0,0.45)"/>
-
-          {/* Tail sits behind the body and swishes from its base. */}
-          <g className="pet-tail">
-            <path d="M20.2,22.4 C25.9,22.7 29.0,19.2 27.7,14.9 C26.8,11.6 23.8,10.5 22.6,12.4 C21.6,13.9 23.2,15.3 24.5,14.3" stroke="url(#petCatTailFur)" strokeWidth="3.15" strokeLinecap="round"/>
-            <path d="M25.4,11.8 C27.3,13.2 28.0,16.1 27.4,18.4" stroke="rgba(200,186,220,0.22)" strokeWidth="0.8" strokeLinecap="round"/>
-          </g>
-
-          {/* Body, chest fur and front paws. */}
-          <ellipse className="pet-breathe" cx="13.8" cy="18.9" rx="7.5" ry="5.9" fill="url(#petCatFur)" stroke="#060509" strokeWidth="0.85"/>
-          <path d="M14.1,15.5 C11.7,16.5 10.6,18.7 11.3,21.2 C12.5,22.5 14.5,22.8 15.8,21.7 C16.7,19.4 16.0,16.6 14.1,15.5 Z" fill="rgba(155,142,175,0.16)"/>
-          <ellipse cx="10.6" cy="22.3" rx="1.95" ry="1.5" fill="#241f2b" stroke="#060509" strokeWidth="0.6"/>
-          <ellipse cx="16.7" cy="22.4" rx="1.95" ry="1.5" fill="#241f2b" stroke="#060509" strokeWidth="0.6"/>
-          <path d="M9.6,22.5 L9.4,23.2 M10.6,22.6 L10.5,23.3 M11.6,22.5 L11.5,23.2" stroke="rgba(205,195,220,0.26)" strokeWidth="0.4" strokeLinecap="round"/>
-
-          {/* Ears, then the head over them. */}
-          <path d="M9.6,9.7 L8.1,3.0 L13.3,6.6 Z" fill="url(#petCatHeadFur)" stroke="#060509" strokeWidth="0.85" strokeLinejoin="round"/>
-          <path d="M19.5,9.5 L21.2,2.8 L16.0,6.5 Z" fill="url(#petCatHeadFur)" stroke="#060509" strokeWidth="0.85" strokeLinejoin="round"/>
-          <path d="M10.4,8.6 L9.6,4.8 L12.3,6.9 Z" fill="#c98aa8"/>
-          <path d="M18.7,8.5 L19.6,4.6 L16.8,6.8 Z" fill="#c98aa8"/>
-          <ellipse cx="14.5" cy="11.6" rx="6.4" ry="5.7" fill="url(#petCatHeadFur)" stroke="#060509" strokeWidth="0.85"/>
-          <path d="M10.1,9.6 C11.4,7.1 13.6,6.2 15.7,6.7" stroke="rgba(216,204,234,0.3)" strokeWidth="0.9" strokeLinecap="round"/>
-
-          {/* Eyes: big, green, feline. */}
-          <g className="pet-eye">
-            <ellipse cx="12.1" cy="11.3" rx="1.55" ry="1.8" fill="url(#petCatEye)" stroke="#1a1408" strokeWidth="0.35"/>
-            <ellipse cx="16.9" cy="11.3" rx="1.55" ry="1.8" fill="url(#petCatEye)" stroke="#1a1408" strokeWidth="0.35"/>
-            <ellipse cx="12.1" cy="11.3" rx="0.44" ry="1.55" fill="#0d1207"/>
-            <ellipse cx="16.9" cy="11.3" rx="0.44" ry="1.55" fill="#0d1207"/>
-            <circle cx="11.58" cy="10.55" r="0.4" fill="#fff"/>
-            <circle cx="16.38" cy="10.55" r="0.4" fill="#fff"/>
-          </g>
-
-          {/* Muzzle, nose, mouth, whiskers. */}
-          <ellipse cx="14.5" cy="14.2" rx="3.1" ry="2.3" fill="rgba(180,164,196,0.14)"/>
-          <path d="M13.4,13.5 L15.6,13.5 L14.5,14.5 Z" fill="#e78aa6"/>
-          <path d="M14.5,14.5 L14.5,15.1" stroke="#6b5a70" strokeWidth="0.5" strokeLinecap="round"/>
-          <path d="M14.5,15.1 Q13.5,16.0 12.7,15.3 M14.5,15.1 Q15.5,16.0 16.3,15.3" stroke="#6b5a70" strokeWidth="0.5" strokeLinecap="round"/>
-          <path d="M9.9,12.4 L6.1,11.5 M9.9,13.5 L6.1,13.9 M19.1,12.4 L22.9,11.5 M19.1,13.5 L22.9,13.9" stroke="rgba(226,218,240,0.6)" strokeWidth="0.45" strokeLinecap="round"/>
-          <ellipse cx="10.2" cy="13.4" rx="1.15" ry="0.6" fill="rgba(220,120,150,0.22)"/>
-          <ellipse cx="18.8" cy="13.4" rx="1.15" ry="0.6" fill="rgba(220,120,150,0.22)"/>
-        </svg>
-      );
-    case "blossom":
-      return (
-        <svg viewBox="0 0 30 28" width="27" height="25" fill="none">
-          <defs>
-            <radialGradient id="petRabbitFur" cx="36%" cy="22%" r="78%">
-              <stop offset="0%" stopColor="#ffffff"/>
-              <stop offset="52%" stopColor="#f7f3f8"/>
-              <stop offset="100%" stopColor="#d8d1e0"/>
-            </radialGradient>
-            <linearGradient id="petRabbitEarInner" x1="0.5" y1="0" x2="0.5" y2="1">
-              <stop offset="0%" stopColor="#ffdbe9"/>
-              <stop offset="70%" stopColor="#f6b7ce"/>
-              <stop offset="100%" stopColor="#e296b6"/>
-            </linearGradient>
-          </defs>
-
-          <ellipse cx="14.6" cy="26.3" rx="8.6" ry="1.6" fill="rgba(0,0,0,0.4)"/>
-
-          {/* Cotton tail tucked behind the haunch. */}
-          <circle cx="7.0" cy="20.2" r="2.9" fill="#ffffff" stroke="#d5cddf" strokeWidth="0.8"/>
-          <circle cx="6.4" cy="19.6" r="1.15" fill="#fdfbfe"/>
-
-          {/* Body and the big hind foot rabbits sit on. */}
-          <ellipse className="pet-breathe" cx="14.6" cy="20.0" rx="7.0" ry="5.7" fill="url(#petRabbitFur)" stroke="#d2c9dc" strokeWidth="0.85"/>
-          <ellipse cx="18.0" cy="21.4" rx="4.3" ry="3.5" fill="#fbf8fd" stroke="#d7cfe0" strokeWidth="0.6"/>
-          <ellipse cx="17.3" cy="24.3" rx="2.9" ry="1.55" fill="#ffffff" stroke="#d2c9dc" strokeWidth="0.7"/>
-          <path d="M15.4,24.3 L15.1,24.9 M16.5,24.6 L16.3,25.1 M17.6,24.6 L17.5,25.1" stroke="rgba(188,172,204,0.5)" strokeWidth="0.4" strokeLinecap="round"/>
-
-          {/* Ears with a soft inner gradient. */}
-          <g className="pet-ear-l">
-            <path d="M11.6,12.2 C10.2,7.4 9.4,2.6 11.9,2.3 C14.3,2.0 14.1,7.0 13.9,11.8 Z" fill="url(#petRabbitFur)" stroke="#d2c9dc" strokeWidth="0.85"/>
-            <path d="M11.9,10.4 C11.3,7.0 11.2,4.4 12.1,4.3 C13.0,4.2 12.9,6.9 12.8,10.2 Z" fill="url(#petRabbitEarInner)"/>
-          </g>
-          <g className="pet-ear-r">
-            <path d="M17.4,12.2 C18.8,7.4 19.6,2.6 17.1,2.3 C14.7,2.0 14.9,7.0 15.1,11.8 Z" fill="url(#petRabbitFur)" stroke="#d2c9dc" strokeWidth="0.85"/>
-            <path d="M17.1,10.4 C17.7,7.0 17.8,4.4 16.9,4.3 C16.0,4.2 16.1,6.9 16.2,10.2 Z" fill="url(#petRabbitEarInner)"/>
-          </g>
-
-          {/* Head. */}
-          <ellipse cx="14.6" cy="14.4" rx="6.1" ry="5.4" fill="url(#petRabbitFur)" stroke="#d2c9dc" strokeWidth="0.85"/>
-          <path d="M10.6,11.4 C11.8,9.3 13.7,8.7 15.5,9.0" stroke="rgba(255,255,255,0.95)" strokeWidth="0.95" strokeLinecap="round"/>
-
-          {/* Eyes. */}
-          <g className="pet-eye">
-            <ellipse cx="12.2" cy="14.1" rx="1.05" ry="1.3" fill="#2b2230"/>
-            <ellipse cx="17.0" cy="14.1" rx="1.05" ry="1.3" fill="#2b2230"/>
-            <circle cx="11.84" cy="13.62" r="0.38" fill="#fff"/>
-            <circle cx="16.64" cy="13.62" r="0.38" fill="#fff"/>
-          </g>
-
-          {/* Blush, nose, mouth and the little front teeth. */}
-          <ellipse cx="10.1" cy="16.1" rx="1.3" ry="0.72" fill="rgba(255,150,185,0.4)"/>
-          <ellipse cx="19.1" cy="16.1" rx="1.3" ry="0.72" fill="rgba(255,150,185,0.4)"/>
-          <path d="M13.7,15.7 L15.5,15.7 L14.6,16.7 Z" fill="#f0729a"/>
-          <path d="M14.6,16.7 L14.6,17.3" stroke="#c395ae" strokeWidth="0.5" strokeLinecap="round"/>
-          <path d="M14.6,17.3 Q13.6,18.1 12.8,17.4 M14.6,17.3 Q15.6,18.1 16.4,17.4" stroke="#c395ae" strokeWidth="0.5" strokeLinecap="round"/>
-          <rect x="13.82" y="17.32" width="1.56" height="1.1" rx="0.3" fill="#fff" stroke="#ddd4e4" strokeWidth="0.3"/>
-          <path d="M10.4,15.9 L7.0,15.2 M10.4,16.9 L7.0,17.3 M18.8,15.9 L22.2,15.2 M18.8,16.9 L22.2,17.3" stroke="rgba(210,196,224,0.85)" strokeWidth="0.45" strokeLinecap="round"/>
-
-          {/* Front paws. */}
-          <ellipse cx="11.5" cy="23.4" rx="1.6" ry="1.1" fill="#ffffff" stroke="#d7cfe0" strokeWidth="0.55"/>
-          <ellipse cx="14.3" cy="23.6" rx="1.6" ry="1.1" fill="#ffffff" stroke="#d7cfe0" strokeWidth="0.55"/>
-        </svg>
-      );
-    case "venom":
-      return (
-        <svg viewBox="0 0 30 22" width="26" height="19" fill="none">
-          <defs>
-            <radialGradient id="petSpiderBody" cx="35%" cy="28%" r="70%">
-              <stop offset="0%" stopColor="#262c34"/>
-              <stop offset="45%" stopColor="#0a0c10"/>
-              <stop offset="100%" stopColor="#020304"/>
-            </radialGradient>
-          </defs>
-          <path className="pet-web-thread" d="M15,8 L15,-22" stroke="rgba(225,238,248,0.68)" strokeWidth="0.9" strokeLinecap="round"/>
-          <path className="pet-legs" d="M10.5,11.5 L5,7.2 L2.8,11.5 M10.5,13.2 L4,13.2 L2.2,17 M11,14.8 L6,18.5 L4.8,20.5 M19.5,11.5 L25,7.2 L27.2,11.5 M19.5,13.2 L26,13.2 L27.8,17 M19,14.8 L24,18.5 L25.2,20.5" stroke="#050709" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round"/>
-          <ellipse cx="15" cy="13" rx="5.0" ry="4.2" fill="url(#petSpiderBody)" stroke="rgba(225,238,248,0.68)" strokeWidth="0.8"/>
-          <ellipse cx="13.8" cy="11.4" rx="1.8" ry="0.9" fill="rgba(235,245,255,0.32)"/>
-          <circle cx="15" cy="8.6" r="2.8" fill="url(#petSpiderBody)" stroke="rgba(225,238,248,0.58)" strokeWidth="0.7"/>
-          <path d="M13.0,8.1 L14.4,9.0 L13.2,9.5 Z M17.0,8.1 L15.6,9.0 L16.8,9.5 Z" fill="#f5f9ff"/>
-        </svg>
-      );
-    case "bordeaux":
-      return (
-        <svg viewBox="0 0 30 24" width="25" height="20" fill="none">
-          <defs>
-            <radialGradient id="petRavenBody" cx="35%" cy="28%" r="72%">
-              <stop offset="0%" stopColor="#3b0c18"/>
-              <stop offset="55%" stopColor="#140308"/>
-              <stop offset="100%" stopColor="#050102"/>
-            </radialGradient>
-          </defs>
-          <path d="M6,16.5 C7.2,9.5 12.8,5.2 18.2,6.8 C21.2,7.8 22.4,11.8 20.2,16.2 L9.5,18.2 L4.5,20.2 Z" fill="url(#petRavenBody)" stroke="#a31c38" strokeWidth="0.9"/>
-          <path className="pet-wing-l" d="M9.5,11.5 C12.5,10.2 16.5,11.8 17.5,15.5 C14.5,16.5 11,15.8 9.5,11.5 Z" fill="#290610" stroke="rgba(215,60,92,0.55)" strokeWidth="0.65"/>
-          <path d="M20.2,8.4 L26.5,10.2 L20.8,11.8 Z" fill="#2e0812" stroke="#d43554" strokeWidth="0.75"/>
-          <g className="pet-eye">
-            <circle cx="19.0" cy="9.0" r="1.2" fill="#ff3358"/>
-            <circle cx="18.6" cy="8.6" r="0.4" fill="#fff"/>
-          </g>
-          <path d="M12.8,18 L12.2,21.2 M16.2,18 L16.8,21.2" stroke="#6b1224" strokeWidth="1.4" strokeLinecap="round"/>
-        </svg>
-      );
-    case "tentacle":
-      return (
-        <svg viewBox="0 0 28 24" width="24" height="20" fill="none">
-          <defs>
-            <radialGradient id="petOctoHead" cx="36%" cy="28%" r="70%">
-              <stop offset="0%" stopColor="#46286b"/>
-              <stop offset="55%" stopColor="#1c0f2e"/>
-              <stop offset="100%" stopColor="#090412"/>
-            </radialGradient>
-          </defs>
-          <g className="pet-sway">
-            <path d="M8.5,16.5 Q6,20.2 4,19 M11.2,17 Q10,21 8.5,20.5 M14,17.2 Q14,21.2 15.8,20.5 M17.5,17 Q19.5,21 22.5,19.2" stroke="#180c29" strokeWidth="2.2" strokeLinecap="round"/>
-            <path d="M8.5,16.5 Q6,20.2 4,19 M17.5,17 Q19.5,21 22.5,19.2" stroke="rgba(215,185,245,0.55)" strokeWidth="0.65" strokeLinecap="round"/>
-          </g>
-          <path d="M7.5,14 C7.5,6.2 20.5,6.2 20.5,14 C20.5,16.2 18.2,17.2 14,17.2 C9.8,17.2 7.5,16.2 7.5,14 Z" fill="url(#petOctoHead)" stroke="rgba(215,185,245,0.68)" strokeWidth="0.9"/>
-          <ellipse cx="11.5" cy="9.5" rx="2.2" ry="1.0" fill="rgba(235,215,255,0.32)"/>
-          <g className="pet-eye">
-            <circle cx="11.2" cy="12.4" r="1.45" fill="#f0e2ff"/><circle cx="16.8" cy="12.4" r="1.45" fill="#f0e2ff"/>
-            <circle cx="11.4" cy="12.4" r="0.7" fill="#09040f"/><circle cx="17.0" cy="12.4" r="0.7" fill="#09040f"/>
-          </g>
-        </svg>
-      );
-    case "eclipse":
-      return (
-        <svg viewBox="0 0 26 24" width="23" height="21" fill="none">
-          <defs>
-            <radialGradient id="petOwlBody" cx="38%" cy="28%" r="72%">
-              <stop offset="0%" stopColor="#2e3547"/>
-              <stop offset="60%" stopColor="#12151f"/>
-              <stop offset="100%" stopColor="#06080d"/>
-            </radialGradient>
-          </defs>
-          <path d="M7.5,7.5 L5.8,4.2 L10.2,6.2 L15.8,6.2 L20.2,4.2 L18.5,7.5 C20.5,9.8 20.8,16.2 18,19 C15.8,20.8 10.2,20.8 8,19 C5.2,16.2 5.5,9.8 7.5,7.5 Z" fill="url(#petOwlBody)" stroke="#c4d6f2" strokeWidth="0.9"/>
-          <path className="pet-wing-l" d="M6.5,12 C5.2,14.2 5.8,17 7.8,18.2" stroke="#9eb6de" strokeWidth="0.9" strokeLinecap="round"/>
-          <path className="pet-wing-r" d="M19.5,12 C20.8,14.2 20.2,17 18.2,18.2" stroke="#9eb6de" strokeWidth="0.9" strokeLinecap="round"/>
-          <circle cx="10.4" cy="11.0" r="2.3" fill="#06080e" stroke="#e2ecfc" strokeWidth="0.75"/>
-          <circle cx="15.6" cy="11.0" r="2.3" fill="#06080e" stroke="#e2ecfc" strokeWidth="0.75"/>
-          <g className="pet-eye">
-            <circle cx="10.4" cy="11.0" r="1.0" fill="#f2f7ff"/><circle cx="15.6" cy="11.0" r="1.0" fill="#f2f7ff"/>
-          </g>
-          <path d="M12.1,12.4 L13,14.2 L13.9,12.4 Z" fill="#c4d6f2"/>
-          <path d="M10.2,19.8 L10.2,21.8 M15.8,19.8 L15.8,21.8" stroke="#9ab0d4" strokeWidth="1.3" strokeLinecap="round"/>
-        </svg>
-      );
-    case "gilded":
-    case "helios":
-      return (
-        <svg viewBox="0 0 28 22" width="24" height="19" fill="none">
-          <defs>
-            <radialGradient id="petBeeBody" cx="35%" cy="28%" r="70%">
-              <stop offset="0%" stopColor="#ffe999"/>
-              <stop offset="55%" stopColor="#e6a422"/>
-              <stop offset="100%" stopColor="#7a4c06"/>
-            </radialGradient>
-          </defs>
-          <g className="pet-wing-l">
-            <ellipse cx="9.8" cy="8.8" rx="4.6" ry="2.6" transform="rotate(-24 9.8 8.8)" fill="rgba(255,248,214,0.82)" stroke="#c98512" strokeWidth="0.8"/>
-          </g>
-          <g className="pet-wing-r">
-            <ellipse cx="18.2" cy="8.8" rx="4.6" ry="2.6" transform="rotate(24 18.2 8.8)" fill="rgba(255,248,214,0.82)" stroke="#c98512" strokeWidth="0.8"/>
-          </g>
-          <ellipse cx="14" cy="13.5" rx="4.6" ry="5.4" fill="url(#petBeeBody)" stroke="#6e4405" strokeWidth="0.95"/>
-          <path d="M10.0,12.4 H18.0 M10.0,15.2 H18.0" stroke="#6e4405" strokeWidth="1.15"/>
-          <circle cx="14" cy="8.0" r="2.2" fill="#7d4f06"/>
-          <circle cx="13.2" cy="7.5" r="0.55" fill="#fff9e2"/><circle cx="14.8" cy="7.5" r="0.55" fill="#fff9e2"/>
-        </svg>
-      );
-    default:
-      return null;
-  }
-}
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -631,15 +337,15 @@ function pileLeaf(
   // Every drop has its own shape: a heap that always peaks dead centre and is
   // always exactly PILE_SPREAD wide looks stamped. The peak leans, the width
   // breathes, and a few leaves land well outside it like real strays.
-  const lean = (Math.random() - 0.5) * PILE_SPREAD * 0.75;
-  const spread = PILE_SPREAD * (0.72 + Math.random() * 0.62);
-  const peak = PILE_HEIGHT * (0.78 + Math.random() * 0.34);
+  const lean = (Math.random() - 0.5) * PILE_SPREAD * 0.3;
+  const spread = PILE_SPREAD * (0.85 + Math.random() * 0.25);
+  const peak = PILE_HEIGHT * (0.88 + Math.random() * 0.18);
   let placed = 0;
   for (let attempt = 0; attempt < count * 10 && placed < count; attempt++) {
     // Two uniforms summed: leaves gather towards the middle of the heap.
-    const stray = Math.random() < 0.09;
+    const stray = Math.random() < 0.03;
     const dx = stray
-      ? (Math.random() < 0.5 ? -1 : 1) * spread * (1.1 + Math.random() * 0.8)
+      ? (Math.random() < 0.5 ? -1 : 1) * spread * (1.05 + Math.random() * 0.35)
       : lean + (Math.random() + Math.random() - 1) * spread;
     const t = Math.min(1, Math.abs(dx - lean) / spread);
     // Height this offset may reach: full at the peak, tapering to the sides with
@@ -653,15 +359,15 @@ function pileLeaf(
     let near = 0;
     for (let i = 0; i < pile.length; i++) {
       const s = pile[i];
-      if (!s.active || Math.abs(s.x - px) > 6) continue;
+      if (!s.active || Math.abs(s.x - px) > 8) continue;
       near++;
       const l = liftOf(s);
       if (l > top) top = l;
     }
-    // Stacking on a nearly empty column occasionally slips a little sideways,
-    // which is what stops a heap growing as one tidy column.
-    const jitter = near === 0 ? (Math.random() - 0.5) * 1.6 : 0;
-    const nextLift = top + 1.75 + Math.random() * 1.1;
+    // Stacking on a column that already has leaves nudges the new one sideways,
+    // so the heap settles as a loose carpet instead of one tall tower.
+    const jitter = near === 0 ? (Math.random() - 0.5) * 2.2 : (Math.random() - 0.5) * 4.2;
+    const nextLift = top + 1.55 + Math.random() * 0.95;
     // The heap has no room left here: let this leaf slide off the side.
     if (!stray && nextLift > ceiling) continue;
 
@@ -675,7 +381,7 @@ function pileLeaf(
     if (!slot) return;
 
     slot.active = true;
-    slot.x = clamp(px + jitter, 3, w - 3);
+    slot.x = clamp(px + jitter, 10, w - 10);
     slot.y = ridgeEdge === "bottom" ? h + nextLift : -nextLift;
     // A settled leaf lies mostly flat with a slight tilt. Fully random angles
     // read as confetti, not as leaves resting on each other; a rare upright one
@@ -970,6 +676,16 @@ function buildPerimeterMarkup(
   if (season === "snow") {
     const frostId = `kiroFrostRim-${uid}`;
     const blurId = `kiroFrostBlur-${uid}`;
+    const frostTop =
+      `<stop offset="0%" stop-color="#ffffff" stop-opacity="0.72"/>
+       <stop offset="38%" stop-color="#dcefff" stop-opacity="0.4"/>
+       <stop offset="72%" stop-color="#c3e2ff" stop-opacity="0.12"/>
+       <stop offset="100%" stop-color="#b8dcff" stop-opacity="0"/>`;
+    const frostBottom =
+      `<stop offset="0%" stop-color="#b8dcff" stop-opacity="0"/>
+       <stop offset="42%" stop-color="#c9e5ff" stop-opacity="0.16"/>
+       <stop offset="78%" stop-color="#e6f4ff" stop-opacity="0.44"/>
+       <stop offset="100%" stop-color="#ffffff" stop-opacity="0.74"/>`;
 
     // The rim fades away from the free edge, so the surface reads as "frosted
     // glass" instead of having a grey 1px border drawn around it.
@@ -977,16 +693,10 @@ function buildPerimeterMarkup(
     //  - Notch (free edge is the bottom): strongest at the bottom, gone upward.
     const rimGrad = openBottom
       ? `<linearGradient id="${frostId}" x1="0" y1="0" x2="0" y2="1">
-           <stop offset="0%" stop-color="#ffffff" stop-opacity="0.72"/>
-           <stop offset="38%" stop-color="#dcefff" stop-opacity="0.4"/>
-           <stop offset="72%" stop-color="#c3e2ff" stop-opacity="0.12"/>
-           <stop offset="100%" stop-color="#b8dcff" stop-opacity="0"/>
+           ${frostTop}
          </linearGradient>`
       : `<linearGradient id="${frostId}" x1="0" y1="0" x2="0" y2="1">
-           <stop offset="0%" stop-color="#b8dcff" stop-opacity="0"/>
-           <stop offset="42%" stop-color="#c9e5ff" stop-opacity="0.16"/>
-           <stop offset="78%" stop-color="#e6f4ff" stop-opacity="0.44"/>
-           <stop offset="100%" stop-color="#ffffff" stop-opacity="0.74"/>
+           ${frostBottom}
          </linearGradient>`;
 
     const defs =
@@ -2187,19 +1897,24 @@ export function SeasonLayer({
   const season = seasonOverride !== undefined ? seasonOverride : activeSeason;
   const petSettings = usePetSettings();
   const entitlements = useEntitlements();
-  // Building a snowman out of a rolled snowball is the one paid pet: rolling
-  // the ball and shaking it off the bar stays free for everyone.
-  const snowmanUnlocked = petOverride ?? entitlements.pets;
+  const petPreview = usePetPreview();
+  // A preview unlocks the pet for 2 minutes without the pack.
+  const petUnlocked = petPreview !== null || (petOverride ?? entitlements.pets);
+  // Every pet is part of the "Kiro Pets" pack (or the Lifetime bundle): the
+  // theme decides *which* pet walks along the edge, the pack decides *whether*
+  // one may. Rolling snow and shaking it off the dock stays free.
+  const snowmanUnlocked = petUnlocked;
   const petAllowedOnSurface =
-    petOverride ??
-    (PET_SYSTEM_ENABLED &&
-      petSettings.enabled &&
-      (petSettings.surface === "both" ||
-        (openBottom ? petSettings.surface === "dock" : petSettings.surface === "notch")));
+    petUnlocked &&
+    PET_SYSTEM_ENABLED &&
+    petSettings.enabled &&
+    (petSettings.surface === "both" ||
+      (openBottom ? petSettings.surface === "dock" : petSettings.surface === "notch"));
   const effectivePetSeason: SeasonEffect | null = season;
+  const renderedPetSeason: SeasonEffect | null = petPreview ?? effectivePetSeason;
   const petScaleMult =
     petScaleOverride ??
-    (petSettings.scale === "small" ? 0.82 : petSettings.scale === "large" ? 1.24 : 1);
+    (petSettings.scale === "small" ? 0.82 : 1);
   const uid = useId().replace(/:/g, "");
   const snowGradId = `kiroSnowFill-${uid}`;
   const iceGradId = `kiroIceFill-${uid}`;
@@ -2229,8 +1944,8 @@ export function SeasonLayer({
   const snowmanRefs = useRef<(HTMLSpanElement | null)[]>([]);
   const petRef = useRef<HTMLSpanElement | null>(null);
   const petEmoteRef = useRef<HTMLSpanElement | null>(null);
+  const petFollowingRef = useRef(false);
   const popRefs = useRef<(HTMLSpanElement | null)[]>([]);
-
   const simRef = useRef<{
     bins: Float32Array;
     profile: Float32Array;
@@ -2468,12 +2183,12 @@ export function SeasonLayer({
   const ridgeEdge: "top" | "bottom" = edge === "bottom" && !openBottom ? "bottom" : "top";
 
   const icicles = useMemo(
-    () => (season === "snow" && geom.w > 0 ? buildIcicles(geom.w, geom.h, corners, ridgeEdge) : []),
+    () => (isSnowSurface(season) && geom.w > 0 ? buildIcicles(geom.w, geom.h, corners, ridgeEdge) : []),
     [season, geom.w, geom.h, corners, ridgeEdge]
   );
 
   const sparkles = useMemo(
-    () => (season === "snow" && geom.w > 0 ? buildSnowSparkles(geom.w, geom.h, ridgeEdge) : []),
+    () => (isSnowSurface(season) && geom.w > 0 ? buildSnowSparkles(geom.w, geom.h, ridgeEdge) : []),
     [season, geom.w, geom.h, ridgeEdge]
   );
 
@@ -2497,9 +2212,9 @@ export function SeasonLayer({
     const binCount = clamp(Math.round(geom.w / DRIFT_BIN_PX), 20, 320);
     const storeKey = season ?? "";
     if (sim.bins.length !== binCount || sim.storeKey !== storeKey) {
-      const saved = season === "snow" ? driftStore.get(storeKey) : undefined;
+      const saved = isSnowSurface(season) ? driftStore.get(storeKey) : undefined;
       const next = new Float32Array(binCount);
-      if (season === "snow") {
+      if (isSnowSurface(season)) {
         sim.profile = buildDriftProfile(binCount);
         if (saved && saved.length > 0) {
           // Resume exactly where the bank was: the surface may have changed
@@ -2518,7 +2233,7 @@ export function SeasonLayer({
       }
       sim.bins = next;
       sim.storeKey = storeKey;
-      if (season === "snow") driftStore.set(storeKey, sim.bins);
+      if (isSnowSurface(season)) driftStore.set(storeKey, sim.bins);
     }
 
     if (sim.iceHealth.length !== icicles.length) {
@@ -2537,7 +2252,7 @@ export function SeasonLayer({
           p.active = true;
           p.x = Math.random() * geom.w;
           p.y = -15 - Math.random() * 65;
-          p.vy = season === "rain" ? 135 + Math.random() * 60 : 22 + Math.random() * 24;
+          p.vy = season === "rain" ? 135 + Math.random() * 60 : season === "snow" ? 14 + Math.random() * 14 : 20 + Math.random() * 20;
           p.vx = season === "rain" ? -16 : (Math.random() - 0.5) * 14;
           p.rot = Math.random() * 360;
           p.vr = (Math.random() - 0.5) * 90;
@@ -2614,6 +2329,31 @@ export function SeasonLayer({
       unlistenAck?.();
     };
   }, [petAllowedOnSurface, petSettings.surface, effectivePetSeason, surfaceId, effectivePaused]);
+
+  useEffect(() => {
+    let alive = true;
+    let unlistenFollow: (() => void) | undefined;
+    listen<boolean>("kiro-pet-follow-state", (event) => {
+      if (!alive) return;
+      const following = Boolean(event.payload);
+      petFollowingRef.current = following;
+      if (!following) {
+        const cr = simRef.current.crab;
+        cr.hopVy = -115;
+        cr.hopY = -2;
+        cr.mood = "happy";
+        cr.moodTimer = 1.2;
+      }
+    }).then((fn) => {
+      if (!alive) fn();
+      else unlistenFollow = fn;
+    }).catch(() => {});
+
+    return () => {
+      alive = false;
+      unlistenFollow?.();
+    };
+  }, []);
 
   useEffect(() => {
     if (!season || effectivePaused || !scatter || geom.w <= 0) return;
@@ -2695,7 +2435,7 @@ export function SeasonLayer({
       // Only the edge that is really on screen reacts; the other one is off-screen.
       const ridgeY = sim.ridgeEdge === "bottom" ? sim.h : 0;
 
-      if (sim.season === "snow") {
+      if (isSnowSurface(sim.season)) {
         for (let i = 0; i < sim.icicles.length; i++) {
           const ic = sim.icicles[i];
           if (sim.iceHealth[i] <= 0.25) continue;
@@ -2785,7 +2525,11 @@ export function SeasonLayer({
       // the edge and land again later, which is what walking through a pile of
       // leaves actually does. The heap itself is grown by the leaves falling on
       // it, never by the cursor, so sweeping can only take it apart.
-      if ((sim.season === "leaves" || sim.season === "blossom") && sim.heapable && moving) {
+      if (
+        (sim.season === "leaves" || sim.season === "blossom") &&
+        sim.heapable &&
+        moving
+      ) {
         const kind = sim.season === "leaves" ? "leaf" : "petal";
         const knocked = knockLeaves(sim.pile, sim.ridgeEdge, sim.w, sim.h, rx, ry, 26, 4);
         for (const k of knocked) {
@@ -2877,7 +2621,7 @@ export function SeasonLayer({
       lastTs = now;
       const sim = simRef.current;
 
-      if (sim.season === "snow" && sim.icicles.length > 0) {
+      if (isSnowSurface(sim.season) && sim.icicles.length > 0) {
         for (let i = 0; i < sim.icicles.length; i++) {
           let h = sim.iceHealth[i];
           if (h < 1) {
@@ -2912,7 +2656,7 @@ export function SeasonLayer({
         p.y += p.vy * dt;
         p.rot += p.vr * dt;
 
-        if (sim.season === "snow" && sim.bins.length > 0) {
+        if (isSnowSurface(sim.season) && sim.bins.length > 0) {
           // Flakes only pile on the ridge that is actually on screen: the top
           // border for the dock, the free bottom border for the top notch.
           const ridgeY = sim.ridgeEdge === "bottom" ? sim.h : 0;
@@ -2935,7 +2679,10 @@ export function SeasonLayer({
             p.y = ridgeY - 24 - Math.random() * 40;
             p.x = Math.random() * sim.w;
           }
-        } else if (sim.season === "leaves" || sim.season === "blossom") {
+        } else if (
+          sim.season === "leaves" ||
+          sim.season === "blossom"
+        ) {
           // A leaf that reaches the ridge tips over and stays. Most keep falling
           // past it, so the surface still looks exactly as it always did; the few
           // that settle gather at one of a handful of spots along the edge, which
@@ -2948,13 +2695,13 @@ export function SeasonLayer({
             // segment's heart, which sits a little off-centre, and each lobe
             // has its own depth (some are shallow scuffs, some are tall piles
             // to jump into). Bare gaps between lobes keep it natural.
-            const siteCount = clamp(Math.round(sim.w / 165), 3, 9);
+            const siteCount = clamp(Math.round(sim.w / 210), 3, 8);
             const step = sim.w / siteCount;
             const siteIdx = clamp(Math.floor(p.x / step), 0, siteCount - 1);
             const heart = (siteIdx + 0.5) * step + (seededNoise(siteIdx, 733) - 0.5) * step * 0.55;
             const siteX = heart + (Math.random() - 0.5) * 22;
             const fullness = 0.25 + 0.75 * seededNoise(siteIdx, 911);
-            const cap = Math.round(8 + fullness * 30);
+            const cap = Math.round(5 + fullness * 10);
             let near = 0;
             for (let k = 0; k < sim.pile.length; k++) {
               const other = sim.pile[k];
@@ -3019,7 +2766,7 @@ export function SeasonLayer({
             : `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0) rotate(${p.rot.toFixed(0)}deg) scale(${p.scale.toFixed(2)})`;
       }
 
-      if (sim.season === "snow" && sim.dirtyDrift) {
+      if (isSnowSurface(sim.season) && sim.dirtyDrift) {
         sim.dirtyDrift = false;
         const { fill, crest } = buildSnowDriftPath(
           sim.bins,
@@ -3132,7 +2879,7 @@ export function SeasonLayer({
         }
 
         // Kar topu yuvarlandıkça tam altındaki kar birikintisini toplasın
-        if (dist > 0.3 && sim.season === "snow" && sim.bins.length > 0) {
+        if (dist > 0.3 && isSnowSurface(sim.season) && sim.bins.length > 0) {
           const idxCenter = (c.x / sim.w) * (sim.bins.length - 1);
           const rBins = clamp(Math.round(rad / DRIFT_BIN_PX), 3, 8);
           const floor = DRIFT_FULL * 0.03;
@@ -3159,7 +2906,7 @@ export function SeasonLayer({
           const worthSnowman =
             SNOWMAN_ENABLED &&
             sim.snowmanUnlocked &&
-            sim.season === "snow" &&
+            isSnowSurface(sim.season) &&
             !!slot &&
             // The notch band is short: there has to be room to stack three
             // balls standing up from its floor, otherwise the ball just goes
@@ -3190,7 +2937,7 @@ export function SeasonLayer({
             // A ball that never filled up just melts away where it was rolled.
             // Nothing is added back to the drift: the bank keeps exactly the
             // level it had, which is what makes a sweep feel free.
-            const fullBall = sim.season === "snow" && c.mass >= SNOWMAN_MIN_MASS;
+            const fullBall = isSnowSurface(sim.season) && c.mass >= SNOWMAN_MIN_MASS;
             if (fullBall && sim.ridgeEdge === "top") {
               // A full ball and no snowman licence: tip it over the front edge
               // and let it fall off the bar. Still fun, and it keeps the paid
@@ -3257,7 +3004,7 @@ export function SeasonLayer({
         if (!snowmanEl) continue;
         // A season switch or a surface too small to hold it may have invalidated
         // it.
-        if (sm.active && (sim.season !== "snow" || sim.w < 60 || sim.h < 34)) {
+        if (sm.active && (!isSnowSurface(sim.season) || sim.w < 60 || sim.h < 34)) {
           sm.active = false;
           sm.alpha = 0;
         }
@@ -3347,7 +3094,7 @@ export function SeasonLayer({
             cr.hopVy = -95;
             cr.hopY = -1;
           }
-        } else if (!cr.active && cr.transferOutTimer === 0) {
+        } else if (!cr.active && cr.transferOutTimer === 0 && !(sim.petSurface === "both" && !openBottom)) {
           cr.active = true;
           cr.x = Math.max(24, Math.min(sim.w - 24, sim.w * (openBottom ? 0.35 : 0.5)));
           cr.dir = 1;
@@ -3436,7 +3183,13 @@ export function SeasonLayer({
             petEl.classList.toggle("is-curled", cr.mood === "curled");
             petEl.classList.toggle("is-tongue", cr.mood === "tongue");
             petEl.classList.toggle("is-webdrop", cr.mood === "webdrop");
-            petEl.style.opacity = "1";
+            if (petFollowingRef.current) {
+              petEl.style.opacity = "0";
+              petEl.style.pointerEvents = "none";
+            } else {
+              petEl.style.opacity = "1";
+              petEl.style.pointerEvents = "";
+            }
             petEl.style.transform = `translate3d(${cr.x.toFixed(1)}px, ${totalY.toFixed(1)}px, 0) scale(${(faceFlip * sc).toFixed(3)}, ${sc.toFixed(3)}) rotate(${tiltDeg.toFixed(1)}deg)`;
             if (emoteEl) {
               if (cr.emoteTimer > 0 && cr.emote) {
@@ -3598,23 +3351,6 @@ export function SeasonLayer({
     spawnScattered(sim, kind, cr.x, burstY, -cr.dir * 38, burstVy, 7);
   };
 
-  /** Double-clicking a pet sends it hopping over to the other surface (Dock <-> Notch). */
-  const sendPetToOtherSurface = () => {
-    const sim = simRef.current;
-    const cr = sim.crab;
-    const pSeason = sim.petSeason;
-    if (!sim.petAllowed || sim.petSurface !== "both" || !pSeason || pSeason === "snow" || !cr.active) return;
-    cr.active = false;
-    cr.transferOutTimer = 0.65;
-    cr.roamTime = 0;
-    emit("kiro-pet-transfer", {
-      from: surfaceId,
-      to: openBottom ? "notch" : "dock",
-      season: pSeason,
-      dir: cr.dir,
-    }).catch(() => {});
-  };
-
   const burstSnowman = (index: number) => {
     const sim = simRef.current;
     const sm = sim.snowmen[index];
@@ -3686,7 +3422,7 @@ export function SeasonLayer({
         </svg>
       )}
 
-      {season === "snow" && geom.w > 0 && (
+      {isSnowSurface(season) && geom.w > 0 && (
         <svg
           className="season-snow-svg"
           viewBox={`0 -24 ${geom.w} ${geom.h + 48}`}
@@ -3836,7 +3572,7 @@ export function SeasonLayer({
             />
           ))}
 
-        {season === "snow" && geom.w > 40 && (
+        {isSnowSurface(season) && geom.w > 40 && (
           <span
             ref={clumpRef}
             className="season-clump"
@@ -3860,7 +3596,7 @@ export function SeasonLayer({
             the band on the notch — and is scaled down when the surface is short.
             Always in the DOM here and hidden by opacity, so stacking never
             remounts nodes and the frame loop only writes custom properties. */}
-        {petAllowedOnSurface && SNOWMAN_ENABLED && season === "snow" && geom.w > 40 &&
+        {petAllowedOnSurface && SNOWMAN_ENABLED && isSnowSurface(season) && geom.w > 40 &&
           Array.from({ length: SNOWMAN_MAX }, (_, si) => (
             <span
               key={`snowman-${si}`}
@@ -3890,7 +3626,7 @@ export function SeasonLayer({
           ))}
 
         {/* Unified Theme Pet: walks/hops/flutters on both Dock and Notch, and can cross between them. */}
-        {petAllowedOnSurface && effectivePetSeason && effectivePetSeason !== "snow" && effectivePetSeason !== "marble" && geom.w > 60 && (
+        {petAllowedOnSurface && renderedPetSeason && (petPreview || renderedPetSeason !== "snow") && renderedPetSeason !== "marble" && geom.w > 60 && (
           <span
             ref={petRef}
             className={`season-crab${ridgeEdge === "bottom" ? " season-pet-bottom" : ""}`}
@@ -3899,19 +3635,15 @@ export function SeasonLayer({
               e.stopPropagation();
               pokePet();
             }}
-            onDoubleClick={(e) => {
-              e.stopPropagation();
-              sendPetToOtherSurface();
-            }}
             onClick={(e) => e.stopPropagation()}
           >
-            {renderThemePetSvg(effectivePetSeason)}
+            {renderThemePetSvg(renderedPetSeason)}
           </span>
         )}
 
         {/* The pieces a clicked snowman throws, one per ball, hat and scarf. */}
         {SNOWMAN_ENABLED &&
-          season === "snow" &&
+          isSnowSurface(season) &&
           geom.w > 40 &&
           Array.from({ length: MAX_POP_PIECES }, (_, i) => (
             <span

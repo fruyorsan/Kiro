@@ -163,6 +163,87 @@ export function stopSeasonPreview() {
   void invoke("save_setting", { key: SEASON_PREVIEW_SETTING, value: "" }).catch(() => {});
 }
 
+/**
+ * Try a pet for a few minutes without buying the pack.
+ *
+ * Mirrors the theme preview: a temporary override that never touches the
+ * entitlement store, never writes `PET_SYSTEM` settings, and expires on its own.
+ * The dock, the notch and the mini preview all read it through `usePetPreview`,
+ * so one write reaches every window.
+ */
+export const PET_PREVIEW_SETTING = "kiro-pet-preview";
+
+export interface PetPreview {
+  pet: SeasonEffect;
+  until: number;
+}
+
+export function readPetPreview(now = Date.now()): PetPreview | null {
+  try {
+    const raw = localStorage.getItem(PET_PREVIEW_SETTING);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PetPreview> | null;
+    if (!parsed || typeof parsed.pet !== "string") return null;
+    if (typeof parsed.until !== "number" || now >= parsed.until) {
+      localStorage.removeItem(PET_PREVIEW_SETTING);
+      return null;
+    }
+    return { pet: parsed.pet as SeasonEffect, until: parsed.until };
+  } catch {
+    localStorage.removeItem(PET_PREVIEW_SETTING);
+    return null;
+  }
+}
+
+export function startPetPreview(pet: SeasonEffect, ms = SEASON_PREVIEW_MAX_MS) {
+  const until = Date.now() + Math.max(15_000, Math.min(ms, SEASON_PREVIEW_MAX_MS));
+  const payload: PetPreview = { pet, until };
+  const value = JSON.stringify(payload);
+  localStorage.setItem(PET_PREVIEW_SETTING, value);
+  window.dispatchEvent(new CustomEvent("kiro-pet-preview", { detail: payload }));
+  void invoke("save_setting", { key: PET_PREVIEW_SETTING, value }).catch(() => {});
+}
+
+export function stopPetPreview() {
+  localStorage.removeItem(PET_PREVIEW_SETTING);
+  window.dispatchEvent(new CustomEvent("kiro-pet-preview", { detail: null }));
+  void invoke("save_setting", { key: PET_PREVIEW_SETTING, value: "" }).catch(() => {});
+}
+
+export function usePetPreview(): SeasonEffect | null {
+  const [raw, setRaw] = useState<string | null>(() =>
+    localStorage.getItem(PET_PREVIEW_SETTING)
+  );
+
+  useEffect(() => {
+    const onStorage = () => setRaw(localStorage.getItem(PET_PREVIEW_SETTING));
+    const onPreview = () => setRaw(localStorage.getItem(PET_PREVIEW_SETTING));
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("kiro-pet-preview", onPreview);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("kiro-pet-preview", onPreview);
+    };
+  }, []);
+
+  useSettingsSync({
+    [PET_PREVIEW_SETTING]: (value) => setRaw(value ? String(value) : null),
+  });
+
+  const preview = useMemo(() => readPetPreview(), [raw]);
+
+  useEffect(() => {
+    if (!preview) return;
+    const id = window.setTimeout(() => {
+      localStorage.removeItem(PET_PREVIEW_SETTING);
+      setRaw(null);
+    }, Math.max(0, preview.until - Date.now()));
+    return () => window.clearTimeout(id);
+  }, [preview]);
+
+  return preview ? preview.pet : null;
+}
+
 export function useSeason(): SeasonEffect | null {
   const [raw, setRaw] = useState<string | null>(() => localStorage.getItem(SEASON_SETTING));
   const [previewRaw, setPreviewRaw] = useState<string | null>(() =>
@@ -238,7 +319,7 @@ export type PetSpeciesOverride =
   | "owl"
   | "bee";
 export type PetAccessory = "none" | "crown" | "glasses" | "scarf" | "halo";
-export type PetScalePreset = "small" | "normal" | "large";
+export type PetScalePreset = "small" | "normal";
 
 export interface PetSettings {
   enabled: boolean;
@@ -300,7 +381,7 @@ export function usePetSettings(): PetSettings {
         ? accessoryRaw
         : "none";
     const scale: PetScalePreset =
-      scaleRaw === "small" || scaleRaw === "large" ? scaleRaw : "normal";
+      scaleRaw === "normal" ? "normal" : "small";
     return { enabled, surface, species, accessory, scale };
   }, [enabledRaw, surfaceRaw, speciesRaw, accessoryRaw, scaleRaw]);
 }
