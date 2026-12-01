@@ -33,11 +33,9 @@ level and boosts the game instead of competing with it.
 
 </div>
 
-<img src="docs/screenshots/snowman-dock.png" alt="The snowman pet standing on the dock's snowy edge in the Snow &amp; Ice seasonal effect" />
-<div align="center"><sub>The snowman pet — roll a snowball over the dock's edge and it piles itself into a snowman. Included with the Kiro Pets pack and the Lifetime bundle.</sub></div>
 <img src="docs/screenshots/season-winter.webp" alt="Kiro's notch, dock and Control Center with the Snow &amp; Ice seasonal effect over a fullscreen game" />
 
-<div align="center"><sub>Snow &amp; Ice on the notch rim and the dock edge — one of four seasonal effects, each with its own rim decoration and falling particles. Go fullscreen and it all steps aside at the OS level, so the game keeps its direct-to-screen flip.</sub></div>
+<div align="center"><sub>Snow &amp; Ice on the notch rim and the dock edge — one of twelve seasonal themes, each with its own rim decoration, falling particles and pet. Go fullscreen and it all steps aside at the OS level, so the game keeps its direct-to-screen flip.</sub></div>
 
 ## Why Kiro
 
@@ -110,13 +108,13 @@ splash and Settings at once.
 
 ## Premium themes and pets
 
-Kiro ships with nine free seasonal themes (Snow & Ice, Autumn, Blossom, Ivy,
-Rain, Marble, Gilded, Eclipse, Helios). The store adds three more, sold
-individually or as one lifetime bundle:
+Kiro ships with nine free seasonal themes (Snow &amp; Ice, Rain Ivy, Autumn,
+Blossom, Marble Ivy, Gilded, Black Eclipse, Solar Halo, Great Wave). The store
+adds three more, sold individually or as one lifetime bundle:
 
 - **Venom** — toxic green, spider pet
-- **Bordeaux** — deep blood red, raven pet
-- **Tentacle** — dark violet, octopus pet
+- **Blood** — deep crimson, raven pet
+- **Black Tentacles** — dark violet, octopus pet
 
 Pets are their own pack: **Kiro Pets** (₺75) unlocks every pet on both the dock
 and the notch — the snowman, rabbit, cat, crab, frog, spider, raven, octopus and
