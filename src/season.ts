@@ -1,7 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { useSettingsSync } from "./hooks/useSettingsSync";
-import { entitlementHasTheme, useEntitlements } from "./store/entitlements";
 
 /**
  * Seasonal decoration for the notch and the dock.
@@ -12,44 +10,11 @@ import { entitlementHasTheme, useEntitlements } from "./store/entitlements";
  * simulation: about twenty nodes per window, painted once.
  */
 
-export type SeasonEffect =
-  | "snow"
-  | "rain"
-  | "leaves"
-  | "blossom"
-  | "marble"
-  | "venom"
-  | "gilded"
-  | "tentacle"
-  | "bordeaux"
-  | "eclipse"
-  | "helios"
-  | "wave";
+export type SeasonEffect = "snow" | "rain" | "leaves" | "blossom";
 
 export const SEASON_SETTING = "kiro-season-theme";
 
-export const SEASON_EFFECTS: SeasonEffect[] = [
-  "snow",
-  "rain",
-  "leaves",
-  "blossom",
-  "marble",
-  "venom",
-  "gilded",
-  "tentacle",
-  "bordeaux",
-  "eclipse",
-  "helios",
-  "wave",
-];
-
-/** Themes that grow the ivy-style vine on the perimeter. */
-export function isVineSeason(season: string | null | undefined): boolean {
-  return season === "rain" || season === "leaves" || season === "blossom" ||
-    season === "marble" || season === "venom" || season === "gilded" ||
-    season === "tentacle" || season === "bordeaux" ||
-    season === "eclipse" || season === "helios" || season === "wave";
-}
+export const SEASON_EFFECTS: SeasonEffect[] = ["snow", "rain", "leaves", "blossom"];
 
 /** The calendar pick, for `auto`. Northern hemisphere, month-based. */
 export function effectForDate(date = new Date()): SeasonEffect {
@@ -68,10 +33,6 @@ export function resolveSeason(raw: string | null | undefined, now = new Date()):
   const value = (raw ?? "auto").trim().toLowerCase();
   if (value === "off" || value === "none" || value === "false") return null;
   if (value === "snow" || value === "rain" || value === "leaves" || value === "blossom") return value;
-  if (value === "marble" || value === "venom" || value === "gilded") return value;
-  if (value === "tentacle" || value === "octopus" || value === "octo") return "tentacle";
-  if (value === "bordeaux" || value === "wine" || value === "noir") return "bordeaux";
-  if (value === "eclipse" || value === "helios" || value === "wave") return value;
   // Legacy names from the first release of the effect.
   if (value === "winter") return "snow";
   if (value === "spring") return "blossom";
@@ -84,223 +45,18 @@ export function setSeasonTheme(value: string) {
   localStorage.setItem(SEASON_SETTING, value);
 }
 
-/**
- * Try a premium theme for a few minutes without buying it.
- *
- * This is a *paint* override, not an entitlement: it never touches the store,
- * never writes `SEASON_SETTING`, and carries its own expiry time so a preview
- * can never survive a restart or turn into free access. Everything that reads
- * the theme (dock, notch, the mini preview in Settings) goes through `useSeason`,
- * so one write reaches every window the same way a normal theme change does.
- */
-export const SEASON_PREVIEW_SETTING = "kiro-season-preview";
-
-/** Longest a preview may run, whatever the caller asks for. */
-export const SEASON_PREVIEW_MAX_MS = 2 * 60 * 1000;
-
-// One preview per theme, ever — once used, the button stays disabled.
-const SEASON_PREVIEW_USED_KEY = "kiro-season-preview-used";
-
-export function hasUsedPreview(theme: SeasonEffect): boolean {
-  try {
-    const raw = localStorage.getItem(SEASON_PREVIEW_USED_KEY);
-    if (!raw) return false;
-    const list = JSON.parse(raw);
-    return Array.isArray(list) && list.includes(theme);
-  } catch {
-    return false;
-  }
-}
-
-export function markPreviewUsed(theme: SeasonEffect) {
-  try {
-    const raw = localStorage.getItem(SEASON_PREVIEW_USED_KEY);
-    const list = raw ? JSON.parse(raw) : [];
-    const next = Array.isArray(list) ? list : [];
-    if (!next.includes(theme)) next.push(theme);
-    localStorage.setItem(SEASON_PREVIEW_USED_KEY, JSON.stringify(next));
-  } catch {
-    /* ignore */
-  }
-}
-
-export interface SeasonPreview {
-  theme: SeasonEffect;
-  until: number;
-}
-
-export function readSeasonPreview(now = Date.now()): SeasonPreview | null {
-  try {
-    const raw = localStorage.getItem(SEASON_PREVIEW_SETTING);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<SeasonPreview> | null;
-    if (!parsed || typeof parsed.theme !== "string") return null;
-    if (typeof parsed.until !== "number" || now >= parsed.until) return null;
-    return { theme: parsed.theme as SeasonEffect, until: parsed.until };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Starts a preview on every window. `save_setting` is what actually reaches the
- * dock and the notch (`settings-changed`); the localStorage write is for this
- * window and for the next mount.
- */
-export function startSeasonPreview(theme: SeasonEffect, ms = SEASON_PREVIEW_MAX_MS) {
-  const until = Date.now() + Math.max(15_000, Math.min(ms, SEASON_PREVIEW_MAX_MS));
-  const payload: SeasonPreview = { theme, until };
-  const value = JSON.stringify(payload);
-  localStorage.setItem(SEASON_PREVIEW_SETTING, value);
-  markPreviewUsed(theme);
-  window.dispatchEvent(new CustomEvent("kiro-season-preview", { detail: payload }));
-  void invoke("save_setting", { key: SEASON_PREVIEW_SETTING, value }).catch(() => {});
-}
-
-export function stopSeasonPreview() {
-  localStorage.removeItem(SEASON_PREVIEW_SETTING);
-  window.dispatchEvent(new CustomEvent("kiro-season-preview", { detail: null }));
-  void invoke("save_setting", { key: SEASON_PREVIEW_SETTING, value: "" }).catch(() => {});
-}
-
 export function useSeason(): SeasonEffect | null {
   const [raw, setRaw] = useState<string | null>(() => localStorage.getItem(SEASON_SETTING));
-  const [previewRaw, setPreviewRaw] = useState<string | null>(() =>
-    localStorage.getItem(SEASON_PREVIEW_SETTING)
-  );
-  const entitlements = useEntitlements();
 
   useEffect(() => {
-    const onStorage = () => {
-      setRaw(localStorage.getItem(SEASON_SETTING));
-      setPreviewRaw(localStorage.getItem(SEASON_PREVIEW_SETTING));
-    };
-    // A preview started in this same window: `storage` does not fire for a
-    // document's own writes, so it announces itself.
-    const onPreview = () => setPreviewRaw(localStorage.getItem(SEASON_PREVIEW_SETTING));
-    window.addEventListener("storage", onStorage);
-    window.addEventListener("kiro-season-preview", onPreview);
-    return () => {
-      window.removeEventListener("storage", onStorage);
-      window.removeEventListener("kiro-season-preview", onPreview);
-    };
-  }, []);
-
-  // The `storage` event is unreliable between WebView2 windows; the settings
-  // event is what actually reaches the dock and the notch after a change.
-  useSettingsSync({
-    [SEASON_SETTING]: (value) => setRaw(String(value)),
-    [SEASON_PREVIEW_SETTING]: (value) => setPreviewRaw(value ? String(value) : null),
-  });
-
-  const preview = useMemo(() => readSeasonPreview(), [previewRaw]);
-
-  // Let the preview end on its own, in every window, without waiting for the
-  // next settings event.
-  useEffect(() => {
-    if (!preview) return;
-    const id = window.setTimeout(() => {
-      localStorage.removeItem(SEASON_PREVIEW_SETTING);
-      setPreviewRaw(null);
-    }, Math.max(0, preview.until - Date.now()));
-    return () => window.clearTimeout(id);
-  }, [preview]);
-
-  return useMemo(() => {
-    // A preview outranks the saved theme and skips the licence check by design:
-    // it is temporary, it is not saved, and it disappears on its own.
-    if (preview) return preview.theme;
-    const season = resolveSeason(raw);
-    // A premium theme that was picked while licensed stays usable; if the key
-    // is gone (or never existed) fall back to the calendar instead of painting
-    // a paid effect for free.
-    if (season && !entitlementHasTheme(entitlements, season)) return resolveSeason("auto");
-    return season;
-  }, [raw, entitlements, preview]);
-}
-
-export const PET_ENABLED_SETTING = "kiro-pet-enabled";
-export const PET_SURFACE_SETTING = "kiro-pet-surface";
-export const PET_SPECIES_SETTING = "kiro-pet-species";
-export const PET_ACCESSORY_SETTING = "kiro-pet-accessory";
-export const PET_SCALE_SETTING = "kiro-pet-scale";
-
-export type PetSurfaceMode = "both" | "dock" | "notch";
-export type PetSpeciesOverride =
-  | "auto"
-  | "crab"
-  | "frog"
-  | "hedgehog"
-  | "butterfly"
-  | "spider"
-  | "raven"
-  | "octopus"
-  | "owl"
-  | "bee";
-export type PetAccessory = "none" | "crown" | "glasses" | "scarf" | "halo";
-export type PetScalePreset = "small" | "normal" | "large";
-
-export interface PetSettings {
-  enabled: boolean;
-  surface: PetSurfaceMode;
-  species: PetSpeciesOverride;
-  accessory: PetAccessory;
-  scale: PetScalePreset;
-}
-
-export const PET_SPECIES_TO_SEASON: Record<Exclude<PetSpeciesOverride, "auto">, SeasonEffect> = {
-  crab: "wave",
-  frog: "rain",
-  hedgehog: "leaves",
-  butterfly: "blossom",
-  spider: "venom",
-  raven: "bordeaux",
-  octopus: "tentacle",
-  owl: "eclipse",
-  bee: "helios",
-};
-
-export function usePetSettings(): PetSettings {
-  const [enabledRaw, setEnabledRaw] = useState<string | null>(() => localStorage.getItem(PET_ENABLED_SETTING));
-  const [surfaceRaw, setSurfaceRaw] = useState<string | null>(() => localStorage.getItem(PET_SURFACE_SETTING));
-  const [speciesRaw, setSpeciesRaw] = useState<string | null>(() => localStorage.getItem(PET_SPECIES_SETTING));
-  const [accessoryRaw, setAccessoryRaw] = useState<string | null>(() => localStorage.getItem(PET_ACCESSORY_SETTING));
-  const [scaleRaw, setScaleRaw] = useState<string | null>(() => localStorage.getItem(PET_SCALE_SETTING));
-
-  useEffect(() => {
-    const onStorage = () => {
-      setEnabledRaw(localStorage.getItem(PET_ENABLED_SETTING));
-      setSurfaceRaw(localStorage.getItem(PET_SURFACE_SETTING));
-      setSpeciesRaw(localStorage.getItem(PET_SPECIES_SETTING));
-      setAccessoryRaw(localStorage.getItem(PET_ACCESSORY_SETTING));
-      setScaleRaw(localStorage.getItem(PET_SCALE_SETTING));
-    };
+    const onStorage = () => setRaw(localStorage.getItem(SEASON_SETTING));
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
   }, []);
 
-  useSettingsSync({
-    [PET_ENABLED_SETTING]: (v) => setEnabledRaw(String(v)),
-    [PET_SURFACE_SETTING]: (v) => setSurfaceRaw(String(v)),
-    [PET_SPECIES_SETTING]: (v) => setSpeciesRaw(String(v)),
-    [PET_ACCESSORY_SETTING]: (v) => setAccessoryRaw(String(v)),
-    [PET_SCALE_SETTING]: (v) => setScaleRaw(String(v)),
-  });
+  // The `storage` event is unreliable between WebView2 windows; the settings
+  // event is what actually reaches the dock and the notch after a change.
+  useSettingsSync({ [SEASON_SETTING]: (value) => setRaw(String(value)) });
 
-  return useMemo(() => {
-    const enabled = enabledRaw !== "false";
-    const surface: PetSurfaceMode =
-      surfaceRaw === "dock" || surfaceRaw === "notch" ? surfaceRaw : "both";
-    const species: PetSpeciesOverride =
-      speciesRaw && (speciesRaw === "auto" || speciesRaw in PET_SPECIES_TO_SEASON)
-        ? (speciesRaw as PetSpeciesOverride)
-        : "auto";
-    const accessory: PetAccessory =
-      accessoryRaw === "crown" || accessoryRaw === "glasses" || accessoryRaw === "scarf" || accessoryRaw === "halo"
-        ? accessoryRaw
-        : "none";
-    const scale: PetScalePreset =
-      scaleRaw === "small" || scaleRaw === "large" ? scaleRaw : "normal";
-    return { enabled, surface, species, accessory, scale };
-  }, [enabledRaw, surfaceRaw, speciesRaw, accessoryRaw, scaleRaw]);
+  return useMemo(() => resolveSeason(raw), [raw]);
 }

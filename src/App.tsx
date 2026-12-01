@@ -52,34 +52,10 @@ import {
 } from "lucide-react";
 import { setVisibleInterval } from "./hooks/visibleInterval";
 
-const AI_PROVIDERS = ["claude", "openai", "gemini", "openrouter", "groq", "deepseek", "mistral", "freebuff"] as const;
-
-const AI_PROVIDER_LABELS: Record<string, string> = {
-  claude: "Claude",
-  openai: "ChatGPT",
-  gemini: "Gemini",
-  openrouter: "OpenRouter",
-  groq: "Groq",
-  deepseek: "DeepSeek",
-  mistral: "Mistral",
-  freebuff: "Freebuff",
-};
-
-/** Each assistant keeps its own brand colour, so the button and the panel
- *  header say who is answering at a glance. */
-const AI_PROVIDER_ACCENTS: Record<string, string> = {
-  claude: "#d97757",
-  openai: "#10a37f",
-  gemini: "#8e75b2",
-  openrouter: "#6467f2",
-  groq: "#f55036",
-  deepseek: "#4d6bfe",
-  mistral: "#fa500f",
-  freebuff: "#a3c76a",
-};
+const AI_PROVIDERS = ["claude", "openai", "gemini"] as const;
 
 function aiProviderName(id: string): string {
-  return AI_PROVIDER_LABELS[id] ?? "Claude";
+  return id === "openai" ? "ChatGPT" : id === "gemini" ? "Gemini" : "Claude";
 }
 
 // Claude keeps the original setting names so an existing key/model survives.
@@ -87,22 +63,12 @@ const AI_KEY_SETTINGS: Record<string, string> = {
   claude: "kiro-ai-key",
   openai: "kiro-ai-key-openai",
   gemini: "kiro-ai-key-gemini",
-  openrouter: "kiro-ai-key-openrouter",
-  groq: "kiro-ai-key-groq",
-  deepseek: "kiro-ai-key-deepseek",
-  mistral: "kiro-ai-key-mistral",
-  freebuff: "kiro-ai-key-freebuff",
 };
 
 const AI_MODEL_SETTINGS: Record<string, string> = {
   claude: "kiro-ai-model",
   openai: "kiro-ai-model-openai",
   gemini: "kiro-ai-model-gemini",
-  openrouter: "kiro-ai-model-openrouter",
-  groq: "kiro-ai-model-groq",
-  deepseek: "kiro-ai-model-deepseek",
-  mistral: "kiro-ai-model-mistral",
-  freebuff: "kiro-ai-model-freebuff",
 };
 
 const AI_DEFAULT_MODELS: Record<string, string> = {
@@ -116,25 +82,12 @@ const AI_DEFAULT_MODELS: Record<string, string> = {
   // `gemini-flash-latest` alias answers in ~2.5 s. Use the alias so the
   // fastest current flash is picked automatically.
   gemini: "gemini-flash-latest",
-  // OpenRouter proxies every vendor behind one key, so the id is a free-form
-  // `vendor/model` string. A cheap fast model is the least surprising start.
-  openrouter: "openai/gpt-4o-mini",
-  groq: "llama-3.3-70b-versatile",
-  deepseek: "deepseek-chat",
-  mistral: "mistral-small-latest",
-  // Freebuff's own default coding model.
-  freebuff: "deepseek-v4.1-flash",
 };
 
 const AI_KEY_PLACEHOLDERS: Record<string, string> = {
   claude: "sk-ant-...",
   openai: "sk-...",
   gemini: "AIza...",
-  openrouter: "sk-or-v1-...",
-  groq: "gsk_...",
-  deepseek: "sk-...",
-  mistral: "...",
-  freebuff: "cb_...",
 };
 
 // Short, curated lists. Nobody should have to know a model id to ask a question.
@@ -142,22 +95,6 @@ const AI_MODEL_PRESETS: Record<string, string[]> = {
   claude: ["claude-sonnet-4-5", "claude-opus-4-1", "claude-haiku-4-5"],
   openai: ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1", "o4-mini"],
   gemini: ["gemini-flash-latest", "gemini-3.7-flash", "gemini-3.1-flash-lite", "gemini-pro-latest"],
-  openrouter: [
-    "openai/gpt-4o-mini",
-    "anthropic/claude-3.5-sonnet",
-    "google/gemini-2.0-flash-001",
-    "meta-llama/llama-3.3-70b-instruct",
-    "deepseek/deepseek-chat",
-  ],
-  groq: ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "qwen/qwen3-32b", "openai/gpt-oss-120b"],
-  deepseek: ["deepseek-chat", "deepseek-reasoner"],
-  mistral: ["mistral-small-latest", "mistral-large-latest", "open-mistral-nemo"],
-  freebuff: [
-    "deepseek-v4.1-flash",
-    "deepseek-v4.1-flash-fast",
-    "solar-pro-4",
-    "gpt-6-luna",
-  ],
 };
 
 // Model ids Google already retired, plus the two flash releases that take
@@ -936,7 +873,7 @@ function App() {
     let provider = aiProvider;
     const backend = localStorage.getItem("kiro-ai-backend") ?? "auto";
     if (provider === "claude" && !aiHasKey("claude") && backend !== "cli") {
-      const fallback = AI_PROVIDERS.filter((id) => id !== "claude").find((id) => aiHasKey(id));
+      const fallback = (["gemini", "openai"] as const).find((id) => aiHasKey(id));
       if (fallback) {
         provider = fallback;
         setAiProvider(fallback);
@@ -1186,25 +1123,11 @@ function App() {
     const updateRect = () => {
       if (kiroRef.current && isNotchWindow) {
         const rect = kiroRef.current.getBoundingClientRect();
-        // A built snowman stands on top of the snow. Where the notch sits at the
-        // bottom-right, its ridge is the pill's top edge, so the snowman lives
-        // in the air just above the pill — outside the rect, which is where the
-        // window stops taking the cursor. Include it so it can be clicked.
-        const snowmen = Array.from(
-          kiroRef.current.querySelectorAll<HTMLElement>('.season-snowman[data-live="1"], .season-crab[data-live="1"]')
-        );
-        let top = rect.top;
-        let bottom = rect.bottom;
-        for (const snowman of snowmen) {
-          const sr = snowman.getBoundingClientRect();
-          top = Math.min(top, sr.top);
-          bottom = Math.max(bottom, sr.bottom);
-        }
         const next = {
           x: Math.round(rect.x),
-          y: Math.round(top),
+          y: Math.round(rect.y),
           width: Math.round(rect.width),
-          height: Math.round(bottom - top)
+          height: Math.round(rect.height)
         };
         const key = `${next.x},${next.y},${next.width},${next.height}`;
         if (key === lastSent) return;
@@ -1215,9 +1138,6 @@ function App() {
 
     updateRect();
     window.addEventListener('resize', updateRect);
-    // The snowman is only built some time after the page settles, and its
-    // clickable box has to grow the notch's rect the moment it appears.
-    window.addEventListener('kiro-snowman-change', updateRect);
     const observer = new ResizeObserver(updateRect);
     if (kiroRef.current) observer.observe(kiroRef.current);
 
@@ -1225,7 +1145,6 @@ function App() {
 
     return () => {
       window.removeEventListener('resize', updateRect);
-      window.removeEventListener('kiro-snowman-change', updateRect);
       observer.disconnect();
       clearInterval(poll);
     };
@@ -1397,8 +1316,8 @@ function App() {
   };
   // The AI button sits at the far left of the action row (order -1) with its
   // own brand accent, so it reads as the assistant instead of another toggle.
-  const aiAccent = AI_PROVIDER_ACCENTS[aiProvider] ?? AI_PROVIDER_ACCENTS.claude;
-  const aiLabel = aiProviderName(aiProvider);
+  const aiAccent = aiProvider === 'openai' ? '#10a37f' : aiProvider === 'gemini' ? '#8e75b2' : '#d97757';
+  const aiLabel = aiProvider === 'openai' ? 'ChatGPT' : aiProvider === 'gemini' ? 'Gemini' : 'Claude';
   const rememberedModeRef = useRef<"command-center" | "calendar" | "shelf" | null>(null);
   // True while the shelf was the panel the user last saw (e.g. right after a
   // drop). Used to reopen it on the next hover instead of the quick settings.
@@ -2639,33 +2558,6 @@ function App() {
     setIsNotchHovered(false);
     setKiroMode(mediaInfo.has_media && isPlaying && settingsMusicCompactNotch ? 'music' : 'status');
   };
-  /**
-   * A built snowman stands on top of the snow, which on the notch means just
-   * above the pill — outside its box but still inside it in the DOM. Hovering
-   * it therefore used to count as hovering the notch, which expanded the pill,
-   * which moved the ridge and dragged the snowman out from under the pointer.
-   * Clicks landed on the notch instead of the snowman.
-   *
-   * So a pointer that is over the snowman is not treated as "on the notch".
-   */
-  const pointerOnSnowman = (event: { clientX: number; clientY: number }) => {
-    const els = kiroRef.current?.querySelectorAll<HTMLElement>('.season-snowman[data-live="1"]');
-    if (!els || els.length === 0) return false;
-    const pad = 4;
-    for (const el of Array.from(els)) {
-      const r = el.getBoundingClientRect();
-      if (
-        event.clientX >= r.left - pad &&
-        event.clientX <= r.right + pad &&
-        event.clientY >= r.top - pad &&
-        event.clientY <= r.bottom + pad
-      ) {
-        return true;
-      }
-    }
-    return false;
-  };
-
   const shelfDrag = useRef({ active: false, until: 0 });
   const shelfCollapseTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const shelfHoldsOpen = () => shelfDrag.current.active || Date.now() < shelfDrag.current.until;
@@ -2860,13 +2752,7 @@ function App() {
         initial={{ y: 250, width: 30.6, height: 44.2, borderTopLeftRadius: 18, borderTopRightRadius: 18, borderBottomLeftRadius: 18, borderBottomRightRadius: 18, scaleX: 1, scaleY: 1, opacity: 0 }}
         animate={{
           y: !isReady ? 250 : (isHidden ? (notchBottomRight ? 100 : -100) : 0),
-          // The width must not depend on `isHidden`. Smart mode hides the notch
-          // when a window overlaps it, and the backend decides that from this
-          // very rect: a pill that shrank while hidden stopped overlapping the
-          // window, was shown again, grew back, overlapped again — an endless
-          // show/hide loop that read as the notch flickering. Keeping its
-          // resting size makes the overlap verdict stable in both states.
-          width: !isReady ? 34 : (isExpanded ? getDynamicWidth() : (isImpacted ? 39.1 : 30.6)),
+          width: !isReady ? 34 : (isExpanded && !isHidden ? getDynamicWidth() : (isImpacted ? 39.1 : 30.6)),
           height: !isReady ? 34 : getDynamicHeight(),
           opacity: isReady ? 1 : 0,
           scaleX: 1,
@@ -2885,10 +2771,7 @@ function App() {
             setKiroMode('command-center');
           }
         }}
-        onHoverStart={(e) => {
-          // Reaching for the snowman must not open the notch: that moved the
-          // snowman and made it impossible to click.
-          if (pointerOnSnowman(e)) return;
+        onHoverStart={() => {
           clearTimeout(shelfCollapseTimer.current);
           setIsHovered(true);
           if (aiOpen) return;
@@ -2922,10 +2805,7 @@ function App() {
             else setKiroMode('status');
           }
         }}
-        onHoverEnd={(e) => {
-          // Leaving the pill *towards the snowman* is not leaving the notch:
-          // collapsing here yanked the snowman away right as it was clicked.
-          if (e && pointerOnSnowman(e)) return;
+        onHoverEnd={() => {
           // Keep the notch open while the AI conversation is on screen so the
           // user can type and read without the panel collapsing under them.
           if (aiOpen) return;
@@ -4144,57 +4024,9 @@ function GeminiIcon() {
   );
 }
 
-function OpenRouterIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M16.778 1.844v1.919q-.569-.026-1.138-.032-.708-.008-1.415.037c-1.93.126-4.023.728-6.149 2.237-2.911 2.066-2.731 1.95-4.14 2.75-.396.223-1.342.574-2.185.798-.841.225-1.753.333-1.751.333v4.229s.768.108 1.61.333c.842.224 1.789.575 2.185.799 1.41.798 1.228.683 4.14 2.75 2.126 1.509 4.22 2.11 6.148 2.236.88.058 1.716.041 2.555.005v1.918l7.222-4.168-7.222-4.17v2.176c-.86.038-1.611.065-2.278.021-1.364-.09-2.417-.357-3.979-1.465-2.244-1.593-2.866-2.027-3.68-2.508.889-.518 1.449-.906 3.822-2.59 1.56-1.109 2.614-1.377 3.978-1.466.667-.044 1.418-.017 2.278.02v2.176L24 6.014Z" />
-    </svg>
-  );
-}
-
-function GroqIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 33 33" fill="currentColor" aria-hidden="true">
-      <path d="m18.445 4.406-9.468 13.74 7.341.665-1.69 9.578 9.469-13.74-7.342-.664 1.69-9.579Z" />
-    </svg>
-  );
-}
-
-function DeepSeekIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M23.748 4.651c-.254-.124-.364.113-.512.233-.051.04-.094.09-.137.137-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.155-.708-.311-.955-.65-.172-.24-.219-.509-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.094.172.187.129.323-.082.28-.18.553-.266.833-.055.179-.137.218-.328.14a5.5 5.5 0 0 1-1.737-1.179c-.857-.828-1.631-1.743-2.597-2.46a12 12 0 0 0-.689-.47c-.985-.957.13-1.743.387-1.836.27-.098.094-.433-.778-.428-.872.003-1.67.295-2.687.685a3 3 0 0 1-.465.136 9.6 9.6 0 0 0-2.883-.101c-1.885.21-3.39 1.1-4.497 2.622C.082 8.776-.231 10.854.152 13.02c.403 2.284 1.568 4.175 3.36 5.653 1.857 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.132-.284 4.994-1.86.47.234.962.328 1.78.398.629.058 1.235-.031 1.705-.129.735-.155.684-.836.418-.961-2.155-1.004-1.682-.595-2.112-.926 1.095-1.295 2.768-3.598 3.284-6.733.05-.346.115-.834.108-1.114-.004-.171.035-.238.23-.257a4.2 4.2 0 0 0 1.545-.475c1.397-.763 1.96-2.016 2.093-3.517.02-.23-.004-.467-.247-.588M11.58 18.168c-2.088-1.642-3.101-2.183-3.52-2.16-.39.024-.32.472-.234.763.09.288.207.487.371.74.114.167.192.416-.113.603-.673.416-1.842-.14-1.897-.168-1.361-.801-2.5-1.86-3.301-3.306-.775-1.393-1.225-2.888-1.299-4.482-.02-.385.094-.522.477-.592a4.7 4.7 0 0 1 1.53-.038c2.131.311 3.946 1.264 5.467 2.774.868.86 1.525 1.887 2.202 2.89.72 1.066 1.494 2.082 2.48 2.915.348.291.626.513.892.677-.802.09-2.14.109-3.055-.615zm1.001-6.44a.306.306 0 0 1 .415-.287.3.3 0 0 1 .113.074.3.3 0 0 1 .086.214c0 .17-.136.307-.308.307a.303.303 0 0 1-.306-.307m3.11 1.596c-.2.081-.4.151-.591.16a1.25 1.25 0 0 1-.798-.254c-.274-.23-.47-.358-.551-.758a1.7 1.7 0 0 1 .015-.588c.07-.327-.007-.537-.238-.727-.188-.156-.426-.199-.689-.199a.6.6 0 0 1-.254-.078.253.253 0 0 1-.114-.358 1 1 0 0 1 .192-.21c.356-.202.767-.136 1.146.016.352.144.618.408 1.001.782.392.451.462.576.685.915.176.264.336.536.446.848.066.194-.02.353-.25.45" />
-    </svg>
-  );
-}
-
-function MistralIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M17.143 3.429v3.428h-3.429v3.429h-3.428V6.857H6.857V3.43H3.43v13.714H0v3.428h10.286v-3.428H6.857v-3.429h3.429v3.429h3.429v-3.429h3.428v3.429h-3.428v3.428H24v-3.428h-3.43V3.429z" />
-    </svg>
-  );
-}
-
-function FreebuffIcon() {
-  // Freebuff's brand mark: two nested "Γ" bars forming an F, taken from the
-  // wordmark on freebuff.com.
-  return (
-    <svg width="18" height="18" viewBox="0 0 78 104" fill="currentColor" aria-hidden="true">
-      <path d="M0 31.07C0 25.57 0 22.4 .71 19.73C1.61 16.33 3.59 14.35 6.98 13.45C9.66 12.74 12.83 12.74 18.33 12.74L67.53 12.74C70.43 12.74 72.1 12.74 73.5 13.12C75.29 13.59 76.33 14.63 76.8 16.42C77.18 17.82 77.18 19.49 77.18 22.39C77.18 25.28 77.18 26.95 76.8 28.36C76.33 30.15 75.29 31.19 73.5 31.66C72.1 32.04 70.43 32.04 67.53 32.04L22.67 32.04C20.81 32.04 19.3 33.55 19.3 35.41L19.3 80.28C19.3 83.18 19.3 84.85 18.92 86.25C18.45 88.04 17.4 89.08 15.62 89.55C14.21 89.93 12.54 89.93 9.65 89.93C6.75 89.93 5.08 89.93 3.68 89.55C1.89 89.08 .85 88.04 .38 86.25C0 84.85 0 83.18 0 80.28Z" />
-      <path d="M25.08 50.37C25.08 46.61 25.08 44.44 25.58 42.6C26.18 40.29 27.54 38.93 29.86 38.32C31.69 37.83 33.86 37.83 37.63 37.83L54.03 37.83C56.92 37.83 58.59 37.83 60 38.2C61.78 38.68 62.82 39.72 63.3 41.5C63.67 42.91 63.67 44.58 63.67 47.48C63.67 50.37 63.67 52.04 63.3 53.45C62.82 55.23 61.78 56.28 60 56.75C58.59 57.12 56.92 57.12 54.03 57.12L47.76 57.12C45.89 57.12 44.38 58.64 44.38 60.5L44.38 80.28C44.38 83.18 44.38 84.85 44 86.25C43.53 88.04 42.49 89.08 40.7 89.55C39.29 89.93 37.63 89.93 34.73 89.93C31.84 89.93 30.17 89.93 28.76 89.55C26.97 89.08 25.93 88.04 25.46 86.25C25.08 84.85 25.08 83.18 25.08 80.28Z" />
-    </svg>
-  );
-}
-
 function AiProviderIcon({ provider }: { provider: string }) {
   if (provider === "openai") return <OpenAiIcon />;
   if (provider === "gemini") return <GeminiIcon />;
-  if (provider === "openrouter") return <OpenRouterIcon />;
-  if (provider === "groq") return <GroqIcon />;
-  if (provider === "deepseek") return <DeepSeekIcon />;
-  if (provider === "mistral") return <MistralIcon />;
-  if (provider === "freebuff") return <FreebuffIcon />;
   return <ClaudeIcon />;
 }
 

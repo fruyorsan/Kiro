@@ -1,5 +1,5 @@
-//! Notch AI: ask Claude, ChatGPT, Gemini, OpenRouter, Groq, DeepSeek or Mistral
-//! from the notch and read the answer right there.
+//! Notch AI: ask Claude, ChatGPT or Gemini from the notch and read the answer
+//! right there.
 //!
 //! Claude has two backends and picks one automatically:
 //!
@@ -8,13 +8,10 @@
 //! 2. the local Claude Code CLI (`claude -p`) otherwise, so an existing Claude
 //!    subscription works without any key.
 //!
-//! Every other provider uses its HTTP API with the key the user stored
-//! (`kiro-ai-key-<provider>`). OpenAI, OpenRouter, Groq, DeepSeek and Mistral
-//! all speak the same chat-completions dialect, so they share one request
-//! builder and differ only by endpoint, default model and label. The provider
-//! is stored in `kiro-ai-provider` and defaults to Claude.
-//! `kiro-ai-backend` can force `cli` or `api` for Claude; the default `auto`
-//! uses the API key when present and falls back to the CLI.
+//! ChatGPT (`kiro-ai-key-openai`) and Gemini (`kiro-ai-key-gemini`) always use
+//! their HTTP APIs. The provider is stored in `kiro-ai-provider` and defaults to
+//! Claude. `kiro-ai-backend` can force `cli` or `api` for Claude; the default
+//! `auto` uses the API key when present and falls back to the CLI.
 
 use serde::Deserialize;
 use std::io::{Read, Write};
@@ -192,19 +189,6 @@ enum Provider {
     Claude,
     OpenAI,
     Gemini,
-    /// The four below all speak the OpenAI chat-completions dialect, so they
-    /// share one request builder and only differ by endpoint, default model and
-    /// label. That is why adding a provider is a handful of match arms rather
-    /// than another four hundred lines of HTTP code.
-    OpenRouter,
-    Groq,
-    DeepSeek,
-    Mistral,
-    /// Freebuff (freebuff.com). Freebuff is built on Codebuff and its backend
-    /// is the same one the Codebuff SDK calls, which does expose an
-    /// OpenAI-dialect chat completions route. The key comes from
-    /// codebuff.com/api-keys; a Freebuff account is a Codebuff account.
-    Freebuff,
 }
 
 impl Provider {
@@ -212,11 +196,6 @@ impl Provider {
         match value.trim().to_ascii_lowercase().as_str() {
             "openai" | "chatgpt" | "gpt" => Provider::OpenAI,
             "gemini" | "google" => Provider::Gemini,
-            "openrouter" | "or" => Provider::OpenRouter,
-            "groq" => Provider::Groq,
-            "deepseek" | "ds" => Provider::DeepSeek,
-            "mistral" => Provider::Mistral,
-            "freebuff" | "codebuff" | "fb" => Provider::Freebuff,
             _ => Provider::Claude,
         }
     }
@@ -226,11 +205,6 @@ impl Provider {
             Provider::Claude => "Claude",
             Provider::OpenAI => "ChatGPT",
             Provider::Gemini => "Gemini",
-            Provider::OpenRouter => "OpenRouter",
-            Provider::Groq => "Groq",
-            Provider::DeepSeek => "DeepSeek",
-            Provider::Mistral => "Mistral",
-            Provider::Freebuff => "Freebuff",
         }
     }
 
@@ -246,44 +220,6 @@ impl Provider {
             // one-line answer, gemini-3.8-flash ~4 s, the alias ~2.5 s. The
             // alias also follows a retirement without a code change.
             Provider::Gemini => "gemini-flash-latest",
-            // OpenRouter routes to every vendor behind one key. A cheap, fast
-            // OpenAI model is the least surprising default; the model field is
-            // free text there, so any `vendor/model` id works.
-            Provider::OpenRouter => "openai/gpt-4o-mini",
-            Provider::Groq => "llama-3.3-70b-versatile",
-            Provider::DeepSeek => "deepseek-chat",
-            Provider::Mistral => "mistral-small-latest",
-            // Freebuff's own default coding model.
-            Provider::Freebuff => "deepseek-v4.1-flash",
-        }
-    }
-
-    /// Chat-completions endpoint for the OpenAI-compatible providers. Claude
-    /// and Gemini have their own request shapes and never call this.
-    fn endpoint(self) -> &'static str {
-        match self {
-            Provider::OpenAI => "https://api.openai.com/v1/chat/completions",
-            Provider::OpenRouter => "https://openrouter.ai/api/v1/chat/completions",
-            Provider::Groq => "https://api.groq.com/openai/v1/chat/completions",
-            Provider::DeepSeek => "https://api.deepseek.com/chat/completions",
-            Provider::Mistral => "https://api.mistral.ai/v1/chat/completions",
-            Provider::Freebuff => "https://www.codebuff.com/api/v1/chat/completions",
-            Provider::Claude | Provider::Gemini => "",
-        }
-    }
-
-    /// Host used by the connection warm-up, so the first question does not pay
-    /// for a DNS lookup and a TLS handshake.
-    fn host_root(self) -> &'static str {
-        match self {
-            Provider::OpenAI => "https://api.openai.com/",
-            Provider::Gemini => "https://generativelanguage.googleapis.com/",
-            Provider::OpenRouter => "https://openrouter.ai/",
-            Provider::Groq => "https://api.groq.com/",
-            Provider::DeepSeek => "https://api.deepseek.com/",
-            Provider::Mistral => "https://api.mistral.ai/",
-            Provider::Freebuff => "https://www.codebuff.com/",
-            Provider::Claude => "https://api.anthropic.com/",
         }
     }
 
@@ -294,11 +230,6 @@ impl Provider {
             Provider::Claude => "kiro-ai-key",
             Provider::OpenAI => "kiro-ai-key-openai",
             Provider::Gemini => "kiro-ai-key-gemini",
-            Provider::OpenRouter => "kiro-ai-key-openrouter",
-            Provider::Groq => "kiro-ai-key-groq",
-            Provider::DeepSeek => "kiro-ai-key-deepseek",
-            Provider::Mistral => "kiro-ai-key-mistral",
-            Provider::Freebuff => "kiro-ai-key-freebuff",
         }
     }
 
@@ -307,11 +238,6 @@ impl Provider {
             Provider::Claude => "kiro-ai-model",
             Provider::OpenAI => "kiro-ai-model-openai",
             Provider::Gemini => "kiro-ai-model-gemini",
-            Provider::OpenRouter => "kiro-ai-model-openrouter",
-            Provider::Groq => "kiro-ai-model-groq",
-            Provider::DeepSeek => "kiro-ai-model-deepseek",
-            Provider::Mistral => "kiro-ai-model-mistral",
-            Provider::Freebuff => "kiro-ai-model-freebuff",
         }
     }
 }
@@ -928,30 +854,6 @@ async fn ask_openai(
     images: &[InlineImage],
     stream: Option<&StreamSink<'_>>,
 ) -> Result<String, String> {
-    ask_chat_completions(
-        Provider::OpenAI.endpoint(),
-        "ChatGPT",
-        key,
-        model,
-        prompt,
-        images,
-        stream,
-    )
-    .await
-}
-
-/// One implementation for every provider that speaks the OpenAI
-/// chat-completions dialect (OpenAI, OpenRouter, Groq, DeepSeek, Mistral). The
-/// only differences are the endpoint and the label that appears in an error.
-async fn ask_chat_completions(
-    endpoint: &str,
-    label: &str,
-    key: &str,
-    model: &str,
-    prompt: &str,
-    images: &[InlineImage],
-    stream: Option<&StreamSink<'_>>,
-) -> Result<String, String> {
     let content = if images.is_empty() {
         serde_json::json!(prompt)
     } else {
@@ -981,7 +883,7 @@ async fn ask_chat_completions(
             "messages": messages
         });
         let request = client
-            .post(endpoint)
+            .post("https://api.openai.com/v1/chat/completions")
             .header("authorization", format!("Bearer {key}"))
             .header("content-type", "application/json")
             .body(body.to_string());
@@ -992,7 +894,7 @@ async fn ask_chat_completions(
                 let status = response.status();
                 if !status.is_success() {
                     let body = response.text().await.unwrap_or_default();
-                    let error = friendly_error(label, status.as_u16(), &body);
+                    let error = friendly_error("ChatGPT", status.as_u16(), &body);
                     if round > 0 && !answer.trim().is_empty() {
                         break;
                     }
@@ -1036,7 +938,7 @@ async fn ask_chat_completions(
                     let choice = parsed.choices.unwrap_or_default().into_iter().next();
                     let Some(choice) = choice else {
                         if answer.trim().is_empty() {
-                            return Err(format!("{label} boş yanıt döndürdü"));
+                            return Err("ChatGPT boş yanıt döndürdü".into());
                         }
                         break;
                     };
@@ -1054,7 +956,7 @@ async fn ask_chat_completions(
         let truncated = finish_reason.as_deref() == Some("length");
         if text.trim().is_empty() {
             if answer.trim().is_empty() {
-                return Err(format!("{label} boş yanıt döndürdü"));
+                return Err("ChatGPT boş yanıt döndürdü".into());
             }
             break;
         }
@@ -1413,7 +1315,11 @@ pub fn warm_up(app: AppHandle) {
         let Ok(client) = http_client() else { return };
         let requested =
             Provider::from_setting(&setting(&app, "kiro-ai-provider").unwrap_or_default());
-        let root = requested.host_root();
+        let root = match requested {
+            Provider::OpenAI => "https://api.openai.com/",
+            Provider::Gemini => "https://generativelanguage.googleapis.com/",
+            Provider::Claude => "https://api.anthropic.com/",
+        };
         let _ = client
             .head(root)
             .timeout(std::time::Duration::from_secs(5))
@@ -1514,11 +1420,6 @@ impl ProviderId {
             Provider::Claude => "claude",
             Provider::OpenAI => "openai",
             Provider::Gemini => "gemini",
-            Provider::OpenRouter => "openrouter",
-            Provider::Groq => "groq",
-            Provider::DeepSeek => "deepseek",
-            Provider::Mistral => "mistral",
-            Provider::Freebuff => "freebuff",
         }
     }
 }
@@ -1550,18 +1451,10 @@ fn provider_candidates(
     if requested != Provider::Claude || backend == "cli" || has_key(Provider::Claude) {
         return vec![requested];
     }
-    let mut out: Vec<Provider> = [
-        Provider::Gemini,
-        Provider::OpenAI,
-        Provider::OpenRouter,
-        Provider::Groq,
-        Provider::DeepSeek,
-        Provider::Mistral,
-        Provider::Freebuff,
-    ]
-    .into_iter()
-    .filter(|candidate| has_key(*candidate))
-    .collect();
+    let mut out: Vec<Provider> = [Provider::Gemini, Provider::OpenAI]
+        .into_iter()
+        .filter(|candidate| has_key(*candidate))
+        .collect();
     if out.is_empty() {
         out.push(Provider::Claude);
     }
@@ -1612,22 +1505,6 @@ async fn ask_one(
     let model = provider_model(app, provider);
     match provider {
         Provider::OpenAI => ask_openai(&key, &model, prompt, images, sink).await,
-        Provider::OpenRouter
-        | Provider::Groq
-        | Provider::DeepSeek
-        | Provider::Mistral
-        | Provider::Freebuff => {
-            ask_chat_completions(
-                provider.endpoint(),
-                provider.label(),
-                &key,
-                &model,
-                prompt,
-                images,
-                sink,
-            )
-            .await
-        }
         Provider::Gemini => {
             // Google retires ids without notice. Try the model that answered
             // last time first (a retired id costs two failed round-trips on
@@ -2111,11 +1988,6 @@ pub fn ai_open_console(provider: String) -> Result<(), String> {
     let url = match provider.trim().to_ascii_lowercase().as_str() {
         "openai" | "chatgpt" | "gpt" => "https://platform.openai.com/api-keys",
         "gemini" | "google" => "https://aistudio.google.com/app/apikey",
-        "openrouter" | "or" => "https://openrouter.ai/keys",
-        "groq" => "https://console.groq.com/keys",
-        "deepseek" | "ds" => "https://platform.deepseek.com/api_keys",
-        "mistral" => "https://console.mistral.ai/api-keys",
-        "freebuff" | "codebuff" | "fb" => "https://www.codebuff.com/api-keys",
         _ => "https://console.anthropic.com/settings/keys",
     };
     open_url(url)

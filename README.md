@@ -8,7 +8,7 @@ https://github.com/user-attachments/assets/38986f38-9953-40eb-94f1-a4c4c3fa1bac
 
 A spring-animated **dynamic-island notch** and a dock replace the Windows 10 and
 Windows 11 taskbar: solid, frosted or liquid glass, or a Material You palette;
-snow, ivy, autumn leaves or blossom on every edge; seven AI providers
+snow, ivy, autumn leaves or blossom on every edge; Claude, ChatGPT and Gemini
 inside the notch. When a game goes fullscreen, all of it steps aside at the OS
 level and boosts the game instead of competing with it.
 
@@ -29,12 +29,10 @@ level and boosts the game instead of competing with it.
 
 <br />
 
-<sub><b>Free and open source</b> under GPLv3 · <b>no telemetry, no account, no analytics</b> · the core is free for everyone; premium themes and pets are optional one-time purchases</sub>
+<sub><b>Free and open source</b> under GPLv3 · <b>no telemetry, no account, no analytics</b> · every feature ships to everyone, sponsored or not</sub>
 
 </div>
 
-<img src="docs/screenshots/snowman-dock.png" alt="The snowman pet standing on the dock's snowy edge in the Snow &amp; Ice seasonal effect" />
-<div align="center"><sub>The snowman pet — roll a snowball over the dock's edge and it piles itself into a snowman. Included with the Kiro Themes Lifetime bundle.</sub></div>
 <img src="docs/screenshots/season-winter.webp" alt="Kiro's notch, dock and Control Center with the Snow &amp; Ice seasonal effect over a fullscreen game" />
 
 <div align="center"><sub>Snow &amp; Ice on the notch rim and the dock edge — one of four seasonal effects, each with its own rim decoration and falling particles. Go fullscreen and it all steps aside at the OS level, so the game keeps its direct-to-screen flip.</sub></div>
@@ -54,9 +52,8 @@ out of the way the moment a game goes fullscreen.
 - **Dressed for the season.** Four seasonal effects curl around the notch and dock
   edges, four surface styles go from solid to liquid glass, and the accent, presets,
   opacity and mascot are yours.
-- **AI without a browser tab.** Seven assistants answer inside the notch —
-  Claude, ChatGPT, Gemini, OpenRouter, Groq, DeepSeek and Mistral — screenshots
-  included, and a long answer can be stopped mid-sentence.
+- **AI without a browser tab.** Claude, ChatGPT and Gemini answer inside the notch,
+  screenshots included, and a long answer can be stopped mid-sentence.
 - **Frames when they matter.** Kiro stops its own work, hides its windows and
   boosts the game while you play, then puts everything back.
 
@@ -67,7 +64,7 @@ out of the way the moment a game goes fullscreen.
 | **A notch that does things** | Music, a Control Center you arrange yourself, status, a calendar and a file shelf in one spring-animated island. |
 | **A dock that replaces your taskbar** | Mirrors your real taskbar, same pinned apps and order, with real icons and names, and a dot on apps that want your attention. |
 | **Themes and seasons** | Solid, Frosted Glass, Liquid Glass or Material You; Snow &amp; Ice, Rain Ivy, Autumn or Blossom on every edge; nine colour presets, your own accent and your own mascot picture. |
-| **Ask AI from the notch** | Seven providers — Claude, ChatGPT, Gemini, OpenRouter, Groq, DeepSeek, Mistral — with up to four screenshots attached. The panel shows elapsed time and can be stopped at any moment. |
+| **Ask AI from the notch** | Ask Claude, ChatGPT or Gemini a question, with up to four screenshots attached. The panel shows elapsed time and can be stopped at any moment. |
 | **A calendar that knows your day** | Day, week, month and agenda views, plus real events from Google, iCloud, Outlook, Proton, Nextcloud or any ICS/CalDAV feed. |
 | **Native where it counts** | The tray opens the real Windows flyout, and Quit ends an app like Task Manager's End task. |
 | **Out of your way** | Fixed, Smart or Peek modes, and both stay hidden over fullscreen games. |
@@ -108,32 +105,12 @@ setting is on.
 square and scaled down automatically, then appears on the notch, the dock, the
 splash and Settings at once.
 
-## Premium themes
-
-Kiro ships with four free seasonal themes (Snow & Ice, Autumn, Blossom, Ivy).
-The store adds three more, each with its own pet, sold as a one-time lifetime
-bundle or individually:
-
-- **Venom** — toxic green, spider pet
-- **Bordeaux** — deep blood red, bat pet
-- **Tentacle** — dark violet, octopus pet
-
-**Kiro Themes Lifetime** — ₺129 launch price (₺179 regular) unlocks every
-premium theme and pet, including everything released later, plus **Kiro Boost+**
-(the forced GPU profile, Game DVR off and a higher process priority while you
-play). Single themes are ₺30 each. Keys are issued by Polar and pasted in
-Settings → Store.
-
-Free users keep the full snow experience — pile and roll snow, and the snowman
-builds itself when you roll a ball over the dock's edge.
-
 ## AI in the notch
 
 Open Control Center from the notch, press the AI button, and ask. Kiro supports
-Claude, ChatGPT, Gemini, OpenRouter, Groq, DeepSeek and Mistral, keeps the last
-working model warm, shows how long a request has been running, and lets you stop
-it at any time. Attach up to four screenshots or images with the paperclip, or
-paste one straight into the panel.
+Claude, ChatGPT and Gemini, keeps the last working model warm, shows how long a
+request has been running, and lets you stop it at any time. Attach up to four
+screenshots or images with the paperclip, or paste one straight into the panel.
 
 Claude is the one that can need no key at all: if you already have the Claude Code
 CLI installed and logged in, Kiro asks it directly. Add an API key and it uses the

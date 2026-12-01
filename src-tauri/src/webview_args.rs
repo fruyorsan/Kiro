@@ -1,19 +1,18 @@
 
-//! Extra Chromium flags for the WebView2 windows.
+//! Extra Chromium flags for the two WebView2 windows.
 //!
-//! The base set keeps the runtime quiet (no background networking, tiny disk
-//! caches) without hobbling the renderer. The old set also forced
-//! `--renderer-process-limit=1`, `--enable-low-end-device-mode` and a 1 MB V8
-//! nursery to shave RAM. On a multi-window app that is a trap: every Kiro
-//! window ends up sharing one renderer main thread, so a busy notch (chat,
-//! season animation) freezes the dock, and low-end mode + the tiny nursery
-//! add GC and raster stalls on top. That is the "dock stops responding"
-//! report. The opt-in "maximum memory saving" mode still appends
-//! `--disable-gpu`, which is the real memory lever, and it stays opt-in
-//! because it moves compositing to the CPU.
+//! The base set keeps the runtime small: one renderer, a tiny disk cache, the
+//! low-end device mode and a small V8 nursery. The opt-in "maximum memory
+//! saving" mode appends `--disable-gpu`, which removes the whole GPU process.
+//! Measured on this machine that is the single biggest lever by far
+//! (~212 MB -> ~38 MB private working set), but it also moves compositing to
+//! the CPU: blur and animations get slower, so it stays opt-in and needs a
+//! restart. The setting is read from settings.json before the webview exists,
+//! which is why it lives here instead of the frontend.
 
 const BASE_ARGS: &str = concat!(
     "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,",
+    "SpareRendererForSitePerProcess,",
     "InterestFeedContentSuggestions,MediaRouter,OptimizationHints,Translate,",
     "AutofillServerCommunication,CertificateTransparencyComponentUpdater,",
     "SegmentationPlatform,BackgroundFetch ",
@@ -22,7 +21,10 @@ const BASE_ARGS: &str = concat!(
     "--disable-background-networking --disable-component-update ",
     "--disable-domain-reliability --disable-breakpad ",
     "--disk-cache-size=16777216 --media-cache-size=8388608 ",
-    "--num-raster-threads=4"
+    "--enable-low-end-device-mode ",
+    "--js-flags=--max-semi-space-size=1 ",
+    "--renderer-process-limit=1 ",
+    "--num-raster-threads=2"
 );
 
 const ULTRA_ARGS: &str = " --disable-gpu";

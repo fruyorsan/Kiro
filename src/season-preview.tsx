@@ -1,8 +1,6 @@
 // TEMPORARY preview harness. Delete together with season-preview.html.
 const w = window as any;
-if (!w.__TAURI_INTERNALS__) {
-  w.__TAURI_INTERNALS__ = { invoke: () => Promise.resolve(1), transformCallback: () => 0, metadata: {} };
-}
+w.__TAURI_INTERNALS__ = { invoke: () => Promise.resolve(1), transformCallback: () => 0, metadata: {} };
 
 import { createRoot } from "react-dom/client";
 import { SeasonLayer } from "./components/SeasonLayer";
@@ -41,7 +39,7 @@ createRoot(document.getElementById("root")!).render(
       </div>
     ) : (
       <div style={surface(560, 60, 20)}>
-        <SeasonLayer radius={20} openBottom />
+        <SeasonLayer radius={20} />
       </div>
     )}
   </div>
