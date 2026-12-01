@@ -5528,9 +5528,13 @@ async fn polar_post(
         .to_lowercase();
     if status == reqwest::StatusCode::FORBIDDEN {
         // Polar answers 403 when the benefit has no activation limit, when the
-        // key is expired or when it is no longer active.
+        // key is expired or no longer active, and when the activation slots
+        // are used up — the last one deserves its own message.
         if detail.contains("support activation") {
             return Err("activation_not_supported".to_string());
+        }
+        if detail.contains("limit") {
+            return Err("usage_limit".to_string());
         }
         return Err("not_found".to_string());
     }
