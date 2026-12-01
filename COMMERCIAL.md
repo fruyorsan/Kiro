@@ -24,7 +24,7 @@ A separate commercial licence exists for the cases the GPLv3 cannot serve:
 | Term | No expiry; updates within the major version for 12 months |
 | Support | Email, best effort, one business day |
 | Delivery | Source access for the licensed build, plus a signed installer |
-| Branding | Your name, logo and palette; the Kiro trademark stays with the project |
+| Branding | Your name, logo and palette; the Kiro name and logo stay with the project |
 
 ## Pricing
 

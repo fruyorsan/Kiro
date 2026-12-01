@@ -1,8 +1,10 @@
 # Trademark policy
 
-The **Kiro** name, the Kiro logo, the mascot and the wordmark are trademarks of
-Furkan Taha Akkose. The source code is licensed under the GPLv3 (see
-[LICENSE](LICENSE)); this document covers the name and the branding only.
+The **Kiro** name, the Kiro logo, the mascot and the wordmark are the branding of
+this project, maintained by Furkan Taha Akkose. They are not a registered
+trademark filing in every jurisdiction, and nothing in this file claims otherwise.
+The source code is licensed under the GPLv3 (see [LICENSE](LICENSE)); this
+document covers the name and the branding only.
 
 ## What this does not change
 
