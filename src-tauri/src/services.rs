@@ -1900,6 +1900,7 @@ pub fn setup_brightness_worker() {
 
 static MH_LAST_MAIN_IGNORE: AtomicI32 = AtomicI32::new(-1);
 static MH_LAST_DOCK_IGNORE: AtomicI32 = AtomicI32::new(-1);
+static MH_LAST_MENU_OPEN: AtomicI32 = AtomicI32::new(-1);
 static MH_LAST_OV_IGNORE: AtomicI32 = AtomicI32::new(-1);
 static MH_LAST_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
 static MH_LAST_TOP_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
@@ -2688,6 +2689,19 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
             // --- Dock Interaction ---
             if let Some(dock_win) = app_handle.get_webview_window("dock") {
                 if dock_win.is_visible().unwrap_or(false) {
+                    // The context menu lives in the dock window but reaches up over
+                    // the notch window, which also covers the top half of the
+                    // screen. Bringing the dock to the front when a menu opens
+                    // keeps the menu painted on top and makes the notch recompute
+                    // its click-through state right away instead of on the next
+                    // cursor move.
+                    let menu_open_now = if MENU_IS_OPEN.load(Ordering::Relaxed) { 1 } else { 0 };
+                    if MH_LAST_MENU_OPEN.swap(menu_open_now, Ordering::Relaxed) != menu_open_now {
+                        if menu_open_now == 1 {
+                            if let Ok(hwnd) = dock_win.hwnd() { re_assert_topmost(hwnd); }
+                            MH_LAST_MAIN_IGNORE.store(-1, Ordering::Relaxed);
+                        }
+                    }
                     let mut is_click_interactive = false;
                     let mut is_hovered = false;
                     let mut dock_span: Option<(i32, i32)> = None;
@@ -2913,7 +2927,14 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                             scale, dbg_box, is_click_interactive, at_top_edge, MH_LAST_MAIN_IGNORE.load(Ordering::Relaxed),
                         ));
 
-                        let final_ignore = notch_fs || (!is_click_interactive && !MENU_IS_OPEN.load(Ordering::Relaxed));
+                        // A dock menu is drawn by the *dock* window, which reaches
+                        // up into this window's half of the screen. Keeping the
+                        // notch clickable just because a menu was open made the
+                        // notch swallow the top half of that menu: the first rows
+                        // ("Unpin from Dock") did nothing while the lower ones
+                        // worked. The notch only claims the cursor when the cursor
+                        // is really over the notch itself.
+                        let final_ignore = notch_fs || !is_click_interactive;
                         let prev_ignore = MH_LAST_MAIN_IGNORE.load(Ordering::Relaxed);
                         let new_ignore = if final_ignore { 1 } else { 0 };
                         if prev_ignore != new_ignore {

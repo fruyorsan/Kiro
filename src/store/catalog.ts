@@ -40,26 +40,6 @@ export interface StoreProduct {
 }
 
 /**
- * The botanical trio: richer siblings of the three free seasonal themes
- * (snow → Aurora, autumn → Ember, blossom → Yozakura). Sold as one pack while
- * the individual Polar products do not exist yet; the checkout link stays
- * empty, and the store card renders its "coming soon" state until it is set.
- */
-export const BOTANICA_PRODUCT: StoreProduct = {
-  id: "",
-  benefitId: "",
-  kind: "bundle",
-  nameKey: "store.product.botanica",
-  descKey: "store.product.botanica.desc",
-  price: "₺79",
-  doner: "≈ ¾ döner 🥙",
-  checkoutUrl: "",
-  themes: [],
-  allAccess: false,
-  includesPets: false,
-};
-
-/**
  * One entry per Polar product. `benefitId` is what turns a validated key into
  * an entitlement, so it must match the licence-key benefit attached to that
  * product in the Polar dashboard.

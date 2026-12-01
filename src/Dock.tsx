@@ -358,12 +358,15 @@ const Dock = memo(function Dock() {
 
   const [pinnedApps, setPinnedApps] = useState<AppInfo[]>([]);
   const [activeApps, setActiveApps] = useState<AppInfo[]>([]);
-  // Identities the user removed from the dock while the app was still running.
+  // Apps the user removed from the dock by hand while they were still running.
   // The dock mirrors every open window, so without this "Dock'tan Kaldır" looked
   // like a dead button: the pin was gone but the icon stayed until the app was
-  // closed. An entry is dropped as soon as that app stops running, so the next
-  // launch shows it again like any other running app.
-  const [hiddenUnpinned, setHiddenUnpinned] = useState<Set<string>>(() => new Set());
+  // closed. Entries are kept as AppInfo, not keys, because the pin and the
+  // running window can describe the same app with different identities (exe vs
+  // .lnk vs AUMID) and a key-only match left the duplicate icon on screen.
+  // An entry is dropped as soon as that app stops running, so the next launch
+  // shows it again like any other running app.
+  const [hiddenUnpinned, setHiddenUnpinned] = useState<AppInfo[]>([]);
   const iconsRef = useRef<Record<string, string>>({});
   const [, setIconsTick] = useState(0); 
   const [dockMode, setDockMode] = useState(() => {
@@ -971,6 +974,10 @@ const Dock = memo(function Dock() {
   };
 
   const togglePin = async (app: AppInfo) => {
+    // The Start button is painted by the dock itself, it is not a stored pin.
+    // Without this guard its menu entry "Unpin from Dock" was a dead click that
+    // could never remove the icon.
+    if (app.path === 'start') return;
     let newPinned;
     if (app.is_pinned) {
       // itemKey is exact: a pin stored as a .lnk/AUMID and a running window
@@ -981,12 +988,7 @@ const Dock = memo(function Dock() {
       // too, so dropping the pin alone left the icon in place. Remember it
       // until the app exits so the click visibly does what it says.
       if (app.is_running) {
-        setHiddenUnpinned(prev => {
-          const next = new Set(prev);
-          // itemKey is exactly the identity the running-app list uses.
-          next.add(itemKey(app));
-          return next;
-        });
+        setHiddenUnpinned(prev => (prev.some(h => itemKey(h) === itemKey(app)) ? prev : [...prev, app]));
       }
     } else {
       // Same app pinned under another entry shape (running window vs shortcut) must not duplicate.
@@ -1186,15 +1188,21 @@ const Dock = memo(function Dock() {
     // Kiro never lists itself: the start button already is Kiro, so a running
     // Kiro window used to paint a second identical mascot at the end of the
     // dock. Settings, Calendar and Notepad are reached from the menu instead.
+    //
+    // A pinned app also must never appear again as a "running" tile: the pin and
+    // the live window can disagree on path (.lnk/AUMID vs .exe), and that second
+    // tile was the icon users watched survive "Unpin from Dock".
     const unpinned = activeOrder
       .map(id => activeApps.find(a => appIdentity(a.path, a.executable, a.name) === id))
       .filter((a): a is AppInfo =>
         !!a
         && !isKiroWindow(a)
         && !matchedRunningKeys.has(appIdentity(a.path, a.executable, a.name))
+        // Pinned under any shape: the pin itself already paints this app.
+        && !pinnedApps.some(p => isSameApp(p, a))
         // Removed from the dock by hand while still open: stay hidden until the
         // window closes, then the entry is forgotten and it can appear again.
-        && !hiddenUnpinned.has(appIdentity(a.path, a.executable, a.name))
+        && !hiddenUnpinned.some(h => itemKey(h) === itemKey(a) || isSameApp(h, a))
       );
 
     return [...pinned, ...unpinned];
@@ -1205,11 +1213,10 @@ const Dock = memo(function Dock() {
   // Forget "removed while running" entries once that window is gone, so the app
   // is listed again the next time it is opened.
   useEffect(() => {
-    if (hiddenUnpinned.size === 0) return;
-    const running = new Set(activeApps.map(a => appIdentity(a.path, a.executable, a.name)));
+    if (hiddenUnpinned.length === 0) return;
     setHiddenUnpinned(prev => {
-      const next = new Set([...prev].filter(key => running.has(key)));
-      return next.size === prev.size ? prev : next;
+      const next = prev.filter(h => activeApps.some(a => itemKey(a) === itemKey(h) || isSameApp(h, a)));
+      return next.length === prev.length ? prev : next;
     });
   }, [activeApps, hiddenUnpinned]);
 
@@ -2063,9 +2070,11 @@ const Dock = memo(function Dock() {
                   <div className="menu-divider" />
                 </>
               )}
-              <div className="menu-item" onClick={() => togglePin(contextMenu.app!)}>
-                {contextMenu.app.is_pinned ? t("dockmenu.unpin") : t("dockmenu.pin")}
-              </div>
+              {contextMenu.app.path !== 'start' && (
+                <div className="menu-item" onClick={() => togglePin(contextMenu.app!)}>
+                  {contextMenu.app.is_pinned ? t("dockmenu.unpin") : t("dockmenu.pin")}
+                </div>
+              )}
               {contextMenu.app.is_pinned && contextMenu.app.path !== 'start' && (
                 <>
                   <div className="menu-divider" />
