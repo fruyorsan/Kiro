@@ -548,11 +548,21 @@ const Dock = memo(function Dock() {
       if (dockRef.current) {
         const rect = dockRef.current.getBoundingClientRect();
         const hasPreview = !!previewData;
+        // A built snowman stands above the bar. The window ignores the cursor
+        // outside the reported rect, so without this it could not be clicked
+        // anywhere but its very bottom. `offsetHeight` is the snowman's own
+        // local height, so a scaled dock does not inflate it.
+        const snowmen = Array.from(
+          dockRef.current.querySelectorAll<HTMLElement>('.season-snowman[data-live="1"], .season-crab[data-live="1"]')
+        );
+        const lift = snowmen.length
+          ? Math.max(...snowmen.map((s) => s.offsetHeight)) + 4
+          : 0;
         const next = {
           x: Math.round(rect.x) - (hasPreview ? 500 : 0),
-          y: Math.round(rect.y) - (hasPreview ? 320 : 0),
+          y: Math.round(rect.y) - (hasPreview ? 320 : 0) - lift,
           width: Math.round(rect.width) + (hasPreview ? 1000 : 0),
-          height: Math.round(rect.height) + (hasPreview ? 320 : 0)
+          height: Math.round(rect.height) + (hasPreview ? 320 : 0) + lift
         };
         const key = `${next.x},${next.y},${next.width},${next.height}`;
         if (key === lastSent) return;
@@ -563,13 +573,21 @@ const Dock = memo(function Dock() {
 
     updateRect();
     window.addEventListener('resize', updateRect);
+    window.addEventListener('kiro-snowman-change', updateRect);
     const observer = new ResizeObserver(updateRect);
     if (dockRef.current) observer.observe(dockRef.current);
 
-    const poll = setVisibleInterval(updateRect, 500);
+    // The pill slides during the reveal/hide animation, which ResizeObserver
+    // cannot see (it only reports size). Poll often enough that the backend's
+    // click-through hit box follows the motion; at 500 ms the cursor could sit
+    // on the visible pill but outside the last reported rect, so the click went
+    // through to the desktop. The invoke only fires when the rect actually
+    // changes, so this is cheap.
+    const poll = setVisibleInterval(updateRect, 120);
 
     return () => {
       window.removeEventListener('resize', updateRect);
+      window.removeEventListener('kiro-snowman-change', updateRect);
       observer.disconnect();
       clearInterval(poll);
     };

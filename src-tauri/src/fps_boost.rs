@@ -42,7 +42,7 @@ use windows::Win32::System::Registry::{
 };
 use windows::Win32::System::Threading::{
     GetPriorityClass, GetProcessInformation, OpenProcess, QueryFullProcessImageNameW,
-    SetPriorityClass, SetProcessInformation, ABOVE_NORMAL_PRIORITY_CLASS,
+    SetPriorityClass, SetProcessInformation, ABOVE_NORMAL_PRIORITY_CLASS, HIGH_PRIORITY_CLASS,
     MEMORY_PRIORITY, MEMORY_PRIORITY_INFORMATION, PROCESS_CREATION_FLAGS, PROCESS_NAME_WIN32,
     PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
     PROCESS_POWER_THROTTLING_STATE, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -92,9 +92,23 @@ struct Session {
     /// Previous global toast setting, if we changed it.
     previous_toasts: Option<u32>,
     toasts_changed: bool,
+    /// Boost+ only: the system gaming tweaks were forced on for this session
+    /// and have to be put back when the game exits.
+    tweaks_forced: bool,
 }
 
 // --- settings ---------------------------------------------------------------
+
+/// "Kiro Boost+": the extra tier that only lifetime owners unlock. It is a
+/// separate switch so a normal install keeps the conservative behaviour and
+/// nothing changes for someone who never bought anything.
+pub const BOOST_PLUS_SETTING: &str = "kiro-boost-plus";
+
+fn boost_plus(app: &AppHandle) -> bool {
+    crate::utils::get_setting_str(app, BOOST_PLUS_SETTING)
+        .map(|v| v == "true")
+        .unwrap_or(false)
+}
 
 fn enabled(app: &AppHandle) -> bool {
     crate::utils::get_setting_str(app, SETTING)
@@ -829,6 +843,34 @@ fn engage(app: &AppHandle, pid: u32) {
     };
     let (previous_toasts, toasts_changed) = mute_toasts(app);
 
+    // Boost+ (lifetime tier): do immediately what the free tier only suggests.
+    // Force the per-app "high performance GPU + no fullscreen optimisations"
+    // profile on the first sighting, flip the Game DVR / Game Bar tweaks on for
+    // the duration, and raise the game one class above ABOVE_NORMAL. All three
+    // are restored in `release`.
+    let plus = boost_plus(app);
+    let mut tweaks_forced = false;
+    if plus {
+        if apply_profile_for(app, &exe).is_ok() {
+            crate::diagnostics::log(&format!("boost+: graphics profile forced for {exe}"));
+        }
+        if !gaming_tweaks_active() && fps_boost_set_system_tweaks(app.clone(), true).unwrap_or(false) {
+            tweaks_forced = true;
+        }
+        if let Ok(process) = unsafe {
+            OpenProcess(
+                PROCESS_SET_INFORMATION | PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION,
+                false,
+                pid,
+            )
+        } {
+            unsafe {
+                let _ = SetPriorityClass(process, HIGH_PRIORITY_CLASS);
+                let _ = CloseHandle(process);
+            }
+        }
+    }
+
     if let Ok(mut session) = SESSION.lock() {
         *session = Some(Session {
             pid,
@@ -836,6 +878,7 @@ fn engage(app: &AppHandle, pid: u32) {
             saved,
             previous_toasts,
             toasts_changed,
+            tweaks_forced,
         });
     }
     ACTIVE.store(true, Ordering::Relaxed);
@@ -870,6 +913,11 @@ fn release(app: &AppHandle) {
         restore_process_boost(session.pid, session.saved);
         if session.toasts_changed {
             restore_toasts(app, session.previous_toasts);
+        }
+        if session.tweaks_forced {
+            // Only the tweaks Boost+ turned on for this game, never the ones the
+            // user already had enabled.
+            let _ = fps_boost_set_system_tweaks(app.clone(), false);
         }
         crate::diagnostics::log(&format!("fps boost: off ({})", session.exe));
     }

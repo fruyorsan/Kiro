@@ -203,6 +203,7 @@ fn main() {
             reset_agent_sound,
             agent_sound_data,
             agent_sound_custom,
+            polar_validate_license,
             set_dock_hovered,
             set_notch_hovered,
             get_media_info,

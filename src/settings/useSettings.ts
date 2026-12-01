@@ -10,6 +10,7 @@ import { hexToHsl, DEFAULT_ACCENT_COLOR, STYLE_OPACITY, type ThemePreset } from 
 import { DEFAULT_DUAL_CLOCK_ZONE } from "../dualClock";
 import type { WidgetConfig, MonitorInfo, MonitorMode } from "./types";
 import { hydrateStorageFromSettings } from "../storage";
+import { getEntitlements } from "../store/entitlements";
 
 function saveSetting(key: string, value: string) {
   localStorage.setItem(key, value);
@@ -142,6 +143,12 @@ export function useSettings() {
   );
   const [fpsBoost, setFpsBoost] = useState(
     () => localStorage.getItem("kiro-fps-boost") !== "false"
+  );
+  // Kiro Boost+: the lifetime-owner tier. Off by default, and gated at the
+  // backend as well, so flipping the key by hand in settings.json still gets
+  // ignored for anyone without a licence.
+  const [boostPlus, setBoostPlus] = useState(
+    () => localStorage.getItem("kiro-boost-plus") === "true"
   );
   const [fpsThrottled, setFpsThrottled] = useState(
     () => localStorage.getItem("kiro-fps-boost-throttled") === "true"
@@ -336,6 +343,7 @@ export function useSettings() {
       apply(getVal("kiro-auto-perf"), setAutoPerf, (v) => v !== "false");
       apply(getVal("kiro-game-boost"), setGameBoost, (v) => v !== "false");
       apply(getVal("kiro-fps-boost"), setFpsBoost, (v) => v !== "false");
+      apply(getVal("kiro-boost-plus"), setBoostPlus, (v) => v === "true");
       apply(getVal("kiro-fps-boost-throttled"), setFpsThrottled, readBool);
       apply(getVal("kiro-auto-update"), setAutoUpdate, readBool);
       apply(getVal("kiro-update-channel"), setPrereleaseChannel, (v) => v === "prerelease");
@@ -514,6 +522,7 @@ export function useSettings() {
     "kiro-auto-perf": (v) => setAutoPerf(v !== false && v !== "false"),
     "kiro-game-boost": (v) => setGameBoost(v !== false && v !== "false"),
     "kiro-fps-boost": (v) => setFpsBoost(v !== false && v !== "false"),
+    "kiro-boost-plus": (v) => setBoostPlus(v === true || v === "true"),
     "kiro-fps-boost-throttled": (v) => setFpsThrottled(v === true || v === "true"),
     "kiro-low-battery-threshold": setLowBatteryThreshold,
     "kiro-scale": setScale,
@@ -851,6 +860,16 @@ export function useSettings() {
     const next = !fpsBoost;
     setFpsBoost(next);
     saveSetting("kiro-fps-boost", String(next));
+  };
+
+  const toggleBoostPlus = () => {
+    // Honour-system gate, checked again in Rust: without the lifetime bundle
+    // this switch does nothing, whether it is clicked or written into
+    // settings.json by hand.
+    if (!getEntitlements().allAccess) return;
+    const next = !boostPlus;
+    setBoostPlus(next);
+    saveSetting("kiro-boost-plus", String(next));
   };
 
   const toggleFpsThrottled = () => {
@@ -1360,6 +1379,8 @@ export function useSettings() {
     toggleGameBoost,
     fpsBoost,
     toggleFpsBoost,
+    boostPlus,
+    toggleBoostPlus,
     fpsThrottled,
     toggleFpsThrottled,
     scale,

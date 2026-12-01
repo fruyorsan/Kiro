@@ -1,11 +1,12 @@
-import { Power, Download, Clock, History, BatteryWarning, RefreshCw, LogOut, Languages, MemoryStick, Zap, Gamepad2, Sparkles, KeyRound, Cpu } from "lucide-react";
+import { Power, Download, Clock, History, BatteryWarning, RefreshCw, LogOut, Languages, MemoryStick, Zap, Gamepad2, Sparkles, KeyRound, Cpu, Rocket, Lock } from "lucide-react";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { SettingRow } from "./SettingRow";
 import { SettingSection } from "./SettingSection";
 import { Dropdown } from "./Dropdown";
 import { LANGUAGES, getLanguagePreference, setLanguagePreference, useT } from "../i18n";
+import { useEntitlements } from "../store/entitlements";
 
 /**
  * Live "auto performance is running" pill. The mode engages on its own when a
@@ -256,6 +257,8 @@ interface GeneralTabProps {
   toggleGameBoost: () => void;
   fpsBoost: boolean;
   toggleFpsBoost: () => void;
+  boostPlus: boolean;
+  toggleBoostPlus: () => void;
   lowBatteryThreshold: number;
   hasBattery: boolean;
   handleThresholdChange: (val: number) => void;
@@ -271,7 +274,12 @@ interface GeneralTabProps {
 const AI_PROVIDERS = [
   { value: "claude", label: "Claude", keyHint: "sk-ant-…", model: "claude-sonnet-4-5" },
   { value: "openai", label: "ChatGPT", keyHint: "sk-…", model: "gpt-4o-mini" },
-  { value: "gemini", label: "Gemini", keyHint: "AIza…", model: "gemini-3.5-flash" },
+  { value: "gemini", label: "Gemini", keyHint: "AIza…", model: "gemini-flash-latest" },
+  { value: "openrouter", label: "OpenRouter", keyHint: "sk-or-v1-…", model: "openai/gpt-4o-mini" },
+  { value: "groq", label: "Groq", keyHint: "gsk_…", model: "llama-3.3-70b-versatile" },
+  { value: "deepseek", label: "DeepSeek", keyHint: "sk-…", model: "deepseek-chat" },
+  { value: "mistral", label: "Mistral", keyHint: "…", model: "mistral-small-latest" },
+  { value: "freebuff", label: "Freebuff", keyHint: "cb_…", model: "deepseek-v4.1-flash" },
 ];
 
 function AiSection() {
@@ -384,6 +392,8 @@ export function GeneralTab({
   toggleGameBoost,
   fpsBoost,
   toggleFpsBoost,
+  boostPlus,
+  toggleBoostPlus,
   lowBatteryThreshold,
   hasBattery,
   handleThresholdChange,
@@ -391,6 +401,9 @@ export function GeneralTab({
   quitKiro,
 }: GeneralTabProps) {
   const t = useT();
+  const entitlements = useEntitlements();
+  // Kiro Boost+ ships with the lifetime bundle only.
+  const boostPlusOwned = entitlements.allAccess;
   const languageOptions = [
     { value: "system", label: t("general.language.system") },
     ...Object.entries(LANGUAGES).map(([value, { name }]) => ({ value, label: name })),
@@ -528,6 +541,29 @@ export function GeneralTab({
               <span className="slider"></span>
             </label>
           </div>
+        </SettingRow>
+        <SettingRow
+          icon={Rocket}
+          label={t("general.boostPlus")}
+          desc={boostPlusOwned ? t("general.boostPlus.desc") : t("general.boostPlus.locked")}
+        >
+          {boostPlusOwned ? (
+            <div className="perf-row-controls">
+              <label className="toggle-switch">
+                <input type="checkbox" checked={boostPlus} onChange={toggleBoostPlus} />
+                <span className="slider"></span>
+              </label>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="boost-plus-locked"
+              onClick={() => void emit("settings-navigate", "store")}
+            >
+              <Lock size={12} strokeWidth={2.1} />
+              {t("general.boostPlus.open")}
+            </button>
+          )}
         </SettingRow>
         <FpsAuditPanel />
       </SettingSection>

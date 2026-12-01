@@ -1,6 +1,6 @@
 [package]
 name = "kiro"
-version = "1.10.7"
+version = "1.10.8"
 description = ""
 authors = ["fruyorsan"]
 edition = "2021"
@@ -36,7 +36,7 @@ image = "0.25"
 tauri-plugin-drag = "2.1.1"
 tauri-plugin-dialog = "2"
 rustfft = "6"
-reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json"] }
 roxmltree = "0.20"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 rrule = "0.14"

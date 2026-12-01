@@ -1,14 +1,25 @@
-import { Palette, Droplet, Contrast, Droplets, Sun, Square, Maximize2, Layers, SwatchBook, Highlighter, ImagePlus, Snowflake, Zap } from "lucide-react";
+import { Palette, Droplet, Contrast, Droplets, Sun, Square, Maximize2, Layers, SwatchBook, Highlighter, ImagePlus, Snowflake, Zap, Sparkles, Lock } from "lucide-react";
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { emit } from "@tauri-apps/api/event";
 import { SettingRow } from "./SettingRow";
 import { SettingSection } from "./SettingSection";
 import { Dropdown } from "./Dropdown";
 import { useT } from "../i18n";
 import { GlassWallpaper } from "./GlassWallpaper";
-import { SEASON_SETTING, setSeasonTheme } from "../season";
+import {
+  PET_ENABLED_SETTING,
+  PET_SCALE_SETTING,
+  PET_SURFACE_SETTING,
+  SEASON_SETTING,
+  setSeasonTheme,
+  type PetScalePreset,
+  type PetSurfaceMode,
+} from "../season";
 import { THEME_PRESETS, hexToHsl, hslToHex, type ThemePreset } from "../theme";
 import { prepareKiroLogo, resetKiroLogo, setKiroLogoSrc, useKiroLogo } from "../kiroLogo";
+import { isPremiumTheme } from "../store/catalog";
+import { entitlementHasTheme, useEntitlements } from "../store/entitlements";
 
 const STYLES = ["solid", "frosted", "liquid", "material"];
 
@@ -71,6 +82,7 @@ export function AppearanceTab({
 }: AppearanceTabProps) {
   const t = useT();
   const kiroLogo = useKiroLogo();
+  const entitlements = useEntitlements();
   const [logoBusy, setLogoBusy] = useState(false);
   const [logoError, setLogoError] = useState("");
   // The dropdown only knows the current effect names; a setting written by an
@@ -88,6 +100,26 @@ export function AppearanceTab({
     setSeasonThemeState(value);
     setSeasonTheme(value);
     invoke("save_setting", { key: SEASON_SETTING, value }).catch(() => {});
+  };
+  const selectedLocked =
+    isPremiumTheme(seasonTheme) && !entitlementHasTheme(entitlements, seasonTheme);
+  const openStore = () => {
+    void emit("settings-navigate", "store");
+  };
+
+  const [petEnabled, setPetEnabled] = useState(() => localStorage.getItem(PET_ENABLED_SETTING) !== "false");
+  const [petSurface, setPetSurface] = useState<PetSurfaceMode>(() => {
+    const v = localStorage.getItem(PET_SURFACE_SETTING);
+    return v === "dock" || v === "notch" ? v : "both";
+  });
+  const [petScale, setPetScale] = useState<PetScalePreset>(() => {
+    const v = localStorage.getItem(PET_SCALE_SETTING);
+    return v === "small" || v === "large" ? v : "normal";
+  });
+
+  const savePetSetting = (key: string, value: string) => {
+    localStorage.setItem(key, value);
+    invoke("save_setting", { key, value }).catch(() => {});
   };
   const isMaterial = !legacyMode && themeStyle === "material";
   const showCustomColor = themeMode === "custom";
@@ -120,6 +152,14 @@ export function AppearanceTab({
     { value: "rain", label: t("appearance.season.rain"), tone: "rain" },
     { value: "leaves", label: t("appearance.season.leaves"), tone: "leaves" },
     { value: "blossom", label: t("appearance.season.blossom"), tone: "blossom" },
+    { value: "marble", label: t("appearance.season.marble"), tone: "marble" },
+    { value: "venom", label: t("appearance.season.venom"), tone: "venom" },
+    { value: "gilded", label: t("appearance.season.gilded"), tone: "gilded" },
+    { value: "tentacle", label: t("appearance.season.tentacle"), tone: "tentacle" },
+    { value: "bordeaux", label: t("appearance.season.bordeaux"), tone: "bordeaux" },
+    { value: "eclipse", label: t("appearance.season.eclipse"), tone: "eclipse" },
+    { value: "helios", label: t("appearance.season.helios"), tone: "helios" },
+    { value: "wave", label: t("appearance.season.wave"), tone: "wave" },
     { value: "off", label: t("appearance.season.off"), tone: "off" },
   ] as const;
 
@@ -261,14 +301,15 @@ export function AppearanceTab({
             <div className="season-picker-grid" role="radiogroup" aria-label={t("appearance.season")}>
               {seasonOptions.map((opt) => {
                 const selected = seasonTheme === opt.value;
+                const locked = isPremiumTheme(opt.value) && !entitlementHasTheme(entitlements, opt.value);
                 return (
                   <button
                     key={opt.value}
                     type="button"
                     role="radio"
                     aria-checked={selected}
-                    className={`season-card season-tone-${opt.tone} ${selected ? "active" : ""}`}
-                    onClick={() => handleSeasonChange(opt.value)}
+                    className={`season-card season-tone-${opt.tone} ${selected ? "active" : ""} ${locked ? "is-locked" : ""}`}
+                    onClick={() => (locked ? openStore() : handleSeasonChange(opt.value))}
                   >
                     <span className="season-card-glyph" aria-hidden="true">
                       {opt.value === "auto" && (
@@ -306,6 +347,59 @@ export function AppearanceTab({
                           <circle cx="12" cy="12" r="2" fill="currentColor" />
                         </svg>
                       )}
+                      {opt.value === "marble" && (
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M5 19c2.4-6.8 8-11.6 14-13.4-1 6.6-6 12.4-14 13.4Z" fill="currentColor" fillOpacity="0.16" />
+                          <path d="M5 19c4-4 8-8 14-13.4M9 15.4l3.4.3M12.5 11.6l3.2.2" />
+                        </svg>
+                      )}
+                      {opt.value === "venom" && (
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M12 3c3.6 2.2 5.4 5.2 5.4 8.6 0 4.2-2.4 7.1-5.4 8.4-3-1.3-5.4-4.2-5.4-8.4C6.6 8.2 8.4 5.2 12 3Z" fill="currentColor" fillOpacity="0.18" />
+                          <path d="M12 6.5c2 1.4 3 3.2 3 5.3 0 2.5-1.3 4.3-3 5.2-1.7-.9-3-2.7-3-5.2 0-2.1 1-3.9 3-5.3Z" />
+                        </svg>
+                      )}
+                      {opt.value === "gilded" && (
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M12 2.6l1.5 4.2 4.2 1.5-4.2 1.5L12 14l-1.5-4.2L6.3 8.3l4.2-1.5z" fill="currentColor" fillOpacity="0.22" />
+                          <path d="M18.4 13.5l.9 2.4 2.4.9-2.4.9-.9 2.4-.9-2.4-2.4-.9 2.4-.9z" fill="currentColor" fillOpacity="0.3" />
+                          <circle cx="6.6" cy="17.2" r="1.1" fill="currentColor" />
+                        </svg>
+                      )}
+                      {opt.value === "tentacle" && (
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M4.5 5.5c4.4-.6 7 1.3 7.6 4.2.5 2.6-1.2 4.4-3 4.2-1.6-.2-2.3-1.6-1.6-2.6.6-.9 2-.8 2.3.2" />
+                          <path d="M4.5 5.5c4.4-.6 7 1.3 7.6 4.2" opacity="0.35" />
+                          <circle cx="7.6" cy="16.6" r=".9" fill="currentColor" stroke="none" />
+                          <circle cx="11.4" cy="18.4" r=".9" fill="currentColor" stroke="none" />
+                          <circle cx="15.4" cy="19.2" r=".9" fill="currentColor" stroke="none" />
+                          <path d="M13.6 5.2c3.4.6 5.7 2.6 5.9 5.4" />
+                        </svg>
+                      )}
+                      {opt.value === "bordeaux" && (
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M12 3.2c3 3.2 5.2 6 5.2 9.1a5.2 5.2 0 0 1-10.4 0c0-3.1 2.2-5.9 5.2-9.1Z" fill="currentColor" fillOpacity="0.22" />
+                          <path d="M9.4 12.6a2.6 2.6 0 0 0 1.8 3.1" opacity="0.65" />
+                        </svg>
+                      )}
+                      {opt.value === "eclipse" && (
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                          <circle cx="12" cy="12" r="6.5" fill="currentColor" fillOpacity="0.18" />
+                          <path d="M15.5 6.8a5.6 5.6 0 1 0 1.7 8.7 4.8 4.8 0 0 1-1.7-8.7Z" />
+                        </svg>
+                      )}
+                      {opt.value === "helios" && (
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                          <circle cx="12" cy="12" r="4" fill="currentColor" fillOpacity="0.25" />
+                          <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" />
+                        </svg>
+                      )}
+                      {opt.value === "wave" && (
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M3 15.5c2.2-5 6.5-8.5 11-7 2.5.8 3.5 3 2 4.5-1.2 1.2-3 .5-3-1" />
+                          <path d="M3 18.5c4.5 1 9.5 1 18 0" opacity="0.7" />
+                        </svg>
+                      )}
                       {opt.value === "off" && (
                         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
                           <circle cx="12" cy="12" r="8" />
@@ -314,26 +408,107 @@ export function AppearanceTab({
                       )}
                     </span>
                     <span className="season-card-label">{opt.label}</span>
+                    {locked && (
+                      <span className="season-card-badge">
+                        <Lock size={10} strokeWidth={2.2} />
+                        {t("store.card.locked")}
+                      </span>
+                    )}
                   </button>
                 );
               })}
             </div>
+            {selectedLocked && (
+              <div className="season-locked-note">
+                <Lock size={13} strokeWidth={2} />
+                <span>{t("store.locked.hint")}</span>
+                <button type="button" onClick={openStore}>
+                  {t("store.locked.open")}
+                </button>
+              </div>
+            )}
             {seasonTheme !== "off" && (
-              <SettingRow
-                icon={Zap}
-                label={t("appearance.fpsBoost")}
-                desc={t("appearance.fpsBoost.desc")}
-                divider={false}
-              >
-                <label className="toggle-switch">
-                  <input
-                    type="checkbox"
-                    checked={fpsThrottled ?? false}
-                    onChange={toggleFpsThrottled}
-                  />
-                  <span className="slider"></span>
-                </label>
-              </SettingRow>
+              <>
+                <SettingRow
+                  icon={Zap}
+                  label={t("appearance.fpsBoost")}
+                  desc={t("appearance.fpsBoost.desc")}
+                  divider={false}
+                >
+                  <label className="toggle-switch">
+                    <input
+                      type="checkbox"
+                      checked={fpsThrottled ?? false}
+                      onChange={toggleFpsThrottled}
+                    />
+                    <span className="slider"></span>
+                  </label>
+                </SettingRow>
+
+                <div className="pet-customizer-block">
+                  <SettingRow
+                    icon={Sparkles}
+                    label={t("appearance.pet.title")}
+                    desc={t("appearance.pet.desc")}
+                    divider={false}
+                  >
+                    <label className="toggle-switch">
+                      <input
+                        type="checkbox"
+                        checked={petEnabled}
+                        onChange={(e) => {
+                          const next = e.target.checked;
+                          setPetEnabled(next);
+                          savePetSetting(PET_ENABLED_SETTING, String(next));
+                        }}
+                      />
+                      <span className="slider"></span>
+                    </label>
+                  </SettingRow>
+
+                  {petEnabled && (
+                    <div className="pet-customizer-controls">
+                      <div className="pet-control-group">
+                        <span className="pet-control-label">{t("appearance.pet.surface")}</span>
+                        <div className="pet-option-pills">
+                          {(["both", "dock", "notch"] as const).map((mode) => (
+                            <button
+                              key={mode}
+                              type="button"
+                              className={`pet-pill ${petSurface === mode ? "active" : ""}`}
+                              onClick={() => {
+                                setPetSurface(mode);
+                                savePetSetting(PET_SURFACE_SETTING, mode);
+                              }}
+                            >
+                              {t(`appearance.pet.surface.${mode}`)}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="pet-control-group">
+                        <span className="pet-control-label">{t("appearance.pet.scale")}</span>
+                        <div className="pet-option-pills">
+                          {(["small", "normal", "large"] as const).map((sc) => (
+                            <button
+                              key={sc}
+                              type="button"
+                              className={`pet-pill ${petScale === sc ? "active" : ""}`}
+                              onClick={() => {
+                                setPetScale(sc);
+                                savePetSetting(PET_SCALE_SETTING, sc);
+                              }}
+                            >
+                              {t(`appearance.pet.scale.${sc}`)}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </>
             )}
             <div className="setting-divider" />
           </div>

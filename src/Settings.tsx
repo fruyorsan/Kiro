@@ -2,12 +2,13 @@ import { StrictMode, useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, emit } from "@tauri-apps/api/event";
-import { Settings, Palette, PanelTop, Monitor, Layers, Info } from "lucide-react";
+import { Settings, Palette, ShoppingBag, PanelTop, Monitor, Layers, Info } from "lucide-react";
 import { WindowControls } from "./components/WindowControls";
 import {
   useSettings,
   GeneralTab,
   AppearanceTab,
+  StoreTab,
   NotchTab,
   CalendarSyncPage,
   DockTab,
@@ -25,6 +26,7 @@ type TabGroupId = "core" | "surfaces" | "system";
 const TABS: { id: SettingsTab; labelKey: string; group: TabGroupId; icon: typeof Settings }[] = [
   { id: "general", labelKey: "tabs.general", group: "core", icon: Settings },
   { id: "appearance", labelKey: "tabs.appearance", group: "core", icon: Palette },
+  { id: "store", labelKey: "tabs.store", group: "core", icon: ShoppingBag },
   { id: "notch", labelKey: "tabs.notch", group: "surfaces", icon: PanelTop },
   { id: "dock", labelKey: "tabs.dock", group: "surfaces", icon: Monitor },
   { id: "overlays", labelKey: "tabs.overlays", group: "surfaces", icon: Layers },
@@ -39,6 +41,7 @@ const SEARCH_INDEX: { tab: SettingsTab; labelTr: string; labelEn: string; keywor
   { tab: "appearance", labelTr: "Tema ve Cam Stili", labelEn: "Theme & Surface Style", keywords: "theme dark light frosted liquid material solid color renk saydamlık opacity" },
   { tab: "appearance", labelTr: "Mevsim Efekti (Kar / Sarmaşık / Yaprak / Çiçek)", labelEn: "Seasonal Effect (Snow / Ivy / Autumn / Blossom)", keywords: "season mevsim kar snow buz icicle yağmur rain sarmaşık ivy yaprak autumn sonbahar çiçek blossom" },
   { tab: "appearance", labelTr: "Vurgu Rengi ve Ölçek", labelEn: "Accent Colour & Scale", keywords: "accent vurgu color renk scale ölçek corners köşe saturation brightness" },
+  { tab: "store", labelTr: "Mağaza ve Lisans", labelEn: "Store & Licence", keywords: "store shop buy purchase license licence key polar theme pet premium mağaza satın lisans anahtar tema" },
   { tab: "notch", labelTr: "Çentik Modu ve Medya", labelEn: "Notch Mode & Media", keywords: "notch çentik media müzik spotify battery pil notes notlar timer" },
   { tab: "notch", labelTr: "Takvim Senkronizasyonu", labelEn: "Calendar Sync", keywords: "calendar takvim event etkinlik google sync" },
   { tab: "dock", labelTr: "Dock Davranışı ve Simgeler", labelEn: "Dock Behaviour & Icons", keywords: "dock taskbar simge icon shortcut kısayol hide gizle magnify büyütme monitor" },
@@ -70,6 +73,7 @@ function SettingsApp() {
   useEffect(() => {
     const unlisten = listen<string>("settings-navigate", (e) => {
       if (e.payload === "calendar-sync") setActiveTab("calendar-sync");
+      if (e.payload === "store") setActiveTab("store");
       if (e.payload === "dock-menu") {
         setActiveTab("dock");
         setScrollTarget("dock-menu");
@@ -281,6 +285,8 @@ function SettingsApp() {
               toggleGameBoost={settings.toggleGameBoost}
               fpsBoost={settings.fpsBoost}
               toggleFpsBoost={settings.toggleFpsBoost}
+              boostPlus={settings.boostPlus}
+              toggleBoostPlus={settings.toggleBoostPlus}
               restartKiro={settings.restartKiro}
               quitKiro={settings.quitKiro}
             />
@@ -314,6 +320,7 @@ function SettingsApp() {
             />
           )}
           {activeTab === "calendar-sync" && <CalendarSyncPage onBack={() => setActiveTab("notch")} />}
+          {activeTab === "store" && <StoreTab />}
           {activeTab === "notch" && (
             <NotchTab
               onOpenCalendarSync={() => setActiveTab("calendar-sync")}

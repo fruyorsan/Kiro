@@ -2,6 +2,7 @@ export { useSettings } from "./useSettings";
 export { SettingRow } from "./SettingRow";
 export { GeneralTab } from "./GeneralTab";
 export { AppearanceTab } from "./AppearanceTab";
+export { StoreTab } from "./StoreTab";
 export { NotchTab } from "./NotchTab";
 export { CalendarSyncPage } from "./CalendarSyncPage";
 export { DockTab } from "./DockTab";
