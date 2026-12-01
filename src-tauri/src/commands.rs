@@ -5407,23 +5407,103 @@ pub async fn agent_sound_custom() -> Vec<String> {
     AGENT_SOUND_STATES.iter().filter(|s| !agent_sound_files(s).is_empty()).map(|s| s.to_string()).collect()
 }
 
-/// Validates a Polar licence key from the desktop app. Polar's customer-portal
-/// endpoint is public by design, so no API token has to ship with Kiro.
+/// Service and user names for the keychain entry that holds the verified
+/// licence records. They live in the OS keychain (Credential Manager on
+/// Windows, Secret Service on Linux) instead of the web view's localStorage,
+/// so the entitlements cannot be hand-written from the page console.
+const LICENSE_KEYRING_SERVICE: &str = "com.fruyorsan.kiro.licenses";
+const LICENSE_KEYRING_USER: &str = "verified";
+
+fn fnv1a_hex(input: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in input.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+fn device_host() -> String {
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| "Kiro".to_string())
+}
+
+/// Human-readable label for the activation list in the Polar dashboard.
+fn device_label() -> String {
+    format!("{} · {}", device_host(), std::env::consts::OS)
+}
+
+/// Stable, non-reversible hash of this machine and user. Polar stores it as an
+/// activation condition and checks it on every later validation, so a licence
+/// record copied to another machine (or to another user profile) is rejected.
+fn device_conditions() -> serde_json::Value {
+    let user = std::env::var("USERNAME")
+        .or_else(|_| std::env::var("USER"))
+        .unwrap_or_default();
+    let seed = format!("{}|{}|{}", device_host(), user, std::env::consts::OS);
+    serde_json::json!({ "device": fnv1a_hex(&seed) })
+}
+
+fn license_fallback_path(app: &AppHandle) -> Option<std::path::PathBuf> {
+    app.path().app_config_dir().ok().map(|dir| dir.join("licenses.json"))
+}
+
+/// Reads the signed-in user's verified licence records. The keychain is the
+/// source of truth; a file is only written when no keychain is available.
 #[tauri::command]
-pub async fn polar_validate_license(
-    key: String,
-    organization_id: String,
+pub fn licenses_load(app: AppHandle) -> Option<String> {
+    if let Ok(entry) = keyring::Entry::new(LICENSE_KEYRING_SERVICE, LICENSE_KEYRING_USER) {
+        if let Ok(value) = entry.get_password() {
+            if !value.is_empty() {
+                crate::diagnostics::log("licences: loaded from keychain");
+                return Some(value);
+            }
+        }
+    }
+    let fallback = std::fs::read_to_string(license_fallback_path(&app)?).ok();
+    crate::diagnostics::log(if fallback.is_some() {
+        "licences: loaded from fallback file"
+    } else {
+        "licences: nothing stored yet"
+    });
+    fallback
+}
+
+#[tauri::command]
+pub fn licenses_save(app: AppHandle, data: String) -> Result<(), String> {
+    if let Ok(entry) = keyring::Entry::new(LICENSE_KEYRING_SERVICE, LICENSE_KEYRING_USER) {
+        if entry.set_password(&data).is_ok() {
+            crate::diagnostics::log("licences: saved to keychain");
+            // Keep the fallback in step so a machine that later loses its
+            // keychain does not resurrect a stale record.
+            if let Some(path) = license_fallback_path(&app) {
+                let _ = std::fs::remove_file(path);
+            }
+            return Ok(());
+        }
+    }
+    let path = license_fallback_path(&app).ok_or_else(|| "no-config-dir".to_string())?;
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(&path, data).map_err(|error| error.to_string())?;
+    crate::diagnostics::log("licences: saved to fallback file (no keychain)");
+    Ok(())
+}
+
+async fn polar_post(
+    endpoint: &str,
+    body: serde_json::Value,
+    activating: bool,
 ) -> Result<serde_json::Value, String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
         .build()
         .map_err(|_| "network".to_string())?;
-    let body = serde_json::json!({
-        "key": key.trim(),
-        "organization_id": organization_id,
-    });
+    let url = format!("https://api.polar.sh/v1/customer-portal/license-keys/{endpoint}");
     let response = client
-        .post("https://api.polar.sh/v1/customer-portal/license-keys/validate")
+        .post(url)
         .header("Accept", "application/json")
         .json(&body)
         .send()
@@ -5432,14 +5512,150 @@ pub async fn polar_validate_license(
     let status = response.status();
     let text = response.text().await.map_err(|_| "network".to_string())?;
     if status.is_success() {
-        return serde_json::from_str::<serde_json::Value>(&text)
-            .map_err(|_| "network".to_string());
+        return serde_json::from_str::<serde_json::Value>(&text).map_err(|_| "network".to_string());
     }
     if status == reqwest::StatusCode::NOT_FOUND {
         return Err("not_found".to_string());
     }
-    if status == reqwest::StatusCode::BAD_REQUEST {
-        return Err("usage_limit".to_string());
+    let detail = serde_json::from_str::<serde_json::Value>(&text)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("detail")
+                .and_then(|detail| detail.as_str().map(str::to_string))
+        })
+        .unwrap_or_default()
+        .to_lowercase();
+    if status == reqwest::StatusCode::FORBIDDEN {
+        // Polar answers 403 when the benefit has no activation limit, when the
+        // key is expired or when it is no longer active.
+        if detail.contains("support activation") {
+            return Err("activation_not_supported".to_string());
+        }
+        return Err("not_found".to_string());
+    }
+    if status == reqwest::StatusCode::BAD_REQUEST
+        || status == reqwest::StatusCode::UNPROCESSABLE_ENTITY
+        || status == reqwest::StatusCode::CONFLICT
+    {
+        // Polar answers 422 when a key is out of activations and 400/401 for a
+        // request it will not accept. Only activation can run out of slots.
+        if detail.contains("activation") || activating {
+            return Err("usage_limit".to_string());
+        }
+        return Err("activation_invalid".to_string());
+    }
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+        return Err("network".to_string());
     }
     Err(format!("polar_error_{}", status.as_u16()))
+}
+
+/// Activates a Polar licence key on this device and returns the activation,
+/// which carries the id every later validation has to send.
+#[tauri::command]
+pub async fn polar_activate_license(
+    key: String,
+    organization_id: String,
+) -> Result<serde_json::Value, String> {
+    let body = serde_json::json!({
+        "key": key.trim(),
+        "organization_id": organization_id,
+        "label": device_label(),
+        "conditions": device_conditions(),
+    });
+    match polar_post("activate", body, true).await {
+        Ok(value) => Ok(value),
+        // The benefit has no activation limit configured in Polar. Fall back to
+        // a plain validation and hand back a stable marker instead of an
+        // activation id, so the record still only exists after Polar said yes.
+        Err(error) if error == "activation_not_supported" => {
+            let validate = serde_json::json!({
+                "key": key.trim(),
+                "organization_id": organization_id,
+                "conditions": device_conditions(),
+            });
+            let mut value = polar_post("validate", validate, false).await?;
+            value["id"] = serde_json::Value::String(format!(
+                "validate-{}",
+                fnv1a_hex(key.trim())
+            ));
+            Ok(value)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Validates a Polar licence key from the desktop app. Polar's customer-portal
+/// endpoint is public by design, so no API token has to ship with Kiro.
+#[tauri::command]
+pub async fn polar_validate_license(
+    key: String,
+    organization_id: String,
+    activation_id: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let mut body = serde_json::json!({
+        "key": key.trim(),
+        "organization_id": organization_id,
+        "conditions": device_conditions(),
+    });
+    if let Some(activation) = activation_id.filter(|value| !value.trim().is_empty()) {
+        // A "validate-" marker comes from a benefit without activation limits;
+        // sending it as an activation id would be rejected by Polar.
+        if !activation.starts_with("validate-") {
+            body["activation_id"] = serde_json::Value::String(activation);
+        }
+    }
+    polar_post("validate", body, false).await
+}
+
+/// Frees the activation slot when the user removes a key, so they can move to
+/// another machine without waiting for Polar's dashboard.
+#[tauri::command]
+pub async fn polar_deactivate_license(
+    key: String,
+    organization_id: String,
+    activation_id: String,
+) -> Result<bool, String> {
+    let body = serde_json::json!({
+        "key": key.trim(),
+        "organization_id": organization_id,
+        "activation_id": activation_id,
+    });
+    match polar_post("deactivate", body, false).await {
+        Ok(_) => Ok(true),
+        // A slot that is already gone is not an error the user has to see.
+        Err(error) if error == "not_found" => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod license_tests {
+    /// Polar answers 404 for a key it does not know. This pins the mapping the
+    /// frontend relies on, so a made-up key can never look like a real one.
+    #[test]
+    fn unknown_key_is_not_found() {
+        let body = serde_json::json!({
+            "key": "KIRO-TEST-ALL-ACCESS",
+            "organization_id": "83a9dc1f-acea-444f-b417-ca61aef90c25",
+            "label": "probe",
+            "conditions": { "device": "probe" },
+        });
+        let error = tauri::async_runtime::block_on(super::polar_post("activate", body, true))
+            .expect_err("a made-up key must not activate");
+        assert_eq!(error, "not_found");
+    }
+
+    /// The condition hash is stable for the same machine and differs when any
+    /// part of the seed changes.
+    #[test]
+    fn device_hash_is_stable() {
+        let first = super::fnv1a_hex("KIRO|user|windows");
+        let second = super::fnv1a_hex("KIRO|user|windows");
+        let other = super::fnv1a_hex("KIRO|other-user|windows");
+        assert_eq!(first, second);
+        assert_ne!(first, other);
+        assert_eq!(first.len(), 16);
+    }
 }

@@ -135,6 +135,12 @@ premium theme *and* every pet, including everything released later, plus
 priority while you play). Single themes are ₺49 each and the pets pack is ₺75.
 Keys are issued by Polar and pasted in Settings → Store.
 
+A key is activated on the machine it is pasted on: Kiro asks Polar for a
+device activation, keeps the verified record in the system keychain
+(Credential Manager on Windows, Secret Service on Linux), and re-checks it
+against Polar. Remove the key in Settings → Store to free the slot before
+moving to another computer.
+
 Everything is a one-time payment through [Polar](https://polar.sh), which acts
 as the merchant of record and handles the invoice and taxes. Refunds, the right
 of withdrawal and what a key covers are set out in [TERMS.md](TERMS.md).

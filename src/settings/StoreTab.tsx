@@ -147,6 +147,12 @@ export function StoreTab() {
 
   const syncLicenses = () => setLicenses(getLicenses());
 
+  // The verified records load from the OS keychain asynchronously, so the list
+  // has to be refreshed once they arrive (and after another window changes it).
+  useEffect(() => {
+    syncLicenses();
+  }, [entitlements]);
+
   const resetThemeIfLocked = () => {
     const active = (localStorage.getItem(SEASON_SETTING) ?? "auto").toLowerCase();
     if (isPremiumTheme(active) && !entitlementHasTheme(getEntitlements(), active)) {
@@ -216,7 +222,9 @@ export function StoreTab() {
                 ? t("store.key.unknown")
                 : code === "empty"
                   ? t("store.key.empty")
-                  : t("store.key.error");
+                  : code === "activation-missing" || code === "activation-invalid"
+                    ? t("store.key.activation")
+                    : t("store.key.error");
       setMessage({ kind: "err", text });
     } finally {
       setBusy(false);
@@ -224,10 +232,11 @@ export function StoreTab() {
   };
 
   const handleRemove = (key: string) => {
-    removeLicense(key);
-    syncLicenses();
-    resetThemeIfLocked();
-    setMessage(null);
+    void removeLicense(key).then(() => {
+      syncLicenses();
+      resetThemeIfLocked();
+      setMessage(null);
+    });
   };
 
   const lifetimeOwned = entitlements.allAccess;
@@ -474,6 +483,7 @@ export function StoreTab() {
                     <span>
                       {maskKey(license.key)}
                       {license.checkedAt ? ` · ${formatChecked(license.checkedAt)}` : ""}
+                      {license.label ? ` · ${license.label}` : ""}
                     </span>
                   </div>
                   <span className="store-status">{t("store.licenses.active")}</span>

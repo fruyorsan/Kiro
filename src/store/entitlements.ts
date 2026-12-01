@@ -9,7 +9,12 @@ import {
   type StoreProduct,
 } from "./catalog";
 
-export const LICENSES_KEY = "kiro-polar-licenses";
+/**
+ * Where the build before licence activation kept its records. It is only read
+ * once, to migrate real keys: a migrated record has no activation id, so it
+ * still has to be confirmed by Polar before it grants anything.
+ */
+export const LEGACY_LICENSES_KEY = "kiro-polar-licenses";
 
 export interface StoredLicense {
   key: string;
@@ -18,6 +23,10 @@ export interface StoredLicense {
   status: string;
   checkedAt: number;
   expiresAt: string | null;
+  /** Polar activation id. A record without one never grants access. */
+  activationId: string;
+  /** Device label Polar shows in the customer portal. */
+  label?: string;
 }
 
 export interface Entitlements {
@@ -32,18 +41,24 @@ export interface ActivationResult {
   license: StoredLicense;
 }
 
-interface PolarValidateResponse {
-  benefit_id: string;
-  status: string;
+interface PolarActivation {
+  id?: string;
+  label?: string;
+  license_key?: PolarLicenseKey;
+  activation?: { id?: string; label?: string };
+}
+
+interface PolarLicenseKey {
+  benefit_id?: string;
+  status?: string;
   expires_at?: string | null;
 }
 
 const EMPTY: Entitlements = { themes: [], allAccess: false, pets: false, checkedAt: 0 };
 
-function readLicenses(): StoredLicense[] {
+function parseList(raw: string | null | undefined): StoredLicense[] {
+  if (!raw) return [];
   try {
-    const raw = localStorage.getItem(LICENSES_KEY);
-    if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
     return parsed.filter((item): item is StoredLicense => {
@@ -56,18 +71,23 @@ function readLicenses(): StoredLicense[] {
   }
 }
 
+function isGranted(status: unknown): boolean {
+  const normalized = typeof status === "string" ? status.toLowerCase() : "";
+  return !normalized || normalized === "granted" || normalized === "active" || normalized === "valid";
+}
+
+/**
+ * Builds the entitlement set from the verified records. A record only counts
+ * when it carries a Polar activation id, so writing a benefit id into local
+ * storage (or into the licence file) can no longer unlock anything.
+ */
 function compute(list: StoredLicense[]): Entitlements {
   const themes = new Set<SeasonEffect>();
   let allAccess = false;
   let pets = false;
   let checkedAt = 0;
   for (const license of list) {
-    // A revoked/disabled key must not keep granting access, even if the
-    // cached benefit id still matches a product.
-    const status = (license.status || "").toLowerCase();
-    if (status && status !== "granted" && status !== "active" && status !== "valid") {
-      continue;
-    }
+    if (!license.activationId || !isGranted(license.status)) continue;
     const product = productForBenefit(license.benefitId);
     if (!product) continue;
     if (product.allAccess) {
@@ -82,38 +102,82 @@ function compute(list: StoredLicense[]): Entitlements {
   return { themes: Array.from(themes), allAccess, pets, checkedAt };
 }
 
-let snapshot: Entitlements = compute(readLicenses());
+let rawLicenses: StoredLicense[] = [];
+let snapshot: Entitlements = EMPTY;
+let loaded = false;
 const listeners = new Set<() => void>();
 
 function notify() {
-  snapshot = compute(readLicenses());
+  snapshot = compute(rawLicenses);
   for (const listener of listeners) listener();
 }
 
-function writeLicenses(list: StoredLicense[]) {
-  localStorage.setItem(LICENSES_KEY, JSON.stringify(list));
+async function persist(list: StoredLicense[]) {
+  rawLicenses = list;
   notify();
-  // The dock and the notch run in their own WebView2 windows, and WebView2
-  // does not deliver `storage` events across them. Without this broadcast a
-  // key activated in Settings would not be seen by the windows that paint the
-  // theme, so a freshly bought theme would silently fall back to the calendar.
+  try {
+    await invoke("licenses_save", { data: JSON.stringify(list) });
+  } catch {
+    // Without a Tauri host (a plain `vite` preview) there is nowhere to save.
+  }
+  // The old store must not keep a usable copy around.
+  try {
+    localStorage.removeItem(LEGACY_LICENSES_KEY);
+  } catch {
+    /* storage may be unavailable */
+  }
   void emit("kiro-license-changed").catch(() => {});
 }
 
-// Same reason, the other direction: pick up licences activated elsewhere.
-listen("kiro-license-changed", () => notify()).catch(() => {});
+/**
+ * Loads the verified records from the OS keychain. The previous build kept
+ * them in localStorage; those are picked up once and re-checked with Polar, so
+ * a real key survives the upgrade and a hand-written one does not.
+ */
+export async function loadLicenses(): Promise<void> {
+  if (loaded) return;
+  loaded = true;
+  let list: StoredLicense[] = [];
+  try {
+    list = parseList(await invoke<string | null>("licenses_load"));
+  } catch {
+    list = [];
+  }
+  if (list.length === 0) {
+    try {
+      const legacy = parseList(localStorage.getItem(LEGACY_LICENSES_KEY));
+      if (legacy.length > 0) list = legacy;
+    } catch {
+      /* ignore */
+    }
+  }
+  rawLicenses = list;
+  notify();
+  if (list.length > 0) void refreshLicenses();
+}
+
+void loadLicenses();
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  const onStorage = (event: StorageEvent) => {
-    if (event.key === LICENSES_KEY) notify();
-  };
-  window.addEventListener("storage", onStorage);
   return () => {
     listeners.delete(listener);
-    window.removeEventListener("storage", onStorage);
   };
 }
+
+// Another Kiro window (dock, notch, settings) may have activated a key.
+listen("kiro-license-changed", () => {
+  void (async () => {
+    try {
+      const stored = parseList(await invoke<string | null>("licenses_load"));
+      if (stored.length === 0 && rawLicenses.length === 0) return;
+      rawLicenses = stored;
+      notify();
+    } catch {
+      /* offline or no keychain: keep the current view */
+    }
+  })();
+}).catch(() => {});
 
 function getSnapshot() {
   return snapshot;
@@ -127,6 +191,10 @@ export function getEntitlements(): Entitlements {
   return snapshot;
 }
 
+export function areLicensesLoaded(): boolean {
+  return loaded;
+}
+
 export function entitlementHasTheme(
   entitlements: Entitlements,
   season: string | null | undefined,
@@ -136,80 +204,173 @@ export function entitlementHasTheme(
   return entitlements.allAccess || entitlements.themes.includes(season);
 }
 
-async function validateKey(key: string): Promise<PolarValidateResponse> {
-  return invoke<PolarValidateResponse>("polar_validate_license", {
+function unwrapLicenseKey(result: PolarActivation | PolarLicenseKey): PolarLicenseKey {
+  const wrapped = result as PolarActivation;
+  if (wrapped.license_key) return wrapped.license_key;
+  return result as PolarLicenseKey;
+}
+
+function licenseFromPolar(
+  key: string,
+  result: PolarActivation,
+  activationId: string,
+): StoredLicense | null {
+  const licenseKey = unwrapLicenseKey(result);
+  const benefitId = licenseKey.benefit_id ?? "";
+  const product = productForBenefit(benefitId);
+  if (!product || !isGranted(licenseKey.status)) return null;
+  return {
     key,
-    organizationId: POLAR_ORG_ID,
-  });
+    benefitId,
+    productId: product.id,
+    status: licenseKey.status ?? "granted",
+    checkedAt: Date.now(),
+    expiresAt: licenseKey.expires_at ?? null,
+    activationId,
+    label: result.label ?? result.activation?.label,
+  };
+}
+
+type VerifyOutcome =
+  | { kind: "keep"; license: StoredLicense; reactivated?: boolean }
+  | { kind: "drop" }
+  | { kind: "offline" };
+
+/** Activates a key without asking the user; used for migration and recovery. */
+async function tryActivate(key: string): Promise<VerifyOutcome> {
+  try {
+    const result = await invoke<PolarActivation>("polar_activate_license", {
+      key,
+      organizationId: POLAR_ORG_ID,
+    });
+    const activationId = result.id ?? result.activation?.id ?? "";
+    if (!activationId) return { kind: "drop" };
+    const license = licenseFromPolar(key, result, activationId);
+    return license ? { kind: "keep", license, reactivated: true } : { kind: "drop" };
+  } catch (error) {
+    const code = licenseErrorCode(error);
+    if (code === "network") return { kind: "offline" };
+    return { kind: "drop" };
+  }
+}
+
+async function verify(license: StoredLicense): Promise<VerifyOutcome> {
+  if (!license.activationId) {
+    // A record from the pre-activation build (or a hand-written one): it only
+    // keeps working if Polar itself hands out an activation for the key.
+    return tryActivate(license.key);
+  }
+  try {
+    const result = await invoke<PolarActivation>("polar_validate_license", {
+      key: license.key,
+      organizationId: POLAR_ORG_ID,
+      activationId: license.activationId,
+    });
+    const licenseKey = unwrapLicenseKey(result);
+    if (!isGranted(licenseKey.status)) return { kind: "drop" };
+    const product = productForBenefit(licenseKey.benefit_id ?? "");
+    if (!product) return { kind: "drop" };
+    return {
+      kind: "keep",
+      license: {
+        ...license,
+        benefitId: licenseKey.benefit_id ?? license.benefitId,
+        productId: product.id,
+        status: licenseKey.status ?? "granted",
+        checkedAt: Date.now(),
+        expiresAt: licenseKey.expires_at ?? null,
+      },
+    };
+  } catch (error) {
+    const code = licenseErrorCode(error);
+    if (code === "network") return { kind: "offline" };
+    if (code === "not-found") return { kind: "drop" };
+    if (code === "activation-invalid") {
+      // Polar dropped the activation (removed in the portal, or the machine
+      // changed). One fresh activation restores it when a slot is free.
+      return tryActivate(license.key);
+    }
+    if (code === "usage-limit") return { kind: "drop" };
+    return { kind: "offline" };
+  }
 }
 
 export async function activateLicense(rawKey: string): Promise<ActivationResult> {
   const key = rawKey.trim();
   if (!key) throw new Error("empty");
 
-  const result = await validateKey(key);
-  const product = productForBenefit(result.benefit_id);
-  if (!product) throw new Error("unknown-product");
-  const license: StoredLicense = {
+  const result = await invoke<PolarActivation>("polar_activate_license", {
     key,
-    benefitId: result.benefit_id,
-    productId: product.id,
-    status: result.status,
-    checkedAt: Date.now(),
-    expiresAt: result.expires_at ?? null,
-  };
-  const list = readLicenses().filter((item) => item.key !== key);
+    organizationId: POLAR_ORG_ID,
+  });
+  const licenseKey = unwrapLicenseKey(result);
+  const product = productForBenefit(licenseKey.benefit_id ?? "");
+  if (!product) throw new Error("unknown-product");
+  const activationId = result.id ?? result.activation?.id ?? "";
+  if (!activationId) throw new Error("activation-missing");
+  const license = licenseFromPolar(key, result, activationId);
+  if (!license) throw new Error("not-found");
+
+  const list = rawLicenses.filter((item) => item.key !== key);
   list.push(license);
-  writeLicenses(list);
+  await persist(list);
   return { product, license };
 }
 
-export function removeLicense(key: string) {
-  writeLicenses(readLicenses().filter((item) => item.key !== key));
+export async function removeLicense(key: string): Promise<void> {
+  const license = rawLicenses.find((item) => item.key === key);
+  await persist(rawLicenses.filter((item) => item.key !== key));
+  // Free the device slot so the key can be moved to another machine.
+  if (license?.activationId) {
+    void invoke("polar_deactivate_license", {
+      key: license.key,
+      organizationId: POLAR_ORG_ID,
+      activationId: license.activationId,
+    }).catch(() => {});
+  }
 }
 
 export function getLicenses(): StoredLicense[] {
-  return readLicenses();
+  return rawLicenses;
+}
+
+export interface RefreshResult {
+  offline: boolean;
+  dropped: number;
+  reactivated: number;
 }
 
 /**
- * Re-checks every stored key. A revoked or deleted key is dropped; a network
- * failure leaves the cached entitlement in place so the app keeps working
- * offline.
+ * Re-checks every stored key. A revoked key is dropped, a record that only has
+ * a legacy key is activated, and a network failure leaves the cached
+ * entitlement in place so the app keeps working offline.
  */
-export async function refreshLicenses(): Promise<{ offline: boolean; dropped: number }> {
-  const list = readLicenses();
-  if (list.length === 0) return { offline: false, dropped: 0 };
+export async function refreshLicenses(): Promise<RefreshResult> {
+  if (rawLicenses.length === 0) return { offline: false, dropped: 0, reactivated: 0 };
   const next: StoredLicense[] = [];
   let offline = false;
   let dropped = 0;
-  for (const license of list) {
-    try {
-      const result = await validateKey(license.key);
-      const newStatus = (result.status || "").toLowerCase();
-      if (newStatus && newStatus !== "granted" && newStatus !== "active" && newStatus !== "valid") {
-        dropped += 1;
-        continue;
-      }
-      next.push({
-        ...license,
-        benefitId: result.benefit_id,
-        status: result.status,
-        checkedAt: Date.now(),
-        expiresAt: result.expires_at ?? null,
-      });
-    } catch (error) {
-      const code = licenseErrorCode(error);
-      if (code === "not-found") {
-        dropped += 1;
-        continue;
-      }
-      if (code === "network") offline = true;
+  let reactivated = 0;
+  for (const license of rawLicenses) {
+    const outcome = await verify(license);
+    if (outcome.kind === "keep") {
+      next.push(outcome.license);
+      if (outcome.reactivated) reactivated += 1;
+    } else if (outcome.kind === "offline") {
+      offline = true;
+      // Last known-good record, so a lost connection is not a lost purchase.
       next.push(license);
+    } else {
+      dropped += 1;
     }
   }
-  writeLicenses(next);
-  return { offline, dropped };
+  if (dropped > 0 || reactivated > 0 || next.length !== rawLicenses.length) {
+    await persist(next);
+  } else {
+    rawLicenses = next;
+    notify();
+  }
+  return { offline, dropped, reactivated };
 }
 
 export type LicenseErrorCode =
@@ -217,6 +378,8 @@ export type LicenseErrorCode =
   | "network"
   | "not-found"
   | "usage-limit"
+  | "activation-invalid"
+  | "activation-missing"
   | "unknown-product"
   | "generic";
 
@@ -224,6 +387,8 @@ export function licenseErrorCode(error: unknown): LicenseErrorCode {
   const text = error instanceof Error ? error.message : String(error ?? "");
   if (text.includes("network")) return "network";
   if (text.includes("not_found")) return "not-found";
+  if (text.includes("activation_invalid")) return "activation-invalid";
+  if (text.includes("activation-missing")) return "activation-missing";
   if (text.includes("usage_limit")) return "usage-limit";
   if (text.includes("unknown-product")) return "unknown-product";
   if (text.includes("empty")) return "empty";
