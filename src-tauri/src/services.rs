@@ -3335,7 +3335,10 @@ fn hit_test_extra_notch_windows(app_handle: &AppHandle, cursor: windows::Win32::
             crate::state::set_i32(crate::state::notch_extra_last_edge_hover(), &label, new_hover);
         }
 
-        let final_ignore = notch_fs || (!is_click_interactive && !MENU_IS_OPEN.load(Ordering::Relaxed));
+        // Same rule as the primary notch: an open menu belongs to the dock
+        // window, so this notch must go click-through rather than sit on top of
+        // the menu's first rows and swallow them.
+        let final_ignore = notch_fs || !is_click_interactive;
         let prev_ignore = crate::state::get_i32(crate::state::notch_extra_last_ignore(), &label, -1);
         let new_ignore = if final_ignore { 1 } else { 0 };
         if prev_ignore != new_ignore {

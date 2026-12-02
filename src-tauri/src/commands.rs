@@ -5453,30 +5453,66 @@ fn license_fallback_path(app: &AppHandle) -> Option<std::path::PathBuf> {
 }
 
 /// Reads the signed-in user's verified licence records. The keychain is the
-/// source of truth; a file is only written when no keychain is available.
+/// source of truth, but a save that could not reach the keychain lands in the
+/// file instead — so both are read and the newer copy wins. Without the
+/// timestamp a stale keychain entry kept overriding a newer file forever, which
+/// looked like "I removed my key and it came back".
 #[tauri::command]
 pub fn licenses_load(app: AppHandle) -> Option<String> {
-    if let Ok(entry) = keyring::Entry::new(LICENSE_KEYRING_SERVICE, LICENSE_KEYRING_USER) {
-        if let Ok(value) = entry.get_password() {
-            if !value.is_empty() {
-                crate::diagnostics::log("licences: loaded from keychain");
-                return Some(value);
-            }
+    let from_keychain = keyring::Entry::new(LICENSE_KEYRING_SERVICE, LICENSE_KEYRING_USER)
+        .ok()
+        .and_then(|entry| entry.get_password().ok())
+        .filter(|value| !value.is_empty());
+    let from_file = license_fallback_path(&app)
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .filter(|value| !value.is_empty());
+
+    let chosen = match (&from_keychain, &from_file) {
+        (Some(keychain), Some(file)) => {
+            if license_stamp(file) > license_stamp(keychain) { Some(file) } else { Some(keychain) }
         }
-    }
-    let fallback = std::fs::read_to_string(license_fallback_path(&app)?).ok();
-    crate::diagnostics::log(if fallback.is_some() {
+        (Some(keychain), None) => Some(keychain),
+        (None, Some(file)) => Some(file),
+        (None, None) => None,
+    }?;
+    crate::diagnostics::log(if from_file.as_ref() == Some(chosen) {
         "licences: loaded from fallback file"
     } else {
-        "licences: nothing stored yet"
+        "licences: loaded from keychain"
     });
-    fallback
+    Some(license_body(chosen))
+}
+
+/// When the record was written, in milliseconds. Records saved before this
+/// timestamp existed have no wrapper and count as the oldest possible copy.
+fn license_stamp(raw: &str) -> u64 {
+    serde_json::from_str::<serde_json::Value>(raw)
+        .ok()
+        .and_then(|value| value.get("savedAt").and_then(|stamp| stamp.as_u64()))
+        .unwrap_or(0)
+}
+
+fn license_body(raw: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(raw)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("data")
+                .and_then(|data| data.as_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| raw.to_string())
 }
 
 #[tauri::command]
 pub fn licenses_save(app: AppHandle, data: String) -> Result<(), String> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0);
+    let blob = serde_json::json!({ "savedAt": stamp, "data": data }).to_string();
     if let Ok(entry) = keyring::Entry::new(LICENSE_KEYRING_SERVICE, LICENSE_KEYRING_USER) {
-        if entry.set_password(&data).is_ok() {
+        if entry.set_password(&blob).is_ok() {
             crate::diagnostics::log("licences: saved to keychain");
             // Keep the fallback in step so a machine that later loses its
             // keychain does not resurrect a stale record.
@@ -5490,7 +5526,7 @@ pub fn licenses_save(app: AppHandle, data: String) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    std::fs::write(&path, data).map_err(|error| error.to_string())?;
+    std::fs::write(&path, blob).map_err(|error| error.to_string())?;
     crate::diagnostics::log("licences: saved to fallback file (no keychain)");
     Ok(())
 }
@@ -5518,6 +5554,12 @@ async fn polar_post(
         return serde_json::from_str::<serde_json::Value>(&text).map_err(|_| "network".to_string());
     }
     if status == reqwest::StatusCode::NOT_FOUND {
+        return Err("not_found".to_string());
+    }
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        // Polar uses 401 for a key it will not accept at all. Same meaning as
+        // 404 here, and without this branch it fell through to an error code the
+        // frontend has never heard of (polar_error_401).
         return Err("not_found".to_string());
     }
     let detail = serde_json::from_str::<serde_json::Value>(&text)
@@ -5639,6 +5681,24 @@ pub async fn polar_deactivate_license(
 
 #[cfg(test)]
 mod license_tests {
+    /// Records written before the timestamp wrapper existed must keep loading,
+    /// otherwise an update would log every existing buyer out of their themes.
+    #[test]
+    fn legacy_licence_record_still_loads() {
+        let legacy = r#"[{"key":"KIRO-AAAA-BBBB-CCCC","activationId":"x"}]"#;
+        assert_eq!(super::license_stamp(legacy), 0);
+        assert_eq!(super::license_body(legacy), legacy);
+    }
+
+    /// A wrapped record exposes its payload, and the stamp is what decides which
+    /// copy (keychain or file) is the newer one.
+    #[test]
+    fn wrapped_licence_record_unwraps_to_its_data() {
+        let blob = serde_json::json!({ "savedAt": 42u64, "data": "[]" }).to_string();
+        assert_eq!(super::license_stamp(&blob), 42);
+        assert_eq!(super::license_body(&blob), "[]");
+    }
+
     /// Polar answers 404 for a key it does not know. This pins the mapping the
     /// frontend relies on, so a made-up key can never look like a real one.
     #[test]

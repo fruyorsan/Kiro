@@ -73,16 +73,20 @@ async fn newest_release_manifest() -> Option<tauri::Url> {
         })
 }
 
-/// Updater for the chosen channel, falling back to stable if the release list cannot be read.
-async fn channel_updater(app: &AppHandle) -> UpdaterBuilder {
+/// Updater for the chosen channel. A prerelease user is never silently moved to
+/// the stable feed: if the release list cannot be read we fail the check, so the
+/// UI says "could not check" instead of announcing a stable build.
+async fn channel_updater(app: &AppHandle) -> Result<UpdaterBuilder, String> {
     let builder = app.updater_builder();
     if !prerelease_channel(app) {
-        return builder;
+        return Ok(builder);
     }
-    match newest_release_manifest().await {
-        Some(url) => builder.endpoints(vec![url]).unwrap_or_else(|_| app.updater_builder()),
-        None => builder,
-    }
+    let url = newest_release_manifest()
+        .await
+        .ok_or_else(|| "could not read the prerelease list".to_string())?;
+    builder
+        .endpoints(vec![url])
+        .map_err(|error| error.to_string())
 }
 
 fn now_secs() -> i64 {
@@ -185,7 +189,7 @@ pub async fn check(app: &AppHandle, force: bool) -> Result<UpdateCheckResult, St
         }
     }
 
-    let updater = channel_updater(app).await.build().map_err(|e| e.to_string())?;
+    let updater = channel_updater(app).await?.build().map_err(|e| e.to_string())?;
     let update = tokio::time::timeout(Duration::from_secs(CHECK_TIMEOUT_SECS), updater.check())
         .await
         .map_err(|_| "update check timed out".to_string())?
@@ -256,7 +260,7 @@ async fn install_inner(app: &AppHandle) -> Result<(), String> {
 
     let hook_handle = app.clone();
     let updater = channel_updater(app)
-        .await
+        .await?
         .installer_args(installer_scope_args())
         .on_before_exit(move || {
             crate::state::SHUTTING_DOWN.store(true, Ordering::Relaxed);

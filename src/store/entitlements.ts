@@ -284,10 +284,11 @@ async function verify(license: StoredLicense): Promise<VerifyOutcome> {
   } catch (error) {
     const code = licenseErrorCode(error);
     if (code === "network") return { kind: "offline" };
-    if (code === "not-found") return { kind: "drop" };
-    if (code === "activation-invalid") {
-      // Polar dropped the activation (removed in the portal, or the machine
-      // changed). One fresh activation restores it when a slot is free.
+    if (code === "not-found" || code === "activation-invalid") {
+      // The key is unknown or the activation that went with it is gone (removed
+      // in the portal, or this machine changed). Try one fresh activation before
+      // throwing the record away, so a valid purchase is not lost to a stale
+      // activation id.
       return tryActivate(license.key);
     }
     if (code === "usage-limit") return { kind: "drop" };

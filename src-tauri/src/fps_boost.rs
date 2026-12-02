@@ -1134,23 +1134,56 @@ pub fn fps_boost_system_tweaks_active() -> bool {
     gaming_tweaks_active()
 }
 
+/// Puts every tweak back to the value in the backup. Used both for a normal
+/// "off" and for rolling back a half-applied "on", so a failed write can never
+/// leave Windows changed with no record of what it was before.
+fn restore_system_tweaks(backup: &SystemBackup) {
+    let targets = tweak_targets();
+    for (name, previous) in &backup.values {
+        let Some((_, root, key, value, _)) = targets.iter().find(|t| t.0 == name.as_str()) else {
+            continue;
+        };
+        match previous {
+            Some(v) => {
+                let _ = reg_set_u32(*root, key, value, *v);
+            }
+            None => {
+                let _ = reg_delete(*root, key, value);
+            }
+        }
+    }
+}
+
 #[tauri::command]
 pub fn fps_boost_set_system_tweaks(app: AppHandle, enabled: bool) -> Result<bool, String> {
     let path = system_backup_path(&app);
     if enabled {
+        let targets = tweak_targets();
         let mut backup = SystemBackup::default();
-        for (name, root, key, value, target) in tweak_targets() {
+        for (name, root, key, value, _) in &targets {
             backup
                 .values
-                .push((name.to_string(), reg_get_u32(root, key, value)));
-            reg_set_u32(root, key, value, target)?;
+                .push((name.to_string(), reg_get_u32(*root, *key, *value)));
         }
+        // Write the undo data before the first registry write. If a write then
+        // fails, the previous values are already on disk and the rollback below
+        // can put them back instead of leaving a partial tweak with no backup.
         if let Some(path) = &path {
             if let Some(parent) = path.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
             if let Ok(json) = serde_json::to_string_pretty(&backup) {
                 let _ = std::fs::write(path, json);
+            }
+        }
+        for (_, root, key, value, target) in targets {
+            if let Err(error) = reg_set_u32(root, key, value, target) {
+                restore_system_tweaks(&backup);
+                if let Some(path) = &path {
+                    let _ = std::fs::remove_file(path);
+                }
+                crate::diagnostics::log("fps boost: system gaming tweaks rolled back");
+                return Err(error);
             }
         }
         crate::diagnostics::log("fps boost: system gaming tweaks on");
@@ -1160,20 +1193,7 @@ pub fn fps_boost_set_system_tweaks(app: AppHandle, enabled: bool) -> Result<bool
             .and_then(|p| std::fs::read_to_string(p).ok())
             .and_then(|c| serde_json::from_str(&c).ok())
             .unwrap_or_default();
-        let targets = tweak_targets();
-        for (name, previous) in backup.values {
-            let Some((_, root, key, value, _)) = targets.iter().find(|t| t.0 == name) else {
-                continue;
-            };
-            match previous {
-                Some(v) => {
-                    let _ = reg_set_u32(*root, key, value, v);
-                }
-                None => {
-                    let _ = reg_delete(*root, key, value);
-                }
-            }
-        }
+        restore_system_tweaks(&backup);
         if let Some(path) = &path {
             let _ = std::fs::remove_file(path);
         }
