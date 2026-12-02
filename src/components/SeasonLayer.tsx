@@ -12,7 +12,8 @@ import {
   touchClump,
   type ClumpSpec,
 } from "./clumpSim";
-import { useEntitlements } from "../store/entitlements";
+import { entitlementHasTheme, useEntitlements } from "../store/entitlements";
+import { isPremiumTheme } from "../store/catalog";
 import { renderThemePetSvg } from "./petArt";
 import "../season.css";
 
@@ -1898,12 +1899,16 @@ export function SeasonLayer({
   const petSettings = usePetSettings();
   const entitlements = useEntitlements();
   const petPreview = usePetPreview();
-  // A preview unlocks the pet for 2 minutes without the pack.
-  const petUnlocked = petPreview !== null || (petOverride ?? entitlements.pets);
-  // Every pet is part of the "Kiro Pets" pack (or the Lifetime bundle): the
-  // theme decides *which* pet walks along the edge, the pack decides *whether*
-  // one may. Rolling snow and shaking it off the dock stays free.
-  const snowmanUnlocked = petUnlocked;
+  // Every pet is part of the "Kiro Pets" pack (or the Lifetime bundle), except
+  // the pet a premium theme comes with: buying Venom has to give you the spider
+  // while Venom is painted, or the store would be selling something it never
+  // delivers. A preview unlocks any pet for 2 minutes without the pack.
+  const themeOwnsPet =
+    isPremiumTheme(season) && entitlementHasTheme(entitlements, season);
+  const petUnlocked = petPreview !== null || (petOverride ?? (entitlements.pets || themeOwnsPet));
+  // The snowman is the free easter egg: rolling a ball and setting it down is
+  // not part of the pack, which is what the store tells people.
+  const snowmanUnlocked = true;
   const petAllowedOnSurface =
     petUnlocked &&
     PET_SYSTEM_ENABLED &&
@@ -1974,6 +1979,8 @@ export function SeasonLayer({
     season: SeasonEffect | null;
     petSeason: SeasonEffect | null;
     petAllowed: boolean;
+    /** A store preview is running, so the static-surface pets may show too. */
+    petPreview: boolean;
     petSurface: "both" | "dock" | "notch";
     petScale: number;
     /** Licence says the snowman can be stacked (see `snowmanUnlocked`). */
@@ -2093,6 +2100,7 @@ export function SeasonLayer({
     season: null,
     petSeason: null,
     petAllowed: true,
+    petPreview: false,
     petSurface: "both",
     petScale: 1,
     snowmanUnlocked: false,
@@ -2100,8 +2108,10 @@ export function SeasonLayer({
 
   useEffect(() => {
     const sim = simRef.current;
-    sim.petSeason = effectivePetSeason;
+    // Follow the previewed pet while a store preview runs, otherwise the theme.
+    sim.petSeason = renderedPetSeason;
     sim.petAllowed = petAllowedOnSurface;
+    sim.petPreview = petPreview !== null;
     sim.petSurface = petSettings.surface;
     sim.petScale = petScaleMult;
     sim.snowmanUnlocked = snowmanUnlocked;
@@ -2109,7 +2119,7 @@ export function SeasonLayer({
       sim.crab.active = false;
       sim.crab.transferOutTimer = 0;
     }
-  }, [effectivePetSeason, petAllowedOnSurface, petSettings.surface, petScaleMult, snowmanUnlocked]);
+  }, [renderedPetSeason, petAllowedOnSurface, petSettings.surface, petScaleMult, snowmanUnlocked, petPreview]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -3035,8 +3045,7 @@ export function SeasonLayer({
       const hasThemePet =
         sim.petAllowed &&
         pSeason !== null &&
-        pSeason !== "snow" &&
-        pSeason !== "marble" &&
+        (sim.petPreview || (pSeason !== "snow" && pSeason !== "marble")) &&
         sim.w > 60;
       if (hasThemePet && petEl) {
         const cr = sim.crab;
@@ -3565,7 +3574,7 @@ export function SeasonLayer({
             the band on the notch — and is scaled down when the surface is short.
             Always in the DOM here and hidden by opacity, so stacking never
             remounts nodes and the frame loop only writes custom properties. */}
-        {petAllowedOnSurface && SNOWMAN_ENABLED && isSnowSurface(season) && geom.w > 40 &&
+        {SNOWMAN_ENABLED && isSnowSurface(season) && geom.w > 40 &&
           Array.from({ length: SNOWMAN_MAX }, (_, si) => (
             <span
               key={`snowman-${si}`}
@@ -3595,7 +3604,7 @@ export function SeasonLayer({
           ))}
 
         {/* Unified Theme Pet: walks/hops/flutters on both Dock and Notch, and can cross between them. */}
-        {petAllowedOnSurface && renderedPetSeason && (petPreview || renderedPetSeason !== "snow") && renderedPetSeason !== "marble" && geom.w > 60 && (
+        {petAllowedOnSurface && renderedPetSeason && (petPreview || renderedPetSeason !== "snow") && (petPreview || renderedPetSeason !== "marble") && geom.w > 60 && (
           <span
             ref={petRef}
             className={`season-crab${ridgeEdge === "bottom" ? " season-pet-bottom" : ""}`}

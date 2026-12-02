@@ -531,6 +531,7 @@
   "store.key.invalid": "This key is invalid, revoked or expired.",
   "store.key.limit": "This key has reached its activation limit.",
   "store.key.unknown": "This key belongs to another product.",
+  "store.key.removeSlot": "Key removed on this PC, but the device slot could not be released. Go online and remove it again, or free it from the Polar portal.",
   "store.licenses": "Your keys",
   "store.licenses.desc": "Stored on this device only.",
   "store.licenses.refresh": "Refresh",

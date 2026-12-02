@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { renderThemePetSvg } from "./components/petArt";
-import { SEASON_EFFECTS, type SeasonEffect } from "./season";
+import { SEASON_EFFECTS, SEASON_SETTING, type SeasonEffect } from "./season";
 import { useEntitlements } from "./store/entitlements";
 
 function readSeason(): SeasonEffect {
   try {
-    const stored = localStorage.getItem("kiro-pet-season");
+    // The follower shows whichever pet the theme on screen uses, so read the
+    // same setting the dock/notch paints from instead of a key nothing writes.
+    const stored =
+      localStorage.getItem(SEASON_SETTING) ?? localStorage.getItem("kiro-season-theme");
     if (stored && (SEASON_EFFECTS as string[]).includes(stored)) return stored as SeasonEffect;
   } catch {
     /* storage is best effort */
@@ -34,11 +37,7 @@ export function Pet() {
   const [season, setSeason] = useState<SeasonEffect>(() => readSeason());
   const [facing, setFacing] = useState<number>(1);
   const [isTurkish] = useState<boolean>(() => readLanguage() === "tr");
-
-  // No pet pack → nothing to follow. This window is only ever shown after a
-  // gated pet is double-clicked, but defence-in-depth keeps a stale key from
-  // unlocking it.
-  if (!entitlements.pets) return null;
+  const unlocked = entitlements.pets;
 
   // The window is created once at startup and only shown on demand, so the
   // theme can have changed since it was loaded. Re-read the value the dock
@@ -87,6 +86,13 @@ export function Pet() {
     document.body.classList.add("pet-following");
     return () => document.body.classList.remove("pet-following");
   }, []);
+
+  // No pet pack → nothing to follow. This window is only ever shown after a
+  // gated pet is double-clicked, but defence-in-depth keeps a stale key from
+  // unlocking it. The check has to sit *after* every hook: returning early
+  // above them changed the hook count when a key finished loading and crashed
+  // the window for the people who had bought the pack.
+  if (!unlocked) return null;
 
   return (
     <div className="pet-body">

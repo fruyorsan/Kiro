@@ -76,6 +76,13 @@ function isGranted(status: unknown): boolean {
   return !normalized || normalized === "granted" || normalized === "active" || normalized === "valid";
 }
 
+/** A record whose Polar `expires_at` has passed no longer unlocks anything. */
+function isExpired(license: StoredLicense, now = Date.now()): boolean {
+  if (!license.expiresAt) return false;
+  const at = Date.parse(license.expiresAt);
+  return Number.isFinite(at) && at <= now;
+}
+
 /**
  * Builds the entitlement set from the verified records. A record only counts
  * when it carries a Polar activation id, so writing a benefit id into local
@@ -87,7 +94,7 @@ function compute(list: StoredLicense[]): Entitlements {
   let pets = false;
   let checkedAt = 0;
   for (const license of list) {
-    if (!license.activationId || !isGranted(license.status)) continue;
+    if (!license.activationId || !isGranted(license.status) || isExpired(license)) continue;
     const product = productForBenefit(license.benefitId);
     if (!product) continue;
     if (product.allAccess) {
@@ -270,6 +277,8 @@ async function verify(license: StoredLicense): Promise<VerifyOutcome> {
     if (!isGranted(licenseKey.status)) return { kind: "drop" };
     const product = productForBenefit(licenseKey.benefit_id ?? "");
     if (!product) return { kind: "drop" };
+    const expiresAt = licenseKey.expires_at ?? null;
+    if (expiresAt && isExpired({ ...license, expiresAt })) return { kind: "drop" };
     return {
       kind: "keep",
       license: {
@@ -318,16 +327,22 @@ export async function activateLicense(rawKey: string): Promise<ActivationResult>
   return { product, license };
 }
 
-export async function removeLicense(key: string): Promise<void> {
+export async function removeLicense(key: string): Promise<{ slotFreed: boolean }> {
   const license = rawLicenses.find((item) => item.key === key);
   await persist(rawLicenses.filter((item) => item.key !== key));
-  // Free the device slot so the key can be moved to another machine.
-  if (license?.activationId) {
-    void invoke("polar_deactivate_license", {
+  // Free the device slot so the key can be moved to another machine. This is
+  // not fire-and-forget: the row is already gone, so this result is the only
+  // chance to tell the user the slot is still taken and needs a retry.
+  if (!license?.activationId) return { slotFreed: true };
+  try {
+    await invoke("polar_deactivate_license", {
       key: license.key,
       organizationId: POLAR_ORG_ID,
       activationId: license.activationId,
-    }).catch(() => {});
+    });
+    return { slotFreed: true };
+  } catch {
+    return { slotFreed: false };
   }
 }
 

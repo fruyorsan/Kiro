@@ -1230,7 +1230,6 @@ const Dock = memo(function Dock() {
 
   // Latest state for the Win+Number listener, which subscribes only once.
   useEffect(() => {
-    pinnedItemsRef.current = pinnedItems;
     handleAppClickRef.current = handleAppClick;
   });
 
@@ -1266,6 +1265,13 @@ const Dock = memo(function Dock() {
     known.sort((a, b) => mixedOrder.indexOf(itemKey(a)) - mixedOrder.indexOf(itemKey(b)));
     return [...known, ...unknown];
   }, [combinableItems, dockMixedReorder, mixedOrder]);
+
+  // Win+Number must follow what is actually on screen. In mixed reorder mode
+  // the first tile is whatever the user dragged there, which is not the first
+  // pinned app, so the shortcut has to read the rendered order.
+  useEffect(() => {
+    pinnedItemsRef.current = dockMixedReorder ? mixedItems : pinnedItems;
+  });
 
   // Keyed by identity, not path: web apps in one browser share an exe path.
   const handleReorder = (newKeys: string[]) => {

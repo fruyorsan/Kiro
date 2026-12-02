@@ -232,10 +232,14 @@ export function StoreTab() {
   };
 
   const handleRemove = (key: string) => {
-    void removeLicense(key).then(() => {
+    void removeLicense(key).then(({ slotFreed }) => {
       syncLicenses();
       resetThemeIfLocked();
-      setMessage(null);
+      setMessage(
+        slotFreed
+          ? null
+          : { kind: "err", text: t("store.key.removeSlot") },
+      );
     });
   };
 
