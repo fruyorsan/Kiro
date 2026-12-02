@@ -1,0 +1,11 @@
+{
+  "name": "kiro-pack-gate",
+  "private": true,
+  "type": "module",
+  "description": "Delivers Kiro theme packs to licence holders. Separate from the GPLv3 app.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "tail": "wrangler tail"
+  }
+}
