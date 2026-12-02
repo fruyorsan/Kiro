@@ -4,7 +4,7 @@ These terms cover the paid add-ons sold for Kiro: the premium themes (Venom,
 Blood, Octopus), the **Kiro Pets** pack and the **Kiro Themes Lifetime** bundle.
 The app itself is free software under the GPLv3 — see [LICENSE](LICENSE).
 
-Last updated: 1 December 2026.
+Last updated: 2 December 2026.
 
 ## Who you are buying from
 
@@ -50,6 +50,10 @@ right the GPLv3 gives you.
 You may not resell, rent or share keys, or publish them, as a way of giving other
 people paid access. You may of course share the GPLv3 source and your own builds
 of it.
+
+Content released as a **separate theme pack** is licensed under the
+[Kiro Theme Pack Licence](THEME-LICENSE.md) and is not part of the GPLv3 build.
+The themes and pets that ship inside the app itself stay under the GPLv3.
 
 ## Refunds and the right of withdrawal
 

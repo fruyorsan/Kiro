@@ -58,3 +58,7 @@ branding on a commercial build, get in touch rather than guess:
 If you find a build, a store listing or a domain that uses the Kiro name or logo
 and is not official, open an issue. For a GitHub repository or account, use
 GitHub's trademark complaint form instead.
+
+If the problem is a re-hosted theme pack rather than the name, that is a copyright
+question, not a trademark one — use the notice in
+[docs/dmca-template.md](docs/dmca-template.md).

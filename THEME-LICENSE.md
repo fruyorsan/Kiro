@@ -1,0 +1,80 @@
+# Kiro theme pack licence
+
+This licence covers a **Kiro theme pack** — a pack file distributed separately from
+the app, together with the licence key that unlocks it. It does not cover Kiro
+itself, which stays under the [GPLv3](LICENSE) and free forever.
+
+A theme pack is a **separate work**: colours, a particle description, a stylesheet
+and images. It contains no Kiro source code, is not linked into the Kiro binary and
+is not distributed inside the GPLv3 build. That separation is deliberate, and it is
+why the app can stay GPL while packs are sold.
+
+## What this licence does not cover
+
+Everything that ships **inside** the GPLv3 build stays under the GPLv3. That
+includes the themes and pets built into Kiro up to and including 1.10.9 — Venom,
+Blood, Black Tentacles and the pet set. This licence does not reach back and take
+anything away from them, and it never will.
+
+It applies to packs released from here on, which are delivered as separate files
+rather than compiled into the app.
+
+## What you get
+
+When you buy a pack you get a **personal, non-exclusive, non-transferable licence**
+to use it on the machines your key is activated on, as set out in
+[TERMS.md](TERMS.md).
+
+You may:
+
+- use the pack in Kiro on as many of your own machines as your key allows;
+- publish screenshots, videos and streams showing your desktop with the pack on it;
+- keep using it forever, including in future versions of Kiro that support it;
+- write and share your **own** packs. The pack format is free to implement, with no
+  fee and no approval needed.
+
+You may not:
+
+- give your licence key, your downloaded pack file, or an extracted copy of its
+  contents to someone else;
+- re-host, resell or bundle a pack, free or paid;
+- publish a pack's stylesheet or images in a way that lets others install them
+  without buying it;
+- remove or work around the activation for the purpose of distributing the pack.
+
+This is not a technical boast: anything on your machine can be read by someone
+determined enough. What the licence says is simple — **buy it, use it, don't hand
+it round.**
+
+## Delivery, activation and privacy
+
+Packs are sold through [Polar](https://polar.sh), which acts as the merchant of
+record. The key is emailed when the payment clears and is pasted in
+**Settings → Store**. Activation contacts Polar once and stores the verified record
+in the system keychain; it sends a licence key, a hashed device identifier and the
+app version, nothing else. Details in [PRIVACY.md](PRIVACY.md).
+
+## Refunds
+
+Write within 14 days and you get one back, no questions, as long as the pack was
+not activated on more than one machine. Beyond that, if a pack stops working in a
+Kiro update and is not fixed, ask — that is a refund too. The full terms are in
+[TERMS.md](TERMS.md).
+
+## The Kiro name
+
+Packs are covered by this licence; the **Kiro** name, logo and mascot are covered by
+[TRADEMARK.md](TRADEMARK.md). A pack of your own is welcome — just do not call it
+"Kiro".
+
+## The GPL boundary
+
+Buying a pack transfers no rights over Kiro's source, and the GPL gives you no right
+to redistribute a pack: the two are separate works. The app's pack loader is
+deliberately generic — it can read any pack with the same shape — so nothing in the
+GPLv3 build is specific to a paid pack, and removing the loader would leave the app
+unchanged except for one feature that has nothing to sell.
+
+---
+
+Questions: **Kirotaskbar@outlook.com** with the subject `Kiro theme pack`.

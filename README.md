@@ -146,6 +146,10 @@ Everything is a one-time payment through [Polar](https://polar.sh), which acts
 as the merchant of record and handles the invoice and taxes. Refunds, the right
 of withdrawal and what a key covers are set out in [TERMS.md](TERMS.md).
 
+The themes and pets built into this repository are part of the GPLv3 build and
+stay free to read, change and rebuild. Theme packs released separately from here
+on are a different, separately licensed work: [THEME-LICENSE.md](THEME-LICENSE.md).
+
 Rolling snow and shaking a ball off the dock's edge stays free for everyone;
 the snowman only builds itself once the pets pack or the lifetime bundle is
 unlocked.
@@ -437,6 +441,10 @@ optional one-time purchases sold through the in-app store; they are not a
 different product or a paywall on the core. The [commercial licence](COMMERCIAL.md)
 exists for the cases the GPLv3 cannot serve, such as embedding Kiro's code in
 something closed source, or shipping it under a venue's own brand.
+
+A fork may carry the GPLv3 code, but not the theme packs released separately from
+it: those are licensed under [THEME-LICENSE.md](THEME-LICENSE.md) and are not part
+of the GPLv3 work.
 
 If you fork it and it turns out well, open an issue and say so — a good fork is
 worth linking from here.
