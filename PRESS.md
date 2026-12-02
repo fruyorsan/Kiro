@@ -24,7 +24,7 @@ frosted or liquid glass, a Material You palette, twelve seasonal themes and a
 custom mascot. AI lives in the notch, including a coding agent that reports its
 state there. A performance layer raises the game's priority, mutes toasts and
 hides Kiro's windows when a fullscreen game starts, then reverts everything on
-exit. GPLv3, no telemetry, no account, no paid tier. Windows and Linux.
+exit. GPLv3, no telemetry, no account. Windows and Linux.
 
 ## Facts
 
@@ -37,7 +37,7 @@ exit. GPLv3, no telemetry, no account, no paid tier. Windows and Linux.
 | Built with | Rust, Tauri, React, TypeScript |
 | Install | `Kiro-Setup-<version>.exe`, AppImage or `.deb` from [releases](https://github.com/fruyorsan/Kiro/releases/latest) |
 | Package managers | `winget` (pending), everything else through GitHub releases |
-| Languages | English, Turkish (full); 14 further languages in beta |
+| Languages | English and Turkish (full); 14 more partially translated, falling back to English |
 | Source | <https://github.com/fruyorsan/Kiro> |
 
 ## Screenshots
@@ -53,7 +53,6 @@ posts with credit.
 - `fps-boost.webp` — FPS Boost settings
 - `season-blossom.webp` — Blossom seasonal effect
 - `dock-menu.webp` — dock context menu
-- `game.webp` — Autumn over a game
 
 Logo: [`docs/logo.png`](docs/logo.png). Social card: [`docs/social-preview.png`](docs/social-preview.png).
 

@@ -133,7 +133,8 @@ cost. The theme decides which one walks the edge.
 premium theme *and* every pet, including everything released later, plus
 **Kiro Boost+** (the forced GPU profile, Game DVR off and a higher process
 priority while you play). Single themes are ₺49 each and the pets pack is ₺75.
-Keys are issued by Polar and pasted in Settings → Store.
+Prices follow your region: ₺49 / ₺75 / ₺129 in Türkiye, $2.99 / $4.49 / $8.99
+everywhere else. Keys are issued by Polar and pasted in Settings → Store.
 
 A key is activated on the machine it is pasted on: Kiro asks Polar for a
 device activation, keeps the verified record in the system keychain
@@ -219,13 +220,6 @@ Read the full design in [docs/fps-boost.md](docs/fps-boost.md).
 <img src="docs/screenshots/notes.webp" width="560" alt="Notes" />
 <br />
 <sub><b>Notes</b> — a small notebook with colours, pictures and export.</sub>
-
-<br />
-<br />
-
-<img src="docs/screenshots/game.webp" width="560" alt="Kiro with the Autumn seasonal effect over a fullscreen game" />
-<br />
-<sub><b>Autumn</b> — leaves, berries and a media card, over the game.</sub>
 
 <br />
 <br />
