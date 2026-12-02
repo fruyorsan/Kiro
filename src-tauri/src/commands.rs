@@ -5429,9 +5429,12 @@ fn device_host() -> String {
         .unwrap_or_else(|_| "Kiro".to_string())
 }
 
-/// Human-readable label for the activation list in the Polar dashboard.
+/// Label for the activation list in the Polar dashboard. It identifies the
+/// machine without sending its name: the hostname is hashed, and the first eight
+/// hex characters are enough to tell two of your machines apart.
 fn device_label() -> String {
-    format!("{} · {}", device_host(), std::env::consts::OS)
+    let host = fnv1a_hex(&device_host());
+    format!("Desktop-{} · {}", &host[..8], std::env::consts::OS)
 }
 
 /// Stable, non-reversible hash of this machine and user. Polar stores it as an
