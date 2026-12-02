@@ -100,8 +100,8 @@ LicenseUrl: https://github.com/fruyorsan/Kiro/blob/main/LICENSE
 Copyright: Copyright (c) Furkan Taha Akkose
 ShortDescription: Taskbar replacement for Windows 10 and 11 with a dynamic-island notch, a dock and a game-boost layer.
 Description: |-
-  Kiro replaces the Windows taskbar with a dynamic-island style notch, a dock and a game-boost layer. It steps aside automatically when a fullscreen game starts, so games keep every frame. Customisable through settings.json, with themes, per-app rules, media and system controls on the notch.
-  No telemetry, no account, no analytics. Free and open source under the GPLv3, with no paid tier.
+  Kiro replaces the Windows taskbar with a dynamic-island style notch, a dock and a game-boost layer. It steps aside automatically when a fullscreen game starts, so games keep every frame. Customisable through settings.json, with four surface styles, twelve seasonal themes, AI in the notch, media and system controls.
+  No telemetry, no account, no analytics. Free and open source under the GPLv3; premium themes and pets are optional one-time add-ons, not a paywall on the app.
 Moniker: kiro-taskbar
 Tags:
 - taskbar
@@ -114,6 +114,7 @@ Tags:
 - windows-11
 - windows-10
 - game-boost
+- themes
 - rust
 - tauri
 ReleaseNotesUrl: https://github.com/fruyorsan/Kiro/releases/tag/${tag}
