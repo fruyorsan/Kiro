@@ -12,7 +12,7 @@ why the app can stay GPL while packs are sold.
 ## What this licence does not cover
 
 Everything that ships **inside** the GPLv3 build stays under the GPLv3. That
-includes the themes and pets built into Kiro up to and including 1.10.9 — Venom,
+includes the themes and pets built into Kiro up to and including 1.10.10 — Venom,
 Blood, Black Tentacles and the pet set. This licence does not reach back and take
 anything away from them, and it never will.
 
