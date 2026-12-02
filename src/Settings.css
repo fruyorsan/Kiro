@@ -3769,6 +3769,8 @@ input:checked + .slider:before {
 .season-tone-ember .season-card-glyph { color: #ff9a4a; }
 .season-tone-yozakura .season-card-glyph { color: #ffb3dd; }
 .season-tone-wave .season-card-glyph { color: #6eb4f0; }
+.season-tone-minecraft .season-card-glyph { color: #ffca57; }
+.season-tone-rdr .season-card-glyph { color: #e2b887; }
 .season-tone-off .season-card-glyph { color: rgba(255, 255, 255, 0.52); }
 
 .season-card.active {

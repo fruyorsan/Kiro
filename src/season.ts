@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useSettingsSync } from "./hooks/useSettingsSync";
-import { entitlementHasTheme, useEntitlements } from "./store/entitlements";
+import { areLicensesLoaded, entitlementHasTheme, getEntitlements, useEntitlements } from "./store/entitlements";
+import { PREMIUM_THEMES } from "./store/catalog";
 
 /**
  * Seasonal decoration for the notch and the dock.
@@ -24,7 +25,9 @@ export type SeasonEffect =
   | "bordeaux"
   | "eclipse"
   | "helios"
-  | "wave";
+  | "wave"
+  | "minecraft"
+  | "rdr";
 
 export const SEASON_SETTING = "kiro-season-theme";
 
@@ -41,6 +44,8 @@ export const SEASON_EFFECTS: SeasonEffect[] = [
   "eclipse",
   "helios",
   "wave",
+  "minecraft",
+  "rdr",
 ];
 
 /** Themes that grow the ivy-style vine on the perimeter. */
@@ -48,7 +53,8 @@ export function isVineSeason(season: string | null | undefined): boolean {
   return season === "rain" || season === "leaves" || season === "blossom" ||
     season === "marble" || season === "venom" || season === "gilded" ||
     season === "tentacle" || season === "bordeaux" ||
-    season === "eclipse" || season === "helios" || season === "wave";
+    season === "eclipse" || season === "helios" || season === "wave" ||
+    season === "minecraft" || season === "rdr";
 }
 
 /** The calendar pick, for `auto`. Northern hemisphere, month-based. */
@@ -71,7 +77,7 @@ export function resolveSeason(raw: string | null | undefined, now = new Date()):
   if (value === "marble" || value === "venom" || value === "gilded") return value;
   if (value === "tentacle" || value === "octopus" || value === "octo") return "tentacle";
   if (value === "bordeaux" || value === "wine" || value === "noir") return "bordeaux";
-  if (value === "eclipse" || value === "helios" || value === "wave") return value;
+  if (value === "eclipse" || value === "helios" || value === "wave" || value === "minecraft" || value === "rdr") return value;
   // Legacy names from the first release of the effect.
   if (value === "winter") return "snow";
   if (value === "spring") return "blossom";
@@ -127,6 +133,19 @@ export function markPreviewUsed(theme: SeasonEffect) {
 export interface SeasonPreview {
   theme: SeasonEffect;
   until: number;
+  /** When the preview was started; the length is capped from here on `read`. */
+  startedAt?: number;
+}
+
+/**
+ * A preview may never last longer than `SEASON_PREVIEW_MAX_MS`, however the
+ * stored record was written. The record lives in settings (so every window sees
+ * the same preview), which means it can be edited by hand; capping from
+ * `startedAt` here means such an edit cannot turn it into free access.
+ */
+function previewEnd(until: number, startedAt: number | undefined, capMs: number): number {
+  if (typeof startedAt !== "number" || !Number.isFinite(startedAt)) return until;
+  return Math.min(until, startedAt + capMs);
 }
 
 export function readSeasonPreview(now = Date.now()): SeasonPreview | null {
@@ -135,8 +154,10 @@ export function readSeasonPreview(now = Date.now()): SeasonPreview | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<SeasonPreview> | null;
     if (!parsed || typeof parsed.theme !== "string") return null;
-    if (typeof parsed.until !== "number" || now >= parsed.until) return null;
-    return { theme: parsed.theme as SeasonEffect, until: parsed.until };
+    if (typeof parsed.until !== "number") return null;
+    const until = previewEnd(parsed.until, parsed.startedAt, SEASON_PREVIEW_MAX_MS);
+    if (now >= until) return null;
+    return { theme: parsed.theme as SeasonEffect, until, startedAt: parsed.startedAt };
   } catch {
     return null;
   }
@@ -147,12 +168,17 @@ export function readSeasonPreview(now = Date.now()): SeasonPreview | null {
  * dock and the notch (`settings-changed`); the localStorage write is for this
  * window and for the next mount.
  */
-export function startSeasonPreview(theme: SeasonEffect, ms = SEASON_PREVIEW_MAX_MS) {
-  const until = Date.now() + Math.max(15_000, Math.min(ms, SEASON_PREVIEW_MAX_MS));
-  const payload: SeasonPreview = { theme, until };
+export function startSeasonPreview(
+  theme: SeasonEffect,
+  ms = SEASON_PREVIEW_MAX_MS,
+  options: { markUsed?: boolean } = {}
+) {
+  const startedAt = Date.now();
+  const until = startedAt + Math.max(15_000, Math.min(ms, SEASON_PREVIEW_MAX_MS));
+  const payload: SeasonPreview = { theme, until, startedAt };
   const value = JSON.stringify(payload);
   localStorage.setItem(SEASON_PREVIEW_SETTING, value);
-  markPreviewUsed(theme);
+  if (options.markUsed !== false) markPreviewUsed(theme);
   window.dispatchEvent(new CustomEvent("kiro-season-preview", { detail: payload }));
   void invoke("save_setting", { key: SEASON_PREVIEW_SETTING, value }).catch(() => {});
 }
@@ -176,6 +202,8 @@ export const PET_PREVIEW_SETTING = "kiro-pet-preview";
 export interface PetPreview {
   pet: SeasonEffect;
   until: number;
+  /** See `SeasonPreview.startedAt`. */
+  startedAt?: number;
 }
 
 export function readPetPreview(now = Date.now()): PetPreview | null {
@@ -184,11 +212,16 @@ export function readPetPreview(now = Date.now()): PetPreview | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<PetPreview> | null;
     if (!parsed || typeof parsed.pet !== "string") return null;
-    if (typeof parsed.until !== "number" || now >= parsed.until) {
+    if (typeof parsed.until !== "number") {
       localStorage.removeItem(PET_PREVIEW_SETTING);
       return null;
     }
-    return { pet: parsed.pet as SeasonEffect, until: parsed.until };
+    const until = previewEnd(parsed.until, parsed.startedAt, SEASON_PREVIEW_MAX_MS);
+    if (now >= until) {
+      localStorage.removeItem(PET_PREVIEW_SETTING);
+      return null;
+    }
+    return { pet: parsed.pet as SeasonEffect, until, startedAt: parsed.startedAt };
   } catch {
     localStorage.removeItem(PET_PREVIEW_SETTING);
     return null;
@@ -196,12 +229,56 @@ export function readPetPreview(now = Date.now()): PetPreview | null {
 }
 
 export function startPetPreview(pet: SeasonEffect, ms = SEASON_PREVIEW_MAX_MS) {
-  const until = Date.now() + Math.max(15_000, Math.min(ms, SEASON_PREVIEW_MAX_MS));
-  const payload: PetPreview = { pet, until };
+  const startedAt = Date.now();
+  const until = startedAt + Math.max(15_000, Math.min(ms, SEASON_PREVIEW_MAX_MS));
+  const payload: PetPreview = { pet, until, startedAt };
   const value = JSON.stringify(payload);
   localStorage.setItem(PET_PREVIEW_SETTING, value);
   window.dispatchEvent(new CustomEvent("kiro-pet-preview", { detail: payload }));
   void invoke("save_setting", { key: PET_PREVIEW_SETTING, value }).catch(() => {});
+}
+
+/**
+ * A one-minute taste of a paid theme and its pet, on every launch.
+ *
+ * Started by the main window right after boot. The choice rotates by launch
+ * among the themes this user does not own, so the shop is discovered instead of
+ * pushed. It is a preview, not a gift: it runs once per launch, expires on its
+ * own, never writes the theme/pet settings, and does not consume the store's
+ * "try once" allowance.
+ */
+export const LAUNCH_PREVIEW_MS = 60 * 1000;
+const LAUNCH_PREVIEW_KEY = "kiro-launch-preview";
+
+export function startLaunchPreview(attempt = 0) {
+  try {
+    if (sessionStorage.getItem(LAUNCH_PREVIEW_KEY)) return;
+  } catch {
+    return;
+  }
+  // The keychain load is async; without it an owner looks unlicensed and would
+  // be shown the shop's own goods. Give it a couple of short retries.
+  if (!areLicensesLoaded() && attempt < 4) {
+    window.setTimeout(() => startLaunchPreview(attempt + 1), 1500);
+    return;
+  }
+  try {
+    sessionStorage.setItem(LAUNCH_PREVIEW_KEY, "1");
+  } catch {
+    return;
+  }
+  const entitlements = getEntitlements();
+  if (entitlements.allAccess) return;
+  const pool = PREMIUM_THEMES.filter((theme) => !entitlementHasTheme(entitlements, theme));
+  if (pool.length === 0) return;
+  const at = new Date();
+  // Rotate with the date so consecutive launches do not repeat the same theme.
+  const index =
+    (at.getFullYear() * 372 + at.getMonth() * 31 + at.getDate() + Math.floor(Math.random() * pool.length)) %
+    pool.length;
+  const theme = pool[index];
+  startSeasonPreview(theme, LAUNCH_PREVIEW_MS, { markUsed: false });
+  startPetPreview(theme, LAUNCH_PREVIEW_MS);
 }
 
 export function stopPetPreview() {

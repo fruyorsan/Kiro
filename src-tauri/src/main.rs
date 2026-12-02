@@ -314,6 +314,7 @@ fn main() {
             updater::check_for_updates,
             updater::install_update,
             updater::get_update_state,
+            updater::release_notes,
             caldav::caldav_connect,
             caldav::caldav_disconnect,
             calendar_sync::caldav_sync_now,

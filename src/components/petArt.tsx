@@ -341,6 +341,49 @@ case "venom":
           <circle cx="13.2" cy="7.5" r="0.55" fill="#fff9e2"/><circle cx="14.8" cy="7.5" r="0.55" fill="#fff9e2"/>
         </svg>
       );
+    case "minecraft":
+      return (
+        <svg viewBox="0 0 28 24" width="26" height="22" fill="none">
+          {/* Pixel Minecraft Bee */}
+          <g className="pet-wing-l">
+            <rect x="6" y="4" width="6" height="4" fill="rgba(235,248,255,0.88)" stroke="#7b9bb8" strokeWidth="0.7"/>
+          </g>
+          <g className="pet-wing-r">
+            <rect x="16" y="4" width="6" height="4" fill="rgba(235,248,255,0.88)" stroke="#7b9bb8" strokeWidth="0.7"/>
+          </g>
+          <rect x="6" y="8" width="16" height="11" rx="1" fill="#f7c831" stroke="#422a08" strokeWidth="0.9"/>
+          <rect x="10" y="8" width="3" height="11" fill="#4f330d"/>
+          <rect x="15" y="8" width="3" height="11" fill="#4f330d"/>
+          {/* Cute blocky blue eyes + antennae */}
+          <rect x="18" y="11" width="3" height="3" fill="#4fd6ff"/>
+          <rect x="19" y="11.5" width="1.5" height="1.5" fill="#0d2336"/>
+          <path d="M19,8 V5 M21,8 V5" stroke="#422a08" strokeWidth="1.1"/>
+        </svg>
+      );
+    case "rdr":
+      return (
+        <svg viewBox="0 0 32 26" width="28" height="23" fill="none">
+          <defs>
+            <radialGradient id="petMustang" cx="35%" cy="28%" r="72%">
+              <stop offset="0%" stopColor="#d98952"/>
+              <stop offset="60%" stopColor="#944b21"/>
+              <stop offset="100%" stopColor="#4d2109"/>
+            </radialGradient>
+          </defs>
+          {/* Little RDR Mustang / Pony with cream mane & cowboy hat */}
+          <path className="pet-tail" d="M7,16 C4,16 3,19 4.5,21" stroke="#f0dfc2" strokeWidth="2.4" strokeLinecap="round"/>
+          <path className="pet-legs" d="M10,20 L9.5,24 M13,20 L13.5,24 M19,20 L18.5,24 M22,20 L22.5,24" stroke="#59280d" strokeWidth="1.8" strokeLinecap="round"/>
+          <ellipse cx="15.5" cy="17" rx="7.2" ry="4.4" fill="url(#petMustang)" stroke="#3b1805" strokeWidth="0.85"/>
+          <path d="M19,15 L21.5,9.5 L26,11.5 L25,14.5 L21.5,14.5 Z" fill="url(#petMustang)" stroke="#3b1805" strokeWidth="0.85" strokeLinejoin="round"/>
+          {/* Cowboy hat */}
+          <path d="M18.2,9.2 Q22,10.2 26.2,9.0" stroke="#361c0b" strokeWidth="1.6" strokeLinecap="round"/>
+          <path d="M19.8,9.0 L20.6,5.8 Q22.2,6.4 23.8,5.8 L24.4,9.0 Z" fill="#5c3114" stroke="#2e1607" strokeWidth="0.7"/>
+          <g className="pet-eye">
+            <circle cx="22.8" cy="11.2" r="0.9" fill="#170a03"/>
+            <circle cx="22.5" cy="10.9" r="0.3" fill="#fff"/>
+          </g>
+        </svg>
+      );
     default:
       return null;
   }

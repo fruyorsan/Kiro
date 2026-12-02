@@ -16,6 +16,8 @@ const CHECK_TIMEOUT_SECS: u64 = 10;
 const MIN_AUTO_INSTALL_AGE_SECS: i64 = 24 * 60 * 60;
 const STATE_FILE: &str = "update-state.json";
 const RELEASES_API: &str = "https://api.github.com/repos/fruyorsan/Kiro/releases?per_page=10";
+/// Same manifest the updater installs from, also holds the release `notes`.
+const MANIFEST_URL: &str = "https://github.com/fruyorsan/Kiro/releases/latest/download/latest.json";
 
 /// Serializes manifest requests so concurrent callers share a single network hit.
 static CHECK_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -386,9 +388,34 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
     install(&app).await
 }
 
+/// Notes of the newest published release, for the notch "What's new" card.
+///
+/// Read from the same `latest.json` the updater installs from, so the card says
+/// exactly what that release says instead of a list baked into the binary.
+/// An empty string means "say nothing here"; the caller falls back to its own
+/// text.
 #[tauri::command]
-pub fn get_update_state(app: AppHandle) -> UpdateCheckResult {
-    if let Ok(cached) = LAST_CHECK.lock() {
+pub async fn release_notes() -> Result<String, String> {
+    let client = reqwest::Client::builder()
+        .user_agent("Kiro")
+        .timeout(Duration::from_secs(CHECK_TIMEOUT_SECS))
+        .build()
+        .map_err(|error| error.to_string())?;
+    let body = client
+        .get(MANIFEST_URL)
+        .send()
+        .await
+        .map_err(|error| error.to_string())?
+        .text()
+        .await
+        .map_err(|error| error.to_string())?;
+    let manifest: serde_json::Value = serde_json::from_str(&body).map_err(|error| error.to_string())?;
+    // `notes` may be absent or non-string in an older manifest.
+    Ok(manifest["notes"].as_str().unwrap_or_default().to_string())
+}
+
+#[tauri::command]
+pub fn get_update_state(app: AppHandle) -> UpdateCheckResult {    if let Ok(cached) = LAST_CHECK.lock() {
         if let Some(result) = cached.as_ref() {
             return result.clone();
         }

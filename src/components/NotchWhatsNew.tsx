@@ -1,17 +1,46 @@
-import { X, Sparkles, CalendarDays, Timer, Zap, HeartHandshake } from "lucide-react";
-import type { ReactNode } from "react";
+import { X, Sparkles, Check } from "lucide-react";
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { useT } from "../i18n";
 
-/** The handful of things worth telling an existing user about, in the order
- *  they are most likely to notice them. Deliberately four short lines: this is
- *  a "welcome back", not the changelog. */
-const HIGHLIGHTS: { key: string; icon: ReactNode }[] = [
-  { key: "calendar", icon: <CalendarDays size={14} /> },
-  { key: "clock", icon: <Timer size={14} /> },
-  { key: "ai", icon: <Zap size={14} /> },
-  { key: "smooth", icon: <Sparkles size={14} /> },
-  { key: "support", icon: <HeartHandshake size={14} /> },
-];
+/**
+ * The card is written from the release notes of the build the user just got, so
+ * it describes that release instead of a list frozen into the binary. The note
+ * text comes from the same `latest.json` the updater installs from (fetched in
+ * Rust: the webview CSP does not allow talking to GitHub directly).
+ *
+ * If the notes cannot be read (offline, first run, an old manifest), a short
+ * local line stands in so the card is never empty.
+ */
+
+interface Note {
+  text: string;
+  /** Set for the first four bullets, which get the check icon. */
+  key: string;
+}
+
+/** Turns the release notes into at most `max` short bullets. */
+function parseNotes(notes: string, max = 4): Note[] {
+  const lines = notes
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    // Keep bullets from both markdown (`- `, `* `) and plain "• " lists.
+    .map((line) => line.trim())
+    .map((line) => line.replace(/^([-*•]|\d+\.)\s+/, ""))
+    // Drop headings, separators and bare markdown emphasis.
+    .filter((line) => line.length > 0 && !line.startsWith("#") && !/^[-=_]{3,}$/.test(line))
+    .map((line) =>
+      line
+        // Link syntax → drop the URL, keep the label.
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+        // Bold / italic / inline code markers.
+        .replace(/[*_`]/g, "")
+        .trim()
+    )
+    .filter((line) => line.length > 0);
+
+  return lines.slice(0, max).map((text, index) => ({ text, key: `note-${index}` }));
+}
 
 interface Props {
   version: string;
@@ -20,6 +49,28 @@ interface Props {
 
 export function NotchWhatsNew({ version, onClose }: Props) {
   const t = useT();
+  const [notes, setNotes] = useState<Note[] | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    invoke<string>("release_notes")
+      .then((text) => {
+        if (cancelled) return;
+        setNotes(parseNotes(text ?? ""));
+      })
+      .catch(() => {
+        if (!cancelled) setNotes([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Nothing yet from the network: show the local line rather than an empty card.
+  const fallback = t("whatsnew.fallback");
+  const items: Note[] =
+    notes && notes.length > 0 ? notes : [{ text: fallback, key: "fallback" }];
+
   return (
     <div className="whatsnew-content" onClick={(e) => e.stopPropagation()}>
       <div className="whatsnew-head">
@@ -36,12 +87,12 @@ export function NotchWhatsNew({ version, onClose }: Props) {
       </div>
 
       <ul className="whatsnew-list">
-        {HIGHLIGHTS.map((item) => (
+        {items.map((item) => (
           <li key={item.key}>
             <span className="whatsnew-dot" aria-hidden>
-              {item.icon}
+              <Check size={14} />
             </span>
-            <span>{t(`whatsnew.${item.key}`)}</span>
+            <span>{item.text}</span>
           </li>
         ))}
       </ul>

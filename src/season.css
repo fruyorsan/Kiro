@@ -421,6 +421,30 @@ html.perf-lite .season-layer {
   background: linear-gradient(135deg, #fff6fa, #ffd0e2);
 }
 
+/* Marble: the ivy leaves that pile up keep the carved-stone look, so the heap
+   reads as part of the same sculpture rather than autumn leaves on a rock. */
+.season-pile-leaf[data-kind="marble"] {
+  width: 9.5px;
+  height: 7px;
+  border-radius: 74% 12% 74% 12%;
+  background: linear-gradient(135deg, #ffffff 0%, #e8eef4 52%, #b9c6d3 100%);
+  box-shadow: 0 1px 2px rgba(40, 55, 72, 0.35), inset 0 0 1px rgba(255, 255, 255, 0.9);
+}
+
+.season-pile-leaf[data-kind="marble"][data-variant="1"] {
+  background: linear-gradient(135deg, #fbfdff 0%, #dde6ee 55%, #a9b8c8 100%);
+}
+
+.season-pile-leaf[data-kind="marble"][data-variant="2"] {
+  width: 8px;
+  height: 6px;
+  background: linear-gradient(135deg, #ffffff 0%, #cfdae5 60%, #97a7b8 100%);
+}
+
+.season-pile-leaf[data-kind="marble"][data-variant="3"] {
+  background: linear-gradient(135deg, #f6fafd 0%, #e2eaf1 50%, #b0bfcd 100%);
+}
+
 /* ---------------------------------------------------------------------------
    The snowball the pointer rolls
 
@@ -922,6 +946,53 @@ html.perf-lite .season-layer {
   height: 4px;
   border-radius: 50%;
   background: radial-gradient(circle at 35% 35%, #ffffff 30%, #9fd0f2 75%, #1d4e7d 100%);
+}
+
+/* Minecraft: small falling ember sparks, like lantern motes drifting down. */
+.season-minecraft .season-flake {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #fff8cf 0%, #ffc247 60%, #c9741e 100%);
+  box-shadow: 0 0 3px rgba(255, 190, 70, 0.55);
+}
+.season-minecraft .season-flake.season-variant-1 {
+  width: 2px;
+  height: 2px;
+  background: radial-gradient(circle, #fffbe4 0%, #ffd480 70%, #e0a144 100%);
+}
+.season-minecraft .season-flake.season-variant-2 {
+  width: 4px;
+  height: 4px;
+  background: radial-gradient(circle at 40% 35%, #f3ffd6 0%, #a8e05c 55%, #4f8c2a 100%);
+  box-shadow: 0 0 3px rgba(150, 220, 80, 0.4);
+}
+.season-minecraft .season-flake.season-variant-3 {
+  width: 2.5px;
+  height: 2.5px;
+  background: radial-gradient(circle, #fff6c6 0%, #ffab3d 65%, #b45f14 100%);
+}
+
+/* RDR Frontier: dry dust motes drifting down off the vines. */
+.season-rdr .season-flake {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #fdf3e0 0%, #dcc4a0 60%, #a98a63 100%);
+  box-shadow: 0 0 2px rgba(220, 196, 160, 0.35);
+}
+.season-rdr .season-flake.season-variant-1 {
+  width: 2px;
+  height: 2px;
+}
+.season-rdr .season-flake.season-variant-2 {
+  width: 4px;
+  height: 4px;
+}
+.season-rdr .season-flake.season-variant-3 {
+  width: 2.5px;
+  height: 2.5px;
+  background: radial-gradient(circle, #fff8ea 0%, #e3cba6 70%, #b99970 100%);
 }
 
 /* Unified Theme Pets: walk/hop/flutter along the top ridge of the dock.

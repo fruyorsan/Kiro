@@ -154,6 +154,8 @@ export function AppearanceTab({
     { value: "eclipse", label: t("appearance.season.eclipse"), tone: "eclipse" },
     { value: "helios", label: t("appearance.season.helios"), tone: "helios" },
     { value: "wave", label: t("appearance.season.wave"), tone: "wave" },
+    { value: "minecraft", label: t("appearance.season.minecraft"), tone: "minecraft" },
+    { value: "rdr", label: t("appearance.season.rdr"), tone: "rdr" },
     { value: "off", label: t("appearance.season.off"), tone: "off" },
   ] as const;
 
@@ -392,6 +394,20 @@ export function AppearanceTab({
                         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
                           <path d="M3 15.5c2.2-5 6.5-8.5 11-7 2.5.8 3.5 3 2 4.5-1.2 1.2-3 .5-3-1" />
                           <path d="M3 18.5c4.5 1 9.5 1 18 0" opacity="0.7" />
+                        </svg>
+                      )}
+                      {opt.value === "minecraft" && (
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M12 2.5v2.5M9.5 5h5v2.5h-5z" />
+                          <rect x="7" y="7.5" width="10" height="12" rx="1" fill="currentColor" fillOpacity="0.22" />
+                          <rect x="9.5" y="10" width="5" height="7" fill="currentColor" fillOpacity="0.55" stroke="none" />
+                          <path d="M7 19.5h10" />
+                        </svg>
+                      )}
+                      {opt.value === "rdr" && (
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                          <circle cx="12" cy="12" r="7" fill="currentColor" fillOpacity="0.14" />
+                          <path d="M8 9c2.5 1.5 5.5-1.5 8 1M7 13c3.5-2 6.5 2 10-1M9 16.5c2-3 4-7 6-9.5M14.5 16.5c-2-2.5-3.5-6-5-9" />
                         </svg>
                       )}
                       {opt.value === "off" && (

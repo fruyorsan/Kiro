@@ -876,6 +876,8 @@ function buildPerimeterMarkup(
     : season === "venom" ? "#040605"
     : season === "gilded" ? "#8a5a12"
     : season === "bordeaux" ? "#2a030a"
+    : season === "minecraft" ? "#2b313d"
+    : season === "rdr" ? "#4f2e18"
     : "#6b3d1c";
   const stemSecondary =
     season === "rain" ? "#43a556"
@@ -884,6 +886,8 @@ function buildPerimeterMarkup(
     : season === "venom" ? "#151c17"
     : season === "gilded" ? "#d9a52e"
     : season === "bordeaux" ? "#7a0c20"
+    : season === "minecraft" ? "#6e4c2b"
+    : season === "rdr" ? "#9b6b3e"
     : "#a2682f";
   const stemHighlight =
     season === "rain" ? "#b6f5c2"
@@ -892,6 +896,8 @@ function buildPerimeterMarkup(
     : season === "venom" ? "#dceee4"
     : season === "gilded" ? "#ffe8a3"
     : season === "bordeaux" ? "#ef5c7a"
+    : season === "minecraft" ? "#ffd56b"
+    : season === "rdr" ? "#f2dfc4"
     : "#f0bd7a";
 
   const stemClose = vineClosed ? " Z" : "";
@@ -946,6 +952,8 @@ function buildPerimeterMarkup(
       : season === "eclipse" ? "rgba(0,0,0,0.78)"
       : season === "helios" ? "rgba(120,72,8,0.36)"
       : season === "wave" ? "rgba(8,22,44,0.46)"
+      : season === "minecraft" ? "rgba(10,12,18,0.68)"
+      : season === "rdr" ? "rgba(24,12,4,0.52)"
       : "rgba(16,10,5,0.26)";
     const layers =
       `<path d="${dA}" fill="none" stroke="${stemShadow}" stroke-width="${season === "venom" ? 5.6 : season === "bordeaux" || season === "eclipse" ? 5.4 : 5.0}" stroke-linejoin="round"/>` +
@@ -1261,7 +1269,9 @@ function buildPerimeterMarkup(
         season === "gilded" ||
         season === "eclipse" ||
         season === "helios" ||
-        season === "wave"
+        season === "wave" ||
+        season === "minecraft" ||
+        season === "rdr"
       ) {
         if (season === "marble") {
           // Sculpted Carrara white marble 3-lobed ivy leaf with subtle grey &
@@ -1404,6 +1414,57 @@ function buildPerimeterMarkup(
               `<path d="M3.8,-3.5 C5.4,-3.8 6.8,-2.8 6.6,-1.4" fill="none" stroke="#ffffff" stroke-width="0.72" stroke-linecap="round"/>` +
               `</g>`
           );
+        } else if (season === "minecraft") {
+          // Minecraft: Asılı sıcak fenerler + çevresinde ışık halesi ve piksel yosun/kıvılcım
+          const mScale = sizeRand * 0.95;
+          if (pick === 0 || seededNoise(idxSeed, 61) > 0.62) {
+            const gid = `mcGlow${uid}-${idxSeed}`;
+            pushOrn(
+              `<g class="mc-lantern" data-x="${fmt(ox)}" data-y="${fmt(oy)}" transform="translate(${fmt(ox)},${fmt(oy)})">` +
+                `<g class="mc-lantern-swing"><g transform="scale(${fmt(mScale)})">` +
+                `<defs><radialGradient id="${gid}" cx="50%" cy="50%" r="50%">` +
+                  `<stop offset="0%" stop-color="#ffe785" stop-opacity="0.72"/>` +
+                  `<stop offset="45%" stop-color="#ff9d2e" stop-opacity="0.28"/>` +
+                  `<stop offset="100%" stop-color="#ff9d2e" stop-opacity="0"/>` +
+                `</radialGradient></defs>` +
+                `<circle cx="0" cy="4.5" r="13.5" fill="url(#${gid})"/>` +
+                `<rect x="-0.6" y="-2.2" width="1.2" height="2.4" fill="#3b4352"/>` +
+                `<rect x="-2.5" y="0" width="5" height="1.4" fill="#2c323f"/>` +
+                `<rect x="-3.4" y="1.4" width="6.8" height="6.8" fill="#343b4a" stroke="#181c24" stroke-width="0.45"/>` +
+                `<rect x="-2.3" y="2.4" width="4.6" height="4.8" fill="#d9721e"/>` +
+                `<rect x="-1.6" y="3.0" width="3.2" height="3.6" fill="#ffba3b"/>` +
+                `<rect x="-0.9" y="3.7" width="1.8" height="2.2" fill="#fff8b0"/>` +
+                `<rect x="-3.4" y="8.2" width="6.8" height="1.2" fill="#232833"/>` +
+                `</g></g></g>`
+            );
+          } else {
+            // Piksel yosun yaprağı & minik ışık zerreciği
+            pushOrn(
+              `<g transform="translate(${fmt(ox)},${fmt(oy)}) rotate(${fmt(outAng + tilt * 0.4)}) scale(${fmt(mScale)})">` +
+                `<rect x="0" y="-2" width="4" height="4" fill="#469e3d" stroke="#1e4d1b" stroke-width="0.45"/>` +
+                `<rect x="2.4" y="-3.2" width="3.2" height="3.2" fill="#63bf54"/>` +
+                `<rect x="5" y="0.6" width="1.5" height="1.5" fill="#ffe680" opacity="0.85"/>` +
+                `</g>`
+            );
+          }
+        } else if (season === "rdr") {
+          // RDR Vahşi Batı: Kuru çöl otları ve krem rengi kuru çalı (tumbleweed) demetleri
+          const rScale = sizeRand * 0.96;
+          if (pick === 0 && seededNoise(idxSeed, 61) > 0.5) {
+            pushOrn(
+              `<g transform="translate(${fmt(ox)},${fmt(oy)}) scale(${fmt(rScale)})">` +
+                `<circle cx="0" cy="0" r="4.6" fill="rgba(232,213,181,0.18)" stroke="#d9c098" stroke-width="0.55"/>` +
+                `<path d="M-3.5,-1.2 Q0,-3.8 3.6,-1.0 M-3.8,1.2 Q0,3.8 3.4,1.2 M-1.5,-3.6 Q2.2,0 -1.2,3.6 M1.6,-3.6 Q-2.2,0 1.4,3.6" fill="none" stroke="#efe0c6" stroke-width="0.6" stroke-linecap="round"/>` +
+                `</g>`
+            );
+          } else {
+            pushOrn(
+              `<g transform="translate(${fmt(ox)},${fmt(oy)}) rotate(${fmt(outAng + tilt)}) scale(${fmt(rScale)})">` +
+                `<path d="M0,0 Q3.5,-2.5 7.5,-1.2 M0,0 Q4.2,0.5 8.2,1.6 M0,0 Q2.8,2.6 6.2,3.5" fill="none" stroke="#e3cba6" stroke-width="0.85" stroke-linecap="round"/>` +
+                `<circle cx="7.4" cy="-1.2" r="0.65" fill="#f5e6cc"/>` +
+                `</g>`
+            );
+          }
         } else {
           // Altın Sarmaşık (Gilded): lüks kıvrımlı 3-loblu altın sarmaşık yaprakları,
           // ince damarlar, antik Yunan rozetleri ve altın inci salkımları.
@@ -1914,7 +1975,10 @@ export function SeasonLayer({
   const petAllowedOnSurface =
     petUnlocked &&
     PET_SYSTEM_ENABLED &&
-    petSettings.enabled &&
+    // A preview is the shop showing what it sells, so it also runs for someone
+    // who switched pets off; it still respects the surface choice and ends on
+    // its own. The permanent setting is untouched.
+    (petPreview !== null || petSettings.enabled) &&
     (petSettings.surface === "both" ||
       (openBottom ? petSettings.surface === "dock" : petSettings.surface === "notch"));
   const effectivePetSeason: SeasonEffect | null = season;
@@ -1951,13 +2015,17 @@ export function SeasonLayer({
   const snowmanRefs = useRef<(HTMLSpanElement | null)[]>([]);
   const petRef = useRef<HTMLSpanElement | null>(null);
   const petEmoteRef = useRef<HTMLSpanElement | null>(null);
+  const perimeterGroupRef = useRef<SVGGElement | null>(null);
   const popRefs = useRef<(HTMLSpanElement | null)[]>([]);
   const simRef = useRef<{
     bins: Float32Array;
     profile: Float32Array;
     storeKey: string;
+    /** Theme the falling particles were seeded for; a change re-seeds them. */
+    fallKey: string;
     icicles: IcicleSpec[];
     iceHealth: Float32Array;
+    lanterns: { el: SVGGElement; x: number; y: number; angle: number; vel: number }[];
     falling: FallingParticle[];
     scattered: ScatteredParticle[];
     ripples: RippleSpec[];
@@ -1991,8 +2059,10 @@ export function SeasonLayer({
     bins: new Float32Array(0),
     profile: new Float32Array(0),
     storeKey: "",
+    fallKey: "",
     icicles: [],
     iceHealth: new Float32Array(0),
+    lanterns: [],
     falling: Array.from({ length: MAX_FALLING }, () => ({
       active: false,
       x: 0,
@@ -2209,6 +2279,28 @@ export function SeasonLayer({
   );
 
   useEffect(() => {
+    const grp = perimeterGroupRef.current;
+    if (!grp || season !== "minecraft") {
+      simRef.current.lanterns = [];
+      return;
+    }
+    const nodes = Array.from(grp.querySelectorAll<SVGGElement>(".mc-lantern"));
+    simRef.current.lanterns = nodes
+      .map((node) => {
+        const swing = node.querySelector<SVGGElement>(".mc-lantern-swing");
+        if (!swing) return null;
+        return {
+          el: swing,
+          x: parseFloat(node.dataset.x || "0"),
+          y: parseFloat(node.dataset.y || "0"),
+          angle: 0,
+          vel: 0,
+        };
+      })
+      .filter((item): item is { el: SVGGElement; x: number; y: number; angle: number; vel: number } => item !== null);
+  }, [perimeterMarkup, season]);
+
+  useEffect(() => {
     const sim = simRef.current;
     sim.w = geom.w;
     sim.h = geom.h;
@@ -2254,6 +2346,15 @@ export function SeasonLayer({
     }
 
     sim.dirtyDrift = true;
+
+    // A theme change must restart the falling particles. They live in the same
+    // sim across renders, and a particle only re-seeds itself when it goes
+    // inactive: switching from rain (135-195 px/s) to snow kept the rain speed,
+    // so every theme suddenly rained down fast until the window was reopened.
+    if (sim.fallKey !== storeKey) {
+      sim.fallKey = storeKey;
+      for (let i = 0; i < MAX_FALLING; i++) sim.falling[i].active = false;
+    }
 
     const count = clamp(density ?? 14, 6, MAX_FALLING);
     for (let i = 0; i < MAX_FALLING; i++) {
@@ -2370,15 +2471,19 @@ export function SeasonLayer({
       }
     };
 
-    const onMove = (e: PointerEvent) => {
-      const el = layerRef.current;
+    // One entry point for every cursor sample, from either source: a real
+    // `pointermove` over the interactive part of the surface, or a
+    // `season-pointer` event from the native hit test for the click-through part
+    // the webview never sees. Theme ornaments hang there — you can put the
+    // pointer straight on a Minecraft lantern and the page gets nothing — so
+    // without that feed the lanterns looked dead.
+    const applyPointer = (rx: number, ry: number, source: "move" | "down" | "native") => {
       const sim = simRef.current;
-      if (!el || sim.w <= 0) return;
+      if (sim.w <= 0) return;
 
-      const rect = el.getBoundingClientRect();
-      const rx = e.clientX - rect.left;
-      const ry = e.clientY - rect.top;
-
+      // Same band as before: the visible surface plus the small overhang the
+      // ball and icicles occupy. The theme ornaments outside it are fed by the
+      // native `season-pointer` path instead, which does not touch this code.
       if (rx < -22 || rx > sim.w + 22 || ry < -40 || ry > sim.h + 24) {
         sim.hasPointer = false;
         return;
@@ -2387,18 +2492,22 @@ export function SeasonLayer({
       // `performance.now()`, not the event's `timeStamp`: some WebView2 pointer
       // events carry 0 there, which made every ball look instantly abandoned.
       const nowMs = performance.now();
-      const dx = sim.hasPointer ? rx - sim.lastPointerX : 0;
-      const dy = sim.hasPointer ? ry - sim.lastPointerY : 0;
+      const gap = sim.hasPointer ? nowMs - sim.lastPointerT : 0;
+      // A jump after a pause is not a hand sweep. The window may have been
+      // hidden, the cursor parked outside, or the native feed throttled; taken
+      // at face value the delta reads as thousands of px/s and flings every
+      // ornament at once.
+      const fresh = !sim.hasPointer || gap > 160;
+      const dx = fresh ? 0 : rx - sim.lastPointerX;
+      const dy = fresh ? 0 : ry - sim.lastPointerY;
       // Real hand speed in px/s. A per-event distance was the bug: the same
       // sweep reads as a different speed on a 60 Hz and a 1000 Hz mouse, so
       // the ball only formed on some machines.
-      const velocity = sim.hasPointer
-        ? pointerSpeed(dx, dy, nowMs - sim.lastPointerT)
-        : 0;
+      const velocity = fresh ? 0 : pointerSpeed(dx, dy, gap);
       // Time since the previous pointer sample, for the amount of snow a sweep
       // takes with it. Clamped so a stall (window dragged, tab throttled) does
       // not carve a crater in one event.
-      const stepSec = sim.hasPointer ? clamp((nowMs - sim.lastPointerT) / 1000, 0, 0.05) : 0;
+      const stepSec = fresh ? 0 : clamp(gap / 1000, 0, 0.05);
       sim.lastPointerX = rx;
       sim.lastPointerY = ry;
       sim.lastPointerT = nowMs;
@@ -2408,7 +2517,7 @@ export function SeasonLayer({
       // mouse reports 0.5 px per event while moving fast, so a per-event
       // threshold made the ball impossible to start on those mice.
       const moving = velocity >= 30;
-      if (!moving && e.type === "pointermove") return;
+      if (!moving && source !== "down") return;
 
       const vxBias = clamp(dx * 16, -150, 150);
       const vyBias = clamp(dy * 16, -120, 120);
@@ -2420,6 +2529,26 @@ export function SeasonLayer({
       const onRim = nearTop || (!openBottom && nearBottom) || nearLeft || nearRight;
       // Only the edge that is really on screen reacts; the other one is off-screen.
       const ridgeY = sim.ridgeEdge === "bottom" ? sim.h : 0;
+
+      // Lanterns: a passing hand should nudge them, not fling them. The swing is
+      // deliberately tiny (±6°) and only starts when the pointer is almost on the
+      // lantern, so the decoration stays calm at a glance.
+      if (sim.season === "minecraft" && sim.lanterns.length > 0) {
+        for (let i = 0; i < sim.lanterns.length; i++) {
+          const lan = sim.lanterns[i];
+          // The anchor is the cord's hook; the glass body hangs ~16 px below it.
+          // Measuring to the anchor made the body itself dead to the cursor.
+          const bodyY = lan.y + 16;
+          const dist = Math.hypot(rx - lan.x, (ry - bodyY) / 2.1);
+          if (dist < 24) {
+            const falloff = 1 - dist / 24;
+            // Direction of travel when there is one, otherwise away from the
+            // side the pointer came from: a still hover still gives a soft sway.
+            const push = vxBias !== 0 ? vxBias * 0.18 : rx >= lan.x ? -14 : 14;
+            lan.vel = clamp(lan.vel + push * falloff, -26, 26);
+          }
+        }
+      }
 
       if (isSnowSurface(sim.season)) {
         for (let i = 0; i < sim.icicles.length; i++) {
@@ -2512,11 +2641,12 @@ export function SeasonLayer({
       // leaves actually does. The heap itself is grown by the leaves falling on
       // it, never by the cursor, so sweeping can only take it apart.
       if (
-        (sim.season === "leaves" || sim.season === "blossom") &&
+        (sim.season === "leaves" || sim.season === "blossom" || sim.season === "marble") &&
         sim.heapable &&
         moving
       ) {
-        const kind = sim.season === "leaves" ? "leaf" : "petal";
+        const kind =
+          sim.season === "leaves" ? "leaf" : sim.season === "marble" ? "dust" : "petal";
         const knocked = knockLeaves(sim.pile, sim.ridgeEdge, sim.w, sim.h, rx, ry, 26, 4);
         for (const k of knocked) {
           emitScattered(kind, k.x, k.y, vxBias * 0.6, vyBias * 0.4, 1);
@@ -2582,12 +2712,59 @@ export function SeasonLayer({
       }
     };
 
-    const onDown = (e: PointerEvent) => onMove(e);
+    const onMove = (e: PointerEvent) => {
+      const el = layerRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      applyPointer(e.clientX - rect.left, e.clientY - rect.top, "move");
+    };
+
+    const onDown = (e: PointerEvent) => {
+      const el = layerRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      applyPointer(e.clientX - rect.left, e.clientY - rect.top, "down");
+    };
+
+    const handleNativePointer = (payload: { inside: boolean; x?: number; y?: number }) => {
+      const sim = simRef.current;
+      if (!payload.inside || sim.season !== "minecraft" || sim.lanterns.length === 0) return;
+      const el = layerRef.current;
+      if (!el || typeof payload.x !== "number" || typeof payload.y !== "number") return;
+      const rect = el.getBoundingClientRect();
+      const rx = payload.x - rect.left;
+      const ry = payload.y - rect.top;
+      for (let i = 0; i < sim.lanterns.length; i++) {
+        const lan = sim.lanterns[i];
+        // Same body-centred reach as the in-page path.
+        const dist = Math.hypot(rx - lan.x, (ry - (lan.y + 16)) / 2.1);
+        if (dist < 24) {
+          const falloff = 1 - dist / 24;
+          const push = rx >= lan.x ? -14 : 14;
+          lan.vel = clamp(lan.vel + push * falloff, -26, 26);
+        }
+      }
+    };
+
+    // `listen` throws synchronously outside a Tauri host (the dev harness in a
+    // plain browser), and a throw here would take the pointer listeners below
+    // with it. The feed is an enhancement, so a missing IPC is not an error.
+    let unlistenPointer: Promise<() => void> | null = null;
+    try {
+      unlistenPointer = listen<{ inside: boolean; x?: number; y?: number }>(
+        "season-pointer",
+        (event) => handleNativePointer(event.payload)
+      );
+    } catch {
+      unlistenPointer = null;
+    }
+
     window.addEventListener("pointermove", onMove, { passive: true });
     window.addEventListener("pointerdown", onDown, { passive: true });
     return () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerdown", onDown);
+      void unlistenPointer?.then((off) => off()).catch(() => {});
     };
   }, [season, effectivePaused, scatter, geom.w, openBottom]);
 
@@ -2606,6 +2783,24 @@ export function SeasonLayer({
       const dt = Math.min(0.05, (now - lastTs) / 1000);
       lastTs = now;
       const sim = simRef.current;
+
+      if (sim.season === "minecraft" && sim.lanterns.length > 0) {
+        for (let i = 0; i < sim.lanterns.length; i++) {
+          const lan = sim.lanterns[i];
+          if (Math.abs(lan.angle) > 0.02 || Math.abs(lan.vel) > 0.1) {
+            // A slow, heaviness-tuned spring: the lantern settles in about a
+            // second and never swings past the small clamp below.
+            const spring = -34 * lan.angle;
+            lan.vel = (lan.vel + spring * dt) * Math.pow(0.2, dt);
+            lan.angle = clamp(lan.angle + lan.vel * dt, -6, 6);
+            lan.el.setAttribute("transform", `rotate(${lan.angle.toFixed(2)})`);
+          } else if (lan.angle !== 0) {
+            lan.angle = 0;
+            lan.vel = 0;
+            lan.el.setAttribute("transform", "rotate(0)");
+          }
+        }
+      }
 
       if (isSnowSurface(sim.season) && sim.icicles.length > 0) {
         for (let i = 0; i < sim.icicles.length; i++) {
@@ -2667,7 +2862,8 @@ export function SeasonLayer({
           }
         } else if (
           sim.season === "leaves" ||
-          sim.season === "blossom"
+          sim.season === "blossom" ||
+          sim.season === "marble"
         ) {
           // A leaf that reaches the ridge tips over and stays. Most keep falling
           // past it, so the surface still looks exactly as it always did; the few
@@ -2828,7 +3024,8 @@ export function SeasonLayer({
           continue;
         }
         leaf.age += dt;
-        const kind = sim.season === "blossom" ? "petal" : "leaf";
+        const kind =
+          sim.season === "blossom" ? "petal" : sim.season === "marble" ? "marble" : "leaf";
         const variant = String(leaf.variant);
         if (el.dataset.kind !== kind) el.dataset.kind = kind;
         if (el.dataset.variant !== variant) el.dataset.variant = variant;
@@ -3051,7 +3248,7 @@ export function SeasonLayer({
         sim.w > 60;
       if (hasThemePet && petEl) {
         const cr = sim.crab;
-        const isFlyer = pSeason === "blossom" || pSeason === "gilded" || pSeason === "helios";
+        const isFlyer = pSeason === "blossom" || pSeason === "gilded" || pSeason === "helios" || pSeason === "minecraft";
         const isHopper = pSeason === "rain";
         const edgeSign = sim.ridgeEdge === "bottom" ? -1 : 1;
 
@@ -3155,7 +3352,9 @@ export function SeasonLayer({
               pSeason === "rain" ||
               pSeason === "gilded" ||
               pSeason === "helios" ||
-              pSeason === "blossom"
+              pSeason === "blossom" ||
+              pSeason === "minecraft" ||
+              pSeason === "rdr"
                 ? cr.dir
                 : 1;
             const sc = (1 + cr.scaleBoost) * sim.petScale;
@@ -3398,7 +3597,7 @@ export function SeasonLayer({
             height: geom.h + PERIM_PAD * 2,
           }}
         >
-          <g dangerouslySetInnerHTML={{ __html: perimeterMarkup }} />
+          <g ref={perimeterGroupRef} dangerouslySetInnerHTML={{ __html: perimeterMarkup }} />
         </svg>
       )}
 
@@ -3540,7 +3739,7 @@ export function SeasonLayer({
         {/* The heap of leaves on the ridge: one element per leaf, using the
             same material as the falling ones. Only on the dock, where the ridge
             is open air: across the notch a heap would hang off the band. */}
-        {(season === "leaves" || season === "blossom") &&
+        {(season === "leaves" || season === "blossom" || season === "marble") &&
           openBottom &&
           Array.from({ length: MAX_PILE }, (_, i) => (
             <span

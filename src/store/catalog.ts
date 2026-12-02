@@ -12,6 +12,12 @@ export const PREMIUM_THEMES: SeasonEffect[] = [
   "venom",
   "bordeaux",
   "tentacle",
+  // Added in 1.10.11: these have no separate Polar product yet, so they are
+  // unlocked by the Lifetime bundle (which covers every theme, later ones too).
+  "wave",
+  "marble",
+  "rdr",
+  "minecraft",
 ];
 
 export function isPremiumTheme(season: string | null | undefined): season is SeasonEffect {

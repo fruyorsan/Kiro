@@ -2232,6 +2232,10 @@ static MOUSE_X: AtomicI32 = AtomicI32::new(0);
 static MOUSE_Y: AtomicI32 = AtomicI32::new(0);
 static MOUSE_DIRTY: AtomicBool = AtomicBool::new(false);
 static MOUSE_WORKER: OnceLock<std::thread::Thread> = OnceLock::new();
+/// Whether the last `season-pointer` sent to each surface said "inside". Kept so
+/// leaving the decoration emits one event instead of one per frame.
+static SEASON_POINTER_INSIDE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static SEASON_POINTER_INSIDE_DOCK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// Hover intent for the top edge: touching the band starts a dwell clock, and the edge only arms
 /// (peek, claim input) after resting there for kiro-notch-edge-delay ms (0 = instant).
@@ -2411,6 +2415,9 @@ fn start_mouse_worker(app_handle: AppHandle) {
                 y: MOUSE_Y.load(Ordering::Relaxed),
             };
             unsafe { process_mouse_move(&app_handle, cursor) };
+            // Decorations hang outside the click-through pill, so the layer only
+            // learns where the cursor is from here.
+            emit_season_pointers(&app_handle, cursor);
             // 16 ms keeps edge reveals feeling immediate without making the
             // worker churn; the per-pass body now reads only cached values.
             std::thread::sleep(Duration::from_millis(16));
@@ -2429,6 +2436,81 @@ pub fn wake_mouse_worker() {
     if let Some(worker) = MOUSE_WORKER.get() {
         worker.unpark();
     }
+}
+
+/// How far outside the pill a cursor still counts as "on the decoration".
+///
+/// Theme ornaments (the Minecraft lanterns, ivy leaves, hanging gems) are drawn
+/// outside the surface, in the transparent part of the window. That part is
+/// click-through, so WebView2 never receives a `pointermove` there and the
+/// ornaments looked dead: you could point straight at a lantern and nothing
+/// happened. The hit test already knows the cursor and the pill rect, so hand
+/// that position to the layer as a plain event. Clicks still fall through to the
+/// desktop; only the decoration reacts.
+const SEASON_POINTER_MARGIN: f32 = 120.0;
+
+/// Emits `season-pointer` with window-local CSS coordinates for one surface.
+///
+/// Skipped entirely when the cursor is far from the pill, so the cost is a
+/// rectangle test on every mouse move and one small IPC event only while the
+/// user is actually near the dock or notch.
+fn emit_season_pointer(app_handle: &AppHandle, label: &str, cursor: windows::Win32::Foundation::POINT) {
+    let Some(window) = app_handle.get_webview_window(label) else { return };
+    if !window.is_visible().unwrap_or(false) {
+        return;
+    }
+    let (element_rect, window_rect) = if label == "main" {
+        (
+            crate::state::notch_rects().lock().ok().and_then(|m| m.get("main").copied()),
+            crate::state::main_window_rects().lock().ok().and_then(|m| m.get("main").copied()),
+        )
+    } else {
+        (
+            crate::state::dock_rects().lock().ok().and_then(|m| m.get("dock").copied()),
+            crate::state::dock_window_rects().lock().ok().and_then(|m| m.get("dock").copied()),
+        )
+    };
+    let (Some(element_rect), Some((window_pos, _))) = (element_rect, window_rect) else { return };
+    let scale = window.scale_factor().unwrap_or(1.0) as f32;
+    if scale <= 0.0 {
+        return;
+    }
+    // Cursor in CSS pixels relative to the webview's client area, which is what
+    // `getBoundingClientRect()` is measured in on the other side.
+    let local_x = (cursor.x - window_pos.x) as f32 / scale;
+    let local_y = (cursor.y - window_pos.y) as f32 / scale;
+    let margin = SEASON_POINTER_MARGIN;
+    let outside = local_x < element_rect.x as f32 - margin
+        || local_x > (element_rect.x + element_rect.width) as f32 + margin
+        || local_y < element_rect.y as f32 - margin
+        || local_y > (element_rect.y + element_rect.height) as f32 + margin;
+    if outside {
+        // One "left" event, not one per frame: the layer drops the hover and
+        // stops reacting, and the next entry starts clean.
+        if label == "main" {
+            if SEASON_POINTER_INSIDE.swap(0, Ordering::Relaxed) != 0 {
+                let _ = app_handle.emit_to(label, "season-pointer", serde_json::json!({ "inside": false }));
+            }
+        } else if SEASON_POINTER_INSIDE_DOCK.swap(0, Ordering::Relaxed) != 0 {
+            let _ = app_handle.emit_to(label, "season-pointer", serde_json::json!({ "inside": false }));
+        }
+        return;
+    }
+    if label == "main" {
+        SEASON_POINTER_INSIDE.store(1, Ordering::Relaxed);
+    } else {
+        SEASON_POINTER_INSIDE_DOCK.store(1, Ordering::Relaxed);
+    }
+    let _ = app_handle.emit_to(
+        label,
+        "season-pointer",
+        serde_json::json!({ "inside": true, "x": local_x, "y": local_y }),
+    );
+}
+
+fn emit_season_pointers(app_handle: &AppHandle, cursor: windows::Win32::Foundation::POINT) {
+    emit_season_pointer(app_handle, "main", cursor);
+    emit_season_pointer(app_handle, "dock", cursor);
 }
 
 fn start_mouse_hook_thread() {

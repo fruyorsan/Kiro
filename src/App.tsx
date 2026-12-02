@@ -29,6 +29,7 @@ import { parseCcLayout, parsePanelOrder, resolveCcLayout, type CcKind } from "./
 import { NotchProgressBorder } from "./components/NotchProgressBorder";
 import { SurfaceShape } from "./components/SurfaceShape";
 import { SeasonLayer } from "./components/SeasonLayer";
+import { startLaunchPreview } from "./season";
 import { AiMarkdown } from "./aiMarkdown";
 import { AI_MAX_IMAGES, fileToAiImage, imageFilesFrom, imageFilesFromDataTransfer, type AiImage } from "./aiImage";
 import { playAgentSound } from "./agentSounds";
@@ -1783,8 +1784,16 @@ function App() {
     return () => { cancelled = true; };
   }, [windowLabel, isReady, markWhatsNewSeen]);
 
-  const closeWhatsNew = useCallback(() => {
-    setWhatsNewOpen(false);
+  // A one-minute taste of a paid theme and its pet on every launch. Only the
+  // main window starts it; `save_setting` carries it to the dock and the notch,
+  // and it expires by itself (see `startLaunchPreview`).
+  useEffect(() => {
+    if (windowLabel !== "main" || !isReady) return;
+    const id = window.setTimeout(() => startLaunchPreview(), 1200);
+    return () => window.clearTimeout(id);
+  }, [windowLabel, isReady]);
+
+  const closeWhatsNew = useCallback(() => {    setWhatsNewOpen(false);
     // Land on the quick settings the notch would have shown anyway, so closing
     // the card does not drop the user on an empty strip.
     setKiroMode((prev) => {
