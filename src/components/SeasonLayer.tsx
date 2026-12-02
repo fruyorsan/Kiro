@@ -1906,9 +1906,11 @@ export function SeasonLayer({
   const themeOwnsPet =
     isPremiumTheme(season) && entitlementHasTheme(entitlements, season);
   const petUnlocked = petPreview !== null || (petOverride ?? (entitlements.pets || themeOwnsPet));
-  // The snowman is the free easter egg: rolling a ball and setting it down is
-  // not part of the pack, which is what the store tells people.
-  const snowmanUnlocked = true;
+  // The snowman is the paid pet of the free snow theme: rolling snow and
+  // shaking a ball off the edge is free for everyone, but stacking the ball into
+  // a snowman needs the pets pack (or the lifetime bundle). The store preview
+  // counts as unlocked, which is what sells the pack.
+  const snowmanUnlocked = petUnlocked;
   const petAllowedOnSurface =
     petUnlocked &&
     PET_SYSTEM_ENABLED &&
@@ -3574,7 +3576,7 @@ export function SeasonLayer({
             the band on the notch — and is scaled down when the surface is short.
             Always in the DOM here and hidden by opacity, so stacking never
             remounts nodes and the frame loop only writes custom properties. */}
-        {SNOWMAN_ENABLED && isSnowSurface(season) && geom.w > 40 &&
+        {snowmanUnlocked && petAllowedOnSurface && SNOWMAN_ENABLED && isSnowSurface(season) && geom.w > 40 &&
           Array.from({ length: SNOWMAN_MAX }, (_, si) => (
             <span
               key={`snowman-${si}`}

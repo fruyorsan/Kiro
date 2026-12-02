@@ -126,9 +126,9 @@ export function StoreTab() {
     setPreview(started);
   };
 
+  // Preview the snowman: the most recognisable pet, and the one the pets pack
+  // exists for. Building it from a full snowball needs that pack.
   const handlePetPreview = () => {
-    // Preview the snowman: the most recognisable pet, and the one free users
-    // can build by rolling snow even without the pack.
     startPetPreview("snow", SEASON_PREVIEW_MAX_MS);
     const started = readPetPreview();
     setTick(Date.now());
