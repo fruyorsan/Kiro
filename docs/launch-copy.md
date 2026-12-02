@@ -25,8 +25,8 @@ no ask beyond a reply. Nothing about growth, reach or collaboration.
 >
 > a few weeks ago my taskbar was eating frames in games, so i built a replacement.
 > it became a free open-source Windows shell: notch + dock instead of the taskbar,
-> four seasonal themes, AI in the notch, and it steps aside when a game goes
-> fullscreen. no telemetry, no account, nothing to buy.
+> twelve seasonal themes, AI in the notch, and it steps aside when a game goes
+> fullscreen. no telemetry, no account, no subscription.
 >
 > i am not asking you to sell anything. i made a 28-second vertical clip and
 > thought you would enjoy it — use it, cut it, or ignore it, all fine.
@@ -74,7 +74,7 @@ one line of address reads less like an advert than a message built around a URL.
 > this niche.
 >
 > i built a free open-source Windows shell: notch + dock instead of the taskbar,
-> four seasonal themes, AI in the notch, and it hides itself when a game goes
+> twelve seasonal themes, AI in the notch, and it hides itself when a game goes
 > fullscreen. GPLv3, no telemetry, no account.
 >
 > 28-second vertical clip ready to post, no credit needed. github.com/fruyorsan/Kiro
@@ -118,7 +118,7 @@ first, put the link in a comment if the rules demand it.
 >
 > - notch: music, Wi-Fi/Bluetooth/volume/brightness, calendar, notes, file shelf
 > - dock: mirrors the real taskbar, same pinned apps and order
-> - themes: four surface styles, four seasonal effects, custom accent and mascot
+> - themes: four surface styles, twelve seasonal themes, custom accent and mascot
 > - AI: Claude/ChatGPT/Gemini answer inside the notch
 > - fullscreen: raises the game's priority, mutes toasts, hides its own windows at
 >   the OS level, reverts on exit. No injection, anti-cheat processes untouched.
@@ -131,7 +131,7 @@ first, put the link in a comment if the rules demand it.
 > **Kiro – open-source Windows shell replacement (notch + dock + seasonal themes)**
 >
 > Free, GPLv3, no telemetry. Replaces the taskbar with a dynamic-island notch and
-> a dock, ships four surface styles and four seasonal effects, and puts Claude,
+> a dock, ships four surface styles and twelve seasonal themes, and puts Claude,
 > ChatGPT and Gemini in the notch. It steps aside automatically for fullscreen
 > games.
 >
@@ -143,7 +143,7 @@ Title: `Show HN: Kiro – a Windows shell replacement written in Rust`
 
 > I wanted the taskbar to stop costing frames in fullscreen games, so I replaced
 > it. Kiro is a Tauri app with a Rust backend: a notch and a dock instead of the
-> taskbar, four surface styles and four seasonal effects, and an AI panel that
+> taskbar, four surface styles and twelve seasonal themes, and an AI panel that
 > talks to Claude, ChatGPT or Gemini.
 >
 > The part I care about is the fullscreen path. When a game goes fullscreen, Kiro
@@ -166,7 +166,7 @@ Tagline (60 chars max):
 Description:
 
 > Kiro replaces the Windows taskbar with a dynamic-island notch and a dock, ships
-> four surface styles and four seasonal effects, and puts Claude, ChatGPT and
+> four surface styles and twelve seasonal themes, and puts Claude, ChatGPT and
 > Gemini inside the notch. When a game goes fullscreen it hides itself at the OS
 > level so the game keeps its frames. Free, open source, no telemetry.
 
@@ -174,7 +174,7 @@ Description:
 
 > I deleted my Windows taskbar.
 >
-> notch + dock, four seasons, AI in the notch, and it disappears when you launch a
+> notch + dock, twelve seasonal themes, AI in the notch, and it disappears when you launch a
 > game. free and open source.
 
 Hashtags: `#windows11 #desksetup #windowsdesktop #opensource #rust #techtok`
