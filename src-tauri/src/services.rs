@@ -2222,6 +2222,10 @@ fn apply_capture_ui_state(app: &AppHandle, active: bool) {    if SHUTTING_DOWN.l
     MH_LAST_OV_IGNORE.store(-1, Ordering::Relaxed);
     if let Ok(mut m) = crate::state::dock_extra_last_ignore().lock() { for v in m.values_mut() { *v = -1; } }
     if let Ok(mut m) = crate::state::notch_extra_last_ignore().lock() { for v in m.values_mut() { *v = -1; } }
+    // The reset cache only heals on the next pass, and that pass normally waits
+    // for the cursor to move. Wake it so a surface that was hidden during a
+    // capture cannot stay click-through when the capture ends.
+    wake_mouse_worker();
 }
 
 static MOUSE_X: AtomicI32 = AtomicI32::new(0);
@@ -2393,9 +2397,12 @@ fn start_mouse_worker(app_handle: AppHandle) {
             if !MOUSE_DIRTY.swap(false, Ordering::Relaxed) {
                 continue;
             }
-            // Fullscreen game: game_boost hid the dock/notch, so skip the hit
-            // test entirely instead of doing it 20 times a second.
-            if crate::perf::active() {
+            // Only a fullscreen game that game_boost has actually hidden the
+            // dock/notch for can skip the hit test. Manual performance mode
+            // leaves both visible, and skipping there froze their click-through
+            // state: the dock stayed either unclickable or swallowing every
+            // click over its transparent window until the mode was turned off.
+            if hit_test_suspended(crate::perf::active(), crate::game_boost::active()) {
                 std::thread::sleep(Duration::from_millis(250));
                 continue;
             }
@@ -2410,6 +2417,17 @@ fn start_mouse_worker(app_handle: AppHandle) {
         });
     if let Ok(worker) = worker {
         let _ = MOUSE_WORKER.set(worker.thread().clone());
+    }
+}
+
+/// Force one more hit-test pass without waiting for the cursor to move. Used
+/// when something invalidates a cached click-through state (a dropped
+/// `WS_EX_TRANSPARENT` write, a mode toggle) so the dock cannot stay in a stale
+/// state while the cursor sits still.
+pub fn wake_mouse_worker() {
+    MOUSE_DIRTY.store(true, Ordering::Relaxed);
+    if let Some(worker) = MOUSE_WORKER.get() {
+        worker.unpark();
     }
 }
 
@@ -2494,9 +2512,11 @@ fn setup_volume_mixer_watchdog(app_handle: AppHandle) {
         if SHUTTING_DOWN.load(Ordering::Relaxed) {
             continue;
         }
-        // While a game runs the hook is paused, so there is no edge UI to
-        // watch. Skip the GetCursorPos + monitor work and sleep longer.
-        if crate::perf::active() {
+        // While a fullscreen game owns the screen game_boost has hidden the
+        // dock and notch, so there is no edge UI to watch. Perf mode alone is
+        // not enough: manual performance mode leaves them visible, and freezing
+        // the hit test there left a visible but unclickable dock.
+        if hit_test_suspended(crate::perf::active(), crate::game_boost::active()) {
             std::thread::sleep(Duration::from_millis(1_000));
             continue;
         }
@@ -2550,7 +2570,11 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
     // per-event atomics, timestamp and worker wake-up. This is the hottest
     // callback in the process: during a game it fires for every single mouse
     // movement the game produces.
-    if crate::perf::active() {
+    //
+    // Note the check is on game_boost, not on perf mode: manual performance
+    // mode keeps the dock and notch on screen, so the worker must keep running
+    // and keep their click-through state honest.
+    if hit_test_suspended(crate::perf::active(), crate::game_boost::active()) {
         return CallNextHookEx(None, code, wparam, lparam);
     }
     if code >= 0 && wparam.0 == WM_MOUSEMOVE as usize && !SHUTTING_DOWN.load(Ordering::Relaxed) {
@@ -2603,6 +2627,16 @@ fn notch_suppressed(app_handle: &AppHandle, label: &str) -> bool {
         return !MH_NOTCH_FIXED.load(Ordering::Relaxed);
     }
     crate::monitors::resolve_mode_for_label(app_handle, crate::types::WindowKind::Notch, label) != "fixed"
+}
+
+/// The mouse hit test is only allowed to pause while a fullscreen game has
+/// actually taken the dock and notch off screen. `perf_active` is intentionally
+/// not part of the rule: manual performance mode (`set_manual_perf`) keeps both
+/// surfaces on screen, and pausing the hit test there froze their click-through
+/// state, leaving a dock that either ignored every click or swallowed every
+/// click over its transparent window until the mode was switched off.
+fn hit_test_suspended(_perf_active: bool, game_boost_active: bool) -> bool {
+    game_boost_active
 }
 
 fn dock_edge_hover_allowed(fullscreen_on_dock: bool, at_bottom_edge: bool, dock_hovered: bool) -> bool {
@@ -4237,6 +4271,7 @@ unsafe extern "system" fn display_monitor_proc(
 pub fn start_window_style_guard(app: AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_millis(1000));
+        let mut drifted = false;
         for (label, win) in app.webview_windows() {
             let is_notch = is_notch_label(&label);
             let is_dock = is_dock_label(&label);
@@ -4267,6 +4302,7 @@ pub fn start_window_style_guard(app: AppHandle) {
                     crate::state::get_i32(crate::state::dock_extra_last_ignore(), &label, -1)
                 };
                 if last != -1 && (last == 1) != actual_ignore {
+                    drifted = true;
                     if label == "overlay" {
                         MH_LAST_OV_IGNORE.store(-1, Ordering::Relaxed);
                     } else if is_notch && !extra {
@@ -4280,6 +4316,13 @@ pub fn start_window_style_guard(app: AppHandle) {
                     }
                 }
             }
+        }
+        // A stale cache only heals on the next hit-test pass, and that pass only
+        // runs when the cursor moves. Wake the worker so a dropped
+        // WS_EX_TRANSPARENT write can never leave the dock unclickable while the
+        // cursor sits still on it.
+        if drifted {
+            wake_mouse_worker();
         }
     });
 }
@@ -4353,7 +4396,19 @@ fn recover_from_webview_failure(handle: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{dock_edge_hover_allowed, is_helper_name, is_launchable_entry, is_windows_shell_launcher_process, win_number_index};
+    use super::{dock_edge_hover_allowed, hit_test_suspended, is_helper_name, is_launchable_entry, is_windows_shell_launcher_process, win_number_index};
+
+    #[test]
+    fn manual_perf_mode_never_suspends_the_hit_test() {
+        // Only a game that game_boost hid the surfaces for may pause it.
+        assert!(hit_test_suspended(true, true));
+        // Manual performance mode: perf is on, nothing is hidden -> keep testing.
+        assert!(!hit_test_suspended(true, false));
+        // Neither.
+        assert!(!hit_test_suspended(false, false));
+        // Game boost hides the surfaces even when the perf setting is off.
+        assert!(hit_test_suspended(false, true));
+    }
 
     #[test]
     fn fullscreen_dock_does_not_reveal_on_edge_or_hover() {

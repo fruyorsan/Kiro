@@ -135,6 +135,9 @@ fn release(app: &AppHandle) {
     if was_active {
         crate::diagnostics::log("game boost: off");
     }
+    // The surfaces were click-through while hidden; let the hit test re-evaluate
+    // them right away instead of waiting for the next cursor move.
+    crate::services::wake_mouse_worker();
 }
 
 fn clear_timers() {
@@ -161,6 +164,14 @@ fn hide_new(app: &AppHandle, game_monitor: Option<(i32, i32)>) {
             hidden.push(label);
         }
     }
+}
+
+/// True while a fullscreen game has actually taken the dock and notch off
+/// screen. The mouse hit test may only be suspended in this state: perf mode
+/// on its own (manual or throttled) leaves the surfaces visible and freezing
+/// the hit test there leaves a visible, unclickable dock.
+pub fn active() -> bool {
+    ACTIVE.load(Ordering::Relaxed)
 }
 
 /// Re-evaluate the boost. Called from the foreground watcher on every tick.
