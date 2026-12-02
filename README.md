@@ -1,6 +1,6 @@
 <div align="center">
 
-<video src="https://github.com/fruyorsan/Kiro/releases/download/promo-video/Kiro-Promo-v6-30s.mp4" controls muted playsinline style="max-width: 100%; max-height: 640px; border-radius: 8px;"></video>
+https://github.com/user-attachments/assets/257c8c76-b833-4a35-bda3-6848bf9c8926
 
 <br />
 
