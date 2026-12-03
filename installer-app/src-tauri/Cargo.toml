@@ -1,6 +1,6 @@
 [package]
 name = "kiro-installer"
-version = "1.10.12"
+version = "1.10.13"
 description = "Kiro installer"
 authors = ["fruyorsan"]
 edition = "2021"

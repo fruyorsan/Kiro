@@ -4353,6 +4353,9 @@ unsafe extern "system" fn display_monitor_proc(
     }
 }
 
+/// When the dock first went missing while the native taskbar was hidden.
+static DOCK_HIDDEN_SINCE: AtomicI64 = AtomicI64::new(0);
+
 pub fn start_window_style_guard(app: AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_millis(1000));
@@ -4408,6 +4411,74 @@ pub fn start_window_style_guard(app: AppHandle) {
         // cursor sits still on it.
         if drifted {
             wake_mouse_worker();
+        }
+
+        // Belt and braces: re-derive the whole click-through state once a second
+        // even when the cursor is still. The hit test is what grants a surface
+        // the right to see clicks; if it ever stopped running while a window was
+        // marked interactive, that window would keep swallowing every click over
+        // its (mostly transparent) rectangle - for the dock that includes the
+        // taskbar it replaces, which reads as "nothing on screen is clickable".
+        // A once-a-second re-evaluation makes that state impossible to pin.
+        wake_mouse_worker();
+
+        // A drag whose button-up was delivered to another window (or swallowed
+        // by an app that captured the mouse) would leave DOCK_IS_DRAGGING=true
+        // forever, and that flag also holds the whole dock window interactive.
+        // The physical button is the ground truth, so clear the flag as soon as
+        // it is up.
+        if crate::state::DOCK_IS_DRAGGING.load(Ordering::Relaxed) {
+            let down = unsafe {
+                use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+                GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0
+            };
+            if !down {
+                crate::state::DOCK_IS_DRAGGING.store(false, Ordering::Relaxed);
+                wake_mouse_worker();
+            }
+        }
+
+        // A menu whose webview reloaded or crashed never reports its close, and
+        // MENU_IS_OPEN keeps every click over the dock window. The dock
+        // re-confirms the flag while a menu is really on screen; if that stops,
+        // the menu is gone and so is the reason to stay interactive.
+        if crate::state::MENU_IS_OPEN.load(Ordering::Relaxed) {
+            let last = crate::state::MENU_LAST_SET_MS.load(Ordering::Relaxed);
+            if last > 0 && now_ms().saturating_sub(last) > 20_000 {
+                crate::state::MENU_IS_OPEN.store(false, Ordering::Relaxed);
+                if let Ok(mut r) = crate::state::MENU_RECT.lock() {
+                    *r = None;
+                }
+                crate::diagnostics::log("menu: cleared a stale open flag");
+                wake_mouse_worker();
+            }
+        }
+
+        // The dock replaces the Windows taskbar, so a dock that is hidden while
+        // the native taskbar is still parked off-screen leaves the user with no
+        // taskbar at all. If that lasts (a failed show, a crashed renderer, a
+        // mode toggle that never completed), give the native taskbar back rather
+        // than leave the desktop without one.
+        if crate::state::NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed) {
+            let dock_visible = app
+                .get_webview_window("dock")
+                .and_then(|w| w.is_visible().ok())
+                .unwrap_or(false);
+            if dock_visible || crate::game_boost::active() {
+                DOCK_HIDDEN_SINCE.store(0, Ordering::Relaxed);
+            } else {
+                let since = DOCK_HIDDEN_SINCE.load(Ordering::Relaxed);
+                if since == 0 {
+                    DOCK_HIDDEN_SINCE.store(now_ms(), Ordering::Relaxed);
+                } else if now_ms().saturating_sub(since) > 5_000 {
+                    crate::utils::set_taskbar_visibility(true, true);
+                    crate::state::NATIVE_TASKBAR_HIDDEN.store(false, Ordering::Relaxed);
+                    DOCK_HIDDEN_SINCE.store(0, Ordering::Relaxed);
+                    crate::diagnostics::log("taskbar: dock stayed hidden, handed the taskbar back");
+                }
+            }
+        } else {
+            DOCK_HIDDEN_SINCE.store(0, Ordering::Relaxed);
         }
     });
 }

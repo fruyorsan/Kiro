@@ -156,6 +156,11 @@ pub fn monitor_suffix(label: &str) -> Option<&str> {
 pub static MONITOR_SYNC_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 
 pub static MENU_IS_OPEN: AtomicBool = AtomicBool::new(false);
+/// Last time the frontend confirmed the menu was still open. A menu whose
+/// webview dies (or unmounts without reporting the close) would otherwise pin
+/// `MENU_IS_OPEN` forever, and that flag makes the whole dock window swallow
+/// clicks - including the Windows taskbar it replaces.
+pub static MENU_LAST_SET_MS: AtomicI64 = AtomicI64::new(0);
 pub static MENU_RECT: Mutex<Option<IntRect>> = Mutex::new(None);
 pub static DOCK_IS_DRAGGING: AtomicBool = AtomicBool::new(false);
 pub static ICON_CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();

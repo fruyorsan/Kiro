@@ -1051,6 +1051,8 @@ const Dock = memo(function Dock() {
     }
   }, [contextMenu, contextMenuHeight, contextMenuWidth]);
 
+  const menuStateRef = useRef<{ open: boolean; rect: { x: number; y: number; width: number; height: number } | null }>({ open: false, rect: null });
+
   useEffect(() => {
     let open = false;
     let rect = null;
@@ -1088,9 +1090,23 @@ const Dock = memo(function Dock() {
       open = true;
     }
 
+    menuStateRef.current = { open, rect };
     invoke('set_menu_open', { open, rect }).catch(() => {});
 
   }, [contextMenu, showAddPopup, showSearch, pinnedApps, activeApps, scale]);
+
+  // The native side drops a stale "menu open" flag when it stops hearing from
+  // this window (a reload or a dead renderer never sends the close, and while
+  // the flag is set the dock window stops being click-through over its whole
+  // rectangle). Confirm it while a menu is really on screen.
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (menuStateRef.current.open) {
+        invoke('set_menu_open', menuStateRef.current).catch(() => {});
+      }
+    }, 4000);
+    return () => clearInterval(id);
+  }, []);
 
   const menuWidth = contextMenuWidth || 160 * scale;
   const menuLeft = contextMenu

@@ -25,6 +25,11 @@ pub use crate::commands_unix::*;
 #[tauri::command]
 pub async fn set_menu_open(open: bool, rect: Option<IntRect>) {
     MENU_IS_OPEN.store(open, Ordering::Relaxed);
+    // Keeping a timestamp makes the flag self-healing: the watchdog clears it
+    // when the UI stops refreshing it, so a dead menu can never leave the dock
+    // window swallowing every click over the taskbar. The dock re-sends this
+    // while a menu is on screen.
+    MENU_LAST_SET_MS.store(crate::services::now_ms(), Ordering::Relaxed);
     if let Ok(mut r) = MENU_RECT.lock() {
         *r = rect;
     }
