@@ -2138,11 +2138,11 @@ fn open_url(url: &str) -> Result<(), String> {
                 SW_SHOWNORMAL,
             )
         };
-        return if result.0 as usize <= 32 {
+        if result.0 as usize <= 32 {
             Err(format!("Tarayıcı açılamadı (kod {})", result.0 as usize))
         } else {
             Ok(())
-        };
+        }
     }
 
     // xdg-open is the freedesktop entry point every desktop ships; it honours the

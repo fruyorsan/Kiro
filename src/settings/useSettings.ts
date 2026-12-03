@@ -660,7 +660,7 @@ export function useSettings() {
         await enable();
         setAutostart(true);
       }
-    } catch (err) {}
+    } catch {}
   };
 
   // ── Simple boolean toggles ──

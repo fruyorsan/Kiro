@@ -54,9 +54,11 @@ export function useShelf(windowLabel: string, enabled: boolean, persist: boolean
       // wipe every saved item. Large pictures stay in memory for this session
       // and come back as their link instead.
       const light = items.map((item) => {
-        const { thumb, preview, ...rest } = item;
+        // `thumb` and `preview` are in-memory only: they are far too big for
+        // localStorage (a single preview would blow the quota).
+        const { thumb: _thumb, preview: _preview, ...rest } = item;
         if (rest.kind === "image" && (rest.src?.length ?? 0) > 300_000) {
-          const { src, ...noSrc } = rest;
+          const { src: _src, ...noSrc } = rest;
           return noSrc;
         }
         return rest;

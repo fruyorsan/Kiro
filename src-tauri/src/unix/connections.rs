@@ -122,7 +122,7 @@ pub async fn wifi_scan() -> Result<Vec<WifiNetwork>, String> {
             signal,
         });
     }
-    networks.sort_by(|a, b| b.signal.cmp(&a.signal));
+    networks.sort_by_key(|entry| std::cmp::Reverse(entry.signal));
     Ok(networks)
 }
 

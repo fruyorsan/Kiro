@@ -30,11 +30,11 @@ fn system_language() -> String {
         if len <= 0 {
             return "en".into();
         }
-        return String::from_utf16_lossy(&buf[..len as usize - 1])
+        String::from_utf16_lossy(&buf[..len as usize - 1])
             .split('-')
             .next()
             .unwrap_or("en")
-            .to_lowercase();
+            .to_lowercase()
     }
 
     // POSIX locale: LC_ALL wins over LC_MESSAGES over LANG, and the value looks

@@ -809,13 +809,11 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
                                         for (band_idx, &(bin_start, bin_end)) in band_ranges.iter().enumerate() {
                                             let mut total_mag = 0.0f32;
                                             let mut count = 0u32;
-                                            for bin in bin_start..bin_end {
-                                                if bin >= FFT_SIZE / 2 { break; }
-                                                let mag = fft_input[bin].norm();
-                                                total_mag += mag;
+                                            let end = bin_end.min(FFT_SIZE / 2);
+                                            for sample in fft_input.iter().take(end).skip(bin_start) {
+                                                total_mag += sample.norm();
                                                 count += 1;
-                                            }
-                                            let avg_mag = total_mag / count.max(1) as f32;
+                                            }                                            let avg_mag = total_mag / count.max(1) as f32;
                                             let mut scaled_mag = avg_mag;
                                             let weighting = [1.2, 1.2, 1.5, 2.8, 5.0];
                                             scaled_mag *= weighting[band_idx];
@@ -831,7 +829,7 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
                                             output[band_idx] = output[band_idx].clamp(0.18, 1.0);
                                             prev_values[band_idx] = output[band_idx];
                                         }
-                                        let due = last_emit.map_or(true, |t| t.elapsed().as_millis() >= 33);
+                                        let due = last_emit.is_none_or(|t| t.elapsed().as_millis() >= 33);
                                         if due {
                                             last_emit = Some(std::time::Instant::now());
                                             for (label, _) in app_handle.webview_windows() {
@@ -1189,7 +1187,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
         let wmi_con = match WMIConnection::with_namespace_path("root\\WMI", com_lib) { Ok(con) => con, Err(_) => return };
         let first = wmi_con.query::<WmiMonitorBrightness>();
         let supported = first.as_ref().map(|r| !r.is_empty()).unwrap_or(false);
-        let mut last_brightness = match first.ok().and_then(|res| res.first().map(|b| b.current_brightness as u32)) { Some(v) => v, None => 50 };
+        let mut last_brightness = first.ok().and_then(|res| res.first().map(|b| b.current_brightness as u32)).unwrap_or(50);
         CURRENT_BRIGHTNESS.store(last_brightness, Ordering::Relaxed);
         loop {
             if get_now_ms() - LAST_BRIGHTNESS_CHANGE.load(Ordering::Relaxed) < 2000 { std::thread::sleep(std::time::Duration::from_millis(500)); continue; }
@@ -1287,6 +1285,21 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 let mut fg_info: Option<(RECT, RECT, bool)> = None;
                 let mut current_is_fs = false;
 
+                // The window that truly has focus, before Kiro's own always-on-top
+                // windows were skipped in the loop above. The shell-launcher test
+                // must use this one: after the skip, `hwnd` is merely whatever sits
+                // under Kiro in the Z-order. On Windows 11 that is usually
+                // SearchHost.exe, which runs all the time with an invisible window,
+                // so Kiro was permanently convinced "the Start menu is open" and
+                // forced the dock click-through - every click over the dock went to
+                // the desktop. Windows 10 never kept that window around, which is
+                // why the bug only showed up there.
+                let raw_foreground = GetForegroundWindow();
+                let raw_foreground_visible = !raw_foreground.is_invalid()
+                    && IsWindowVisible(raw_foreground).as_bool();
+                let raw_is_shell_launcher = raw_foreground_visible
+                    && is_windows_shell_launcher_window(raw_foreground);
+
                 // Checked every tick, the foreground hwnd doesn't change on maximize so the adaptive dock
                 // would wait for the 3s refresh.
                 let fg_is_maximized = !hwnd.is_invalid() && IsZoomed(hwnd).as_bool();
@@ -1304,7 +1317,9 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
 
                     let is_desktop = class_str == "Progman" || class_str == "WorkerW";
                     // Process-based detection also works with localized titles such as Turkish "Arama".
-                    is_shell_launcher_focused = is_windows_shell_launcher_window(hwnd);
+                    // Uses the real foreground window so a hidden launcher that
+                    // merely happens to sit under Kiro cannot masquerade as focus.
+                    is_shell_launcher_focused = raw_is_shell_launcher;
                     let is_start = (class_str == "Windows.UI.Core.CoreWindow" || class_str == "SimpleWindow") &&
                                    (title == "Start" || title == "Search");
                     let is_shell = class_str == "Shell_TrayWnd" || class_str == "Shell_SecondaryTrayWnd" || is_start;
@@ -1436,7 +1451,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                     (Some((screen, _, _)), Some((mx, my, _, _))) => screen.left == mx && screen.top == my,
                     _ => true,
                 };
-                let shell_on = |label: &str| is_shell_launcher_focused && match (monitor_rect_for_hwnd(hwnd), monitor_of(label)) {
+                let shell_on = |label: &str| is_shell_launcher_focused && match (monitor_rect_for_hwnd(raw_foreground), monitor_of(label)) {
                     (Some((sx, sy, _, _)), Some((mx, my, _, _))) => sx == mx && sy == my,
                     _ => true,
                 };
@@ -1797,7 +1812,7 @@ pub fn setup_brightness_worker() {
         let locator: IWbemLocator = match CoCreateInstance(&WbemLocator, None, CLSCTX_ALL) {
             Ok(l) => l,
             Err(_) => {
-                let _ = CoUninitialize();
+                CoUninitialize();
                 external_brightness_only(rx);
                 return;
             }
@@ -1807,7 +1822,7 @@ pub fn setup_brightness_worker() {
         let services = match locator.ConnectServer(&ns, &empty_bstr, &empty_bstr, &empty_bstr, 0, &empty_bstr, None) {
             Ok(s) => s,
             Err(_) => {
-                let _ = CoUninitialize();
+                CoUninitialize();
                 external_brightness_only(rx);
                 return;
             }
@@ -1893,7 +1908,7 @@ pub fn setup_brightness_worker() {
 
 
         }
-        let _ = CoUninitialize();
+        CoUninitialize();
     });
 }
 
@@ -2690,6 +2705,16 @@ fn in_show_desktop_corner(x: i32, y: i32) -> bool {
     if !MH_SHOW_DESKTOP_CORNER.load(Ordering::Relaxed) || !MH_DOCK_ENABLED.load(Ordering::Relaxed) {
         return false;
     }
+    // The dock and the bottom-right notch can both be parked in that corner.
+    // When either was granted the click by the hit test, the click belongs to
+    // the pill, not to Show Desktop: hijacking it would minimise every window
+    // (and Kiro with them) right under the user's cursor, which reads as "the
+    // dock does nothing when I click it".
+    if MH_LAST_MAIN_IGNORE.load(Ordering::Relaxed) == 0
+        || MH_LAST_DOCK_IGNORE.load(Ordering::Relaxed) == 0
+    {
+        return false;
+    }
     let (Some((mx, my)), Some((mw, mh))) = (
         MH_CACHED_DOCK_MON_POS.lock().ok().and_then(|g| *g),
         MH_CACHED_DOCK_MON_SIZE.lock().ok().and_then(|g| *g),
@@ -2812,12 +2837,11 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                     // its click-through state right away instead of on the next
                     // cursor move.
                     let menu_open_now = if MENU_IS_OPEN.load(Ordering::Relaxed) { 1 } else { 0 };
-                    if MH_LAST_MENU_OPEN.swap(menu_open_now, Ordering::Relaxed) != menu_open_now {
-                        if menu_open_now == 1 {
+                    if MH_LAST_MENU_OPEN.swap(menu_open_now, Ordering::Relaxed) != menu_open_now
+                        && menu_open_now == 1 {
                             if let Ok(hwnd) = dock_win.hwnd() { re_assert_topmost(hwnd); }
                             MH_LAST_MAIN_IGNORE.store(-1, Ordering::Relaxed);
                         }
-                    }
                     let mut is_click_interactive = false;
                     let mut is_hovered = false;
                     let mut dock_span: Option<(i32, i32)> = None;
@@ -2889,10 +2913,34 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
 
                     // Approaching along the bottom edge keeps the dock interactive
                     // while near its horizontal span, so the reveal can't be clicked
+                    // through. If the rect has not arrived yet the bottom edge is
+                    // still the dock's own trigger, so let the first click land.
                     if at_bottom_edge && !dock_fg_fs && !shell_focused {
-                        if let Some((span_left, span_right)) = dock_span {
-                            let edge_pad = (60.0 * scale) as i32;
-                            if cursor.x >= span_left - edge_pad && cursor.x <= span_right + edge_pad {
+                        match dock_span {
+                            Some((span_left, span_right)) => {
+                                let edge_pad = (60.0 * scale) as i32;
+                                if cursor.x >= span_left - edge_pad && cursor.x <= span_right + edge_pad {
+                                    is_click_interactive = true;
+                                }
+                            }
+                            None => is_click_interactive = true,
+                        }
+                    }
+
+                    // While the dock is revealing or hovered the pill may still be
+                    // sliding and the reported rect lags the animation for a frame
+                    // or two. The pill is always pinned to the bottom of its window,
+                    // so the bottom strip of the window (within the pill's span) is
+                    // interactive too. Without this a click on a visibly open dock
+                    // could fall through while the rect was still the old, smaller
+                    // one - "I click the dock and nothing happens".
+                    if (is_hovered || now < MH_DOCK_EXPIRY_MS.load(Ordering::Relaxed))
+                        && !dock_fg_fs && !shell_focused
+                    {
+                        if let (Some((span_left, span_right)), Some((win_pos, win_size))) = (dock_span, dock_rect_val) {
+                            let bottom = win_pos.y + win_size.height as i32;
+                            let band = (140.0 * scale) as i32;
+                            if cursor.x >= span_left && cursor.x <= span_right && cursor.y >= bottom - band {
                                 is_click_interactive = true;
                             }
                         }
@@ -2961,7 +3009,13 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                         }
                         if at_top_edge || in_notch_hover {
                             is_notch_hovered = true;
-                            MH_TOPBAR_EXPIRY_MS.store(now + 500, Ordering::Relaxed);
+                            // Keep the reveal alive long enough for the panel to
+                            // animate in and the page to take the hover over. At
+                            // 500 ms a slow first paint (Windows 11's WebView2 on a
+                            // busy machine, or a cold start) let the window go
+                            // click-through before the pointer ever reached the
+                            // panel, so the notch opened, paused and slid away.
+                            MH_TOPBAR_EXPIRY_MS.store(now + 1500, Ordering::Relaxed);
                         }
 
                         let mut is_click_interactive = false;
@@ -2969,7 +3023,7 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                         let mut dbg_rect: Option<crate::types::IntRect> = None;
                         let main_rect_val = crate::state::main_window_rects().lock().ok().and_then(|m| m.get("main").copied());
 
-                        if let Some((win_pos, _)) = main_rect_val {
+                        if let Some((win_pos, win_size)) = main_rect_val {
                             if let Ok(region) = crate::state::notch_rects().try_lock() {
                                 if let Some(r) = region.get("main").copied() {
                                     let scale = main_win.scale_factor().unwrap_or(1.0);
@@ -3022,6 +3076,24 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                                         if over_box || (in_top_band && over_span) {
                                             is_click_interactive = true;
                                         }
+                                    }
+
+                                    // While the notch is hovered (or inside the grace
+                                    // window after the edge trigger) the whole window is
+                                    // the notch. The panel grows over a few frames and the
+                                    // reported rect lags it; requiring the cursor to be
+                                    // inside the old rect made the window click-through
+                                    // right when the panel appeared, so the hover never
+                                    // reached the page: the notch opened, paused, and slid
+                                    // away again. The grace is bounded and the hover flag
+                                    // clears as soon as the pointer leaves the panel.
+                                    if hover_active && !notch_fs
+                                        && cursor.x >= win_pos.x
+                                        && cursor.x <= win_pos.x + win_size.width as i32
+                                        && cursor.y >= win_pos.y
+                                        && cursor.y <= win_pos.y + win_size.height as i32
+                                    {
+                                        is_click_interactive = true;
                                     }
                                 }
                             }
@@ -3288,15 +3360,32 @@ fn hit_test_extra_dock_windows(app_handle: &AppHandle, cursor: windows::Win32::F
         }
 
         if at_bottom_edge && !fg_fs {
-            if let Some((span_left, span_right)) = dock_span {
-                let edge_pad = (60.0 * scale) as i32;
-                if cursor.x >= span_left - edge_pad && cursor.x <= span_right + edge_pad {
+            match dock_span {
+                Some((span_left, span_right)) => {
+                    let edge_pad = (60.0 * scale) as i32;
+                    if cursor.x >= span_left - edge_pad && cursor.x <= span_right + edge_pad {
+                        is_click_interactive = true;
+                    }
+                }
+                None => is_click_interactive = true,
+            }
+        }
+
+        // Same as the primary dock: a pill that is already open must stay
+        // clickable while the reported rect catches up with the animation. The
+        // pill is pinned to the bottom of its window, so claim the bottom strip
+        // of the window within the pill's span.
+        let expiry = crate::state::get_i64(crate::state::dock_extra_expiry_ms(), &label, 0);
+        if (is_hovered || now < expiry) && !fg_fs {
+            if let (Some((span_left, span_right)), Some((win_pos, win_size))) = (dock_span, dock_rect_val) {
+                let bottom = win_pos.y + win_size.height as i32;
+                let band = (140.0 * scale) as i32;
+                if cursor.x >= span_left && cursor.x <= span_right && cursor.y >= bottom - band {
                     is_click_interactive = true;
                 }
             }
         }
 
-        let expiry = crate::state::get_i64(crate::state::dock_extra_expiry_ms(), &label, 0);
         let final_dock_hover = is_hovered || now < expiry;
         let prev_hover = crate::state::get_i32(crate::state::dock_extra_last_edge_hover(), &label, -1);
         let new_hover = if final_dock_hover { 1 } else { 0 };
@@ -3365,12 +3454,13 @@ fn hit_test_extra_notch_windows(app_handle: &AppHandle, cursor: windows::Win32::
         }
         if at_top_edge || in_notch_hover {
             is_notch_hovered = true;
-            crate::state::set_i64(crate::state::notch_extra_expiry_ms(), &label, now + 500);
+            // Same 1.5 s reveal grace as the primary notch.
+            crate::state::set_i64(crate::state::notch_extra_expiry_ms(), &label, now + 1500);
         }
 
         let mut is_click_interactive = false;
         let main_rect_val = crate::state::main_window_rects().lock().ok().and_then(|m| m.get(&label).copied());
-        if let Some((win_pos, _)) = main_rect_val {
+        if let Some((win_pos, win_size)) = main_rect_val {
             if let Some(r) = crate::state::notch_rects().lock().ok().and_then(|m| m.get(&label).copied()) {
                 let pad_x = (20.0 * scale) as i32;
                 let pad_y_bottom = (5.0 * scale) as i32;
@@ -3404,6 +3494,19 @@ fn hit_test_extra_notch_windows(app_handle: &AppHandle, cursor: windows::Win32::
                     if over_box || (in_top_band && over_span) {
                         is_click_interactive = true;
                     }
+                }
+
+                // Same full-window claim as the primary notch: while the panel is
+                // hovered or inside the reveal grace, the rect may still be the
+                // collapsed one and the window would be click-through right when
+                // the open panel appears.
+                if hover_active && !notch_fs
+                    && cursor.x >= win_pos.x
+                    && cursor.x <= win_pos.x + win_size.width as i32
+                    && cursor.y >= win_pos.y
+                    && cursor.y <= win_pos.y + win_size.height as i32
+                {
+                    is_click_interactive = true;
                 }
             }
         }
@@ -3957,7 +4060,7 @@ pub unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> B
                         None
                     };
                     let is_browser_pwa = is_browser_host
-                        && window_aumid.as_deref().map_or(false, crate::commands::is_browser_pwa_aumid);
+                        && window_aumid.as_deref().is_some_and(crate::commands::is_browser_pwa_aumid);
 
                     let final_name = if ((is_browser_host && (is_browser_pwa || window_aumid.is_none()))
                         || name == "ApplicationFrameHost"
@@ -4355,6 +4458,11 @@ unsafe extern "system" fn display_monitor_proc(
 
 /// When the dock first went missing while the native taskbar was hidden.
 static DOCK_HIDDEN_SINCE: AtomicI64 = AtomicI64::new(0);
+/// Last time the shell was caught painting the taskbar back over the dock.
+/// Re-hiding it is cheap but not free, and doing it every tick would fight the
+/// shell in a visible loop whenever the user keeps the pointer parked on the
+/// bottom edge.
+static TASKBAR_REHIDE_AT: AtomicI64 = AtomicI64::new(0);
 
 pub fn start_window_style_guard(app: AppHandle) {
     std::thread::spawn(move || loop {
@@ -4403,6 +4511,20 @@ pub fn start_window_style_guard(app: AppHandle) {
                         crate::state::set_i32(crate::state::dock_extra_last_ignore(), &label, -1);
                     }
                 }
+            }
+
+            // Windows 11 demotes always-on-top windows more eagerly than
+            // Windows 10: the shell, a notification or another topmost app can
+            // end up above the dock and notch. A surface that is painted but no
+            // longer topmost receives no clicks at all - WindowFromPoint
+            // resolves to the window above and the click never reaches the
+            // webview, which reads as "I click the dock and nothing happens".
+            // Re-stamping is activation-free and a no-op when already on top.
+            if win.is_visible().unwrap_or(false)
+                && !crate::game_boost::active()
+                && !CURRENT_FOREGROUND_FULLSCREEN.load(Ordering::Relaxed)
+            {
+                crate::utils::re_assert_topmost(hwnd);
             }
         }
         // A stale cache only heals on the next hit-test pass, and that pass only
@@ -4459,11 +4581,28 @@ pub fn start_window_style_guard(app: AppHandle) {
         // taskbar at all. If that lasts (a failed show, a crashed renderer, a
         // mode toggle that never completed), give the native taskbar back rather
         // than leave the desktop without one.
+        let dock_on_screen = app
+            .get_webview_window("dock")
+            .and_then(|w| w.is_visible().ok())
+            .unwrap_or(false);
+        if crate::state::NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
+            && dock_on_screen
+            && !crate::game_boost::active()
+            && !crate::utils::keep_taskbar_unhidden()
+            && !crate::utils::taskbar_is_hidden()
+            && now_ms().saturating_sub(TASKBAR_REHIDE_AT.load(Ordering::Relaxed)) > 3_000
+        {
+            // Windows 11 ignores SHAppBarMessage(ABM_SETSTATE), and its shell
+            // happily paints the taskbar back when the pointer touches the
+            // bottom edge - exactly where the dock's pill lives. The click then
+            // lands on the taskbar and the dock looks dead. As long as the dock
+            // is on screen the native taskbar has to stay gone.
+            crate::utils::set_taskbar_visibility(false, true);
+            TASKBAR_REHIDE_AT.store(now_ms(), Ordering::Relaxed);
+            crate::diagnostics::log("taskbar: shell brought the taskbar back over the dock, hid it again");
+        }
         if crate::state::NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed) {
-            let dock_visible = app
-                .get_webview_window("dock")
-                .and_then(|w| w.is_visible().ok())
-                .unwrap_or(false);
+            let dock_visible = dock_on_screen;
             if dock_visible || crate::game_boost::active() {
                 DOCK_HIDDEN_SINCE.store(0, Ordering::Relaxed);
             } else {

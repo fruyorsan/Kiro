@@ -110,8 +110,44 @@ pub async fn set_dock_dragging(dragging: bool) {
     crate::state::DOCK_IS_DRAGGING.store(dragging, Ordering::Relaxed);
 }
 
+/// The overlay windows are far bigger than what they draw: the dock window
+/// spans the screen and is ~600 CSS px tall while the pill is a ~54 px strip
+/// pinned to its bottom, and the notch window is a 900x525 sheet around a small
+/// panel. The webview reports which part of that sheet is real content; every
+/// other pixel must stay click-through.
+///
+/// That report is in CSS pixels and can be stale, scaled or plain wrong (while
+/// the dock slides in/out it lands outside the window). Clamp it to the window
+/// instead of trusting it: a rect outside the window can never receive a click
+/// anyway, and a bogus one used to leave the whole surface click-through, which
+/// is exactly "I click the dock and nothing happens".
+fn clamp_region(window: &Window, rect: IntRect) -> IntRect {
+    if rect.width <= 0 || rect.height <= 0 {
+        return rect;
+    }
+    let (Ok(size), scale) = (window.outer_size(), window.scale_factor().unwrap_or(1.0)) else {
+        return rect;
+    };
+    if scale <= 0.0 {
+        return rect;
+    }
+    let css_w = (size.width as f64 / scale).round() as i32;
+    let css_h = (size.height as f64 / scale).round() as i32;
+    let x0 = rect.x.clamp(0, css_w);
+    let y0 = rect.y.clamp(0, css_h);
+    let x1 = (rect.x + rect.width).clamp(0, css_w);
+    let y1 = (rect.y + rect.height).clamp(0, css_h);
+    if x1 <= x0 || y1 <= y0 {
+        // None of the reported content is inside the window (the pill slid out
+        // of view). An empty rect keeps the surface click-through on purpose.
+        return IntRect { x: rect.x, y: rect.y, width: 0, height: 0 };
+    }
+    IntRect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
+}
+
 #[tauri::command]
 pub async fn update_dock_rect(window: Window, rect: IntRect) {
+    let rect = clamp_region(&window, rect);
     if let Ok(mut m) = crate::state::dock_rects().lock() {
         m.insert(window.label().to_string(), rect);
     }
@@ -119,6 +155,7 @@ pub async fn update_dock_rect(window: Window, rect: IntRect) {
 
 #[tauri::command]
 pub async fn update_notch_rect(window: Window, rect: IntRect) {
+    let rect = clamp_region(&window, rect);
     if let Ok(mut m) = crate::state::notch_rects().lock() {
         m.insert(window.label().to_string(), rect);
     }
@@ -1382,7 +1419,7 @@ fn get_custom_icons_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
 }
 
 fn sanitize_filename(key: &str) -> String {
-    key.replace(|c: char| c == ':' || c == '\\' || c == '/' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|', "_")
+    key.replace([':', '\\', '/', '*', '?', '"', '<', '>', '|'], "_")
 }
 
 #[cfg(kiro_windows)]
@@ -1537,7 +1574,7 @@ fn package_logo_icon(install_dir: &std::path::Path) -> Option<String> {
 
     let mut found = Vec::new();
     collect(install_dir, 2, &mut found);
-    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.sort_by_key(|entry| std::cmp::Reverse(entry.0));
     found
         .into_iter()
         .take(6)
@@ -3077,7 +3114,7 @@ pub fn app_media_control(app_id: String, action: String) -> Result<(), String> {
         .GetSessions()
         .map_err(|e| e.to_string())?
         .into_iter()
-        .find(|s| s.SourceAppUserModelId().map(|id| id.to_string() == app_id).unwrap_or(false))
+        .find(|s| s.SourceAppUserModelId().map(|id| id == app_id).unwrap_or(false))
         .ok_or("No media session for that app")?;
 
     match action.as_str() {
@@ -3703,7 +3740,6 @@ pub async fn restart_kiro(handle: AppHandle) {
         for (_, w) in handle.webview_windows() {
             let _ = w.eval("window.location.reload()");
         }
-        return;
     }
     #[cfg(not(debug_assertions))]
     {
@@ -4610,7 +4646,7 @@ pub fn get_running_processes() -> Result<Vec<ProcessInfo>, String> {
         }
         let _ = CloseHandle(snapshot);
 
-        results.sort_by(|a, b| b.memory_kb.cmp(&a.memory_kb));
+        results.sort_by_key(|entry| std::cmp::Reverse(entry.memory_kb));
         Ok(results)
     }
 }
@@ -4882,7 +4918,7 @@ pub fn import_settings(app: AppHandle, settings: String) -> Result<(), String> {
         let _ = app.emit("settings-changed", serde_json::json!({ "key": key, "value": value }));
     }
 
-    if imported.get("kiro-scale").is_some() {
+    if imported.contains_key("kiro-scale") {
         re_register_appbars(&app, &imported);
     }
 
@@ -5147,7 +5183,7 @@ pub async fn shelf_thumbnail(path: String) -> Option<String> {
         // type; on Linux only real images have a preview.
         #[cfg(kiro_windows)]
         {
-            return decoded.or_else(|| shelf_shell_thumbnail(&path));
+            decoded.or_else(|| shelf_shell_thumbnail(&path))
         }
         #[cfg(not(kiro_windows))]
         {

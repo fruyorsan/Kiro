@@ -237,6 +237,39 @@ pub fn keep_taskbar_unhidden() -> bool {
 }
 
 #[cfg(kiro_windows)]
+/// Whether the native taskbar is really out of the way.
+///
+/// Used to notice the shell painting the taskbar back over the dock: on
+/// Windows 11 `SHAppBarMessage(ABM_SETSTATE)` is ignored and hovering the
+/// bottom edge can bring the taskbar back, which then sits exactly on top of
+/// the dock's pill and swallows every click meant for it.
+pub fn taskbar_is_hidden() -> bool {
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{FindWindowA, GetWindowRect, IsWindowVisible};
+        let Ok(tray) = FindWindowA(
+            windows::core::PCSTR(c"Shell_TrayWnd".as_ptr() as *const u8),
+            windows::core::PCSTR::null(),
+        ) else {
+            return true;
+        };
+        if !IsWindowVisible(tray).as_bool() {
+            return true;
+        }
+        let mut rect = windows::Win32::Foundation::RECT::default();
+        if GetWindowRect(tray, &mut rect).is_err() {
+            return true;
+        }
+        !rect_is_on_screen(&rect)
+    }
+}
+
+#[cfg(not(kiro_windows))]
+#[allow(dead_code)] // Windows-only caller; kept so call sites stay identical
+pub fn taskbar_is_hidden() -> bool {
+    true
+}
+
+#[cfg(kiro_windows)]
 pub fn set_taskbar_visibility(visible: bool, always_on_top: bool) {
     // Never touch the taskbar in a dev session that asked to keep it. Nothing is
     // hidden, so the shutdown path has nothing to undo and stays untouched.
@@ -673,12 +706,12 @@ pub fn re_assert_topmost(hwnd: HWND) {
 
 #[cfg(kiro_windows)]
 fn mostly_painted(pixels: &[u8]) -> bool {
-    pixels.chunks_exact(4).step_by(7).filter(|c| c[0] != 0 || c[1] != 0 || c[2] != 0).count() * 50 > pixels.len() / 28
+    pixels.as_chunks::<4>().0.iter().step_by(7).filter(|c| c[0] != 0 || c[1] != 0 || c[2] != 0).count() * 50 > pixels.len() / 28
 }
 
 #[cfg(kiro_windows)]
 fn encode_thumbnail(mut pixels: Vec<u8>, width: u32, height: u32, max_width: u32, max_height: u32) -> Option<String> {
-    for chunk in pixels.chunks_exact_mut(4) {
+    for chunk in pixels.as_chunks_mut::<4>().0 {
         chunk.swap(0, 2);
         chunk[3] = 255;
     }
@@ -754,7 +787,7 @@ pub fn capture_hwnd_to_base64(hwnd: HWND, max_width: u32, max_height: u32) -> Op
         let mut pixels = vec![0u8; (width * height * 4) as usize];
         let mut read_bits = |pixels: &mut Vec<u8>| {
             GetDIBits(hdc_mem, hbm_mem, 0, height as u32, Some(pixels.as_mut_ptr() as *mut _), &mut bmi, DIB_RGB_COLORS) != 0
-                && pixels.chunks_exact(4).step_by(7).filter(|c| c[0] != 0 || c[1] != 0 || c[2] != 0).count() * 50 > pixels.len() / 28
+                && pixels.as_chunks::<4>().0.iter().step_by(7).filter(|c| c[0] != 0 || c[1] != 0 || c[2] != 0).count() * 50 > pixels.len() / 28
         };
 
         let mut captured = PrintWindow(hwnd, hdc_mem, 2) != 0 && read_bits(&mut pixels);
@@ -770,7 +803,7 @@ pub fn capture_hwnd_to_base64(hwnd: HWND, max_width: u32, max_height: u32) -> Op
 
         let mut result = None;
         if captured {
-            for chunk in pixels.chunks_exact_mut(4) {
+            for chunk in pixels.as_chunks_mut::<4>().0 {
                 chunk.swap(0, 2);
                 chunk[3] = 255;
             }

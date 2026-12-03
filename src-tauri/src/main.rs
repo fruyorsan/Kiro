@@ -440,7 +440,7 @@ fn main() {
             setup_audio_visualization(app.handle().clone());
             setup_settings_watcher(app.handle().clone());
             memory_saver::start_reclaim_worker(app.handle().clone());
-            perf::init(&app.handle());
+            perf::init(app.handle());
 
             // Listen for second-instance signal to open settings
             #[cfg(kiro_windows)]

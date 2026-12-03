@@ -51,7 +51,7 @@ import {
   HardDrive,
   ArrowUpDown,
 } from "lucide-react";
-import { setVisibleInterval } from "./hooks/visibleInterval";
+import { setVisibleInterval, setRegionInterval } from "./hooks/visibleInterval";
 
 const AI_PROVIDERS = ["claude", "openai", "gemini", "openrouter", "groq", "deepseek", "mistral", "freebuff"] as const;
 
@@ -363,11 +363,11 @@ function GreenDownArrowIcon() {
 }
 
 export const Visualizer = memo(function Visualizer({ isPlaying, bars = 5, height = 20 }: { isPlaying: boolean; bars?: number; height?: number }) {
-  const [audioData, setAudioData] = useState<number[]>(new Array(bars).fill(0.18));
+  const [audioData, setAudioData] = useState<number[]>(() => Array.from({ length: bars }, () => 0.18));
 
   useEffect(() => {
     if (!isPlaying) {
-      setAudioData(new Array(bars).fill(0.18));
+      setAudioData(Array.from({ length: bars }, () => 0.18));
       return;
     }
 
@@ -1222,7 +1222,7 @@ function App() {
     const observer = new ResizeObserver(updateRect);
     if (kiroRef.current) observer.observe(kiroRef.current);
 
-    const poll = setVisibleInterval(updateRect, 500);
+    const poll = setRegionInterval(updateRect, 500);
 
     return () => {
       window.removeEventListener('resize', updateRect);
@@ -1258,7 +1258,7 @@ function App() {
             setTimeout(() => setStartupAnimating(false), 1500);
             return true;
           }
-        } catch (e) { }
+        } catch { }
         return false;
       };
 
@@ -2069,7 +2069,7 @@ function App() {
           battery.removeEventListener("chargingtimechange", updateBattery);
           battery.removeEventListener("dischargingtimechange", updateBattery);
         };
-      } catch (e) {
+      } catch {
         // Battery API not supported
       }
     };

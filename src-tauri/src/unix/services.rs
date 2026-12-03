@@ -697,7 +697,7 @@ pub fn trigger_app_scan() {
             }
         }
 
-        apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        apps.sort_by_key(|a| a.name.to_lowercase());
         if let Some(cache) = INSTALLED_APPS_CACHE.get() {
             if let Ok(mut lock) = cache.lock() {
                 *lock = apps;

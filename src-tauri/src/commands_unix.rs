@@ -566,7 +566,7 @@ fn active_windows() -> Vec<AppInfo> {
             args: None,
         });
     }
-    groups.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    groups.sort_by_key(|a| a.name.to_lowercase());
     groups
 }
 
@@ -874,9 +874,9 @@ pub async fn set_wifi_state(enabled: bool) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn get_bluetooth_state() -> Result<bool, String> {
-    run("bluetoothctl", &["show"])
+    Ok(run("bluetoothctl", &["show"])
         .map(|out| out.lines().any(|l| l.trim() == "Powered: yes"))
-        .or_else(|_| Ok(false))
+        .unwrap_or(false))
 }
 
 #[tauri::command]
@@ -1014,7 +1014,7 @@ pub fn get_running_processes() -> Result<Vec<ProcessInfo>, String> {
             .map(|p| p.to_string_lossy().to_string());
         processes.push(ProcessInfo { pid, name, exe_path, memory_kb });
     }
-    processes.sort_by(|a, b| b.memory_kb.cmp(&a.memory_kb));
+    processes.sort_by_key(|entry| std::cmp::Reverse(entry.memory_kb));
     Ok(processes)
 }
 

@@ -13,7 +13,7 @@ import { openSettingsAt } from './settingsNav';
 import { useSettingsSync } from './hooks/useSettingsSync';
 import { useT } from './i18n';
 import { PlayIcon, PauseIcon, SkipBackIcon, SkipForwardIcon } from './icons';
-import { setVisibleInterval } from "./hooks/visibleInterval";
+import { setVisibleInterval, setRegionInterval } from "./hooks/visibleInterval";
 import { appAttention } from "./attention";
 import { DockSearch, loadInstalledApps } from "./components/DockSearch";
 import { useKiroLogo } from "./kiroLogo";
@@ -523,7 +523,7 @@ const Dock = memo(function Dock() {
           );
           return true;
         }
-      } catch (_) {}
+      } catch {}
       return false;
     };
 
@@ -592,7 +592,7 @@ const Dock = memo(function Dock() {
     // on the visible pill but outside the last reported rect, so the click went
     // through to the desktop. The invoke only fires when the rect actually
     // changes, so this is cheap.
-    const poll = setVisibleInterval(updateRect, 120);
+    const poll = setRegionInterval(updateRect, 120);
 
     return () => {
       window.removeEventListener('resize', updateRect);
@@ -685,7 +685,7 @@ const Dock = memo(function Dock() {
       try {
         const icons = await invoke<Record<string, string>>('get_custom_icons');
         setCustomIcons(icons);
-      } catch (_) {}
+      } catch {}
     };
     init();
 

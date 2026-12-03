@@ -184,9 +184,9 @@ fn os_version() -> String {
 fn gpu_names() -> String {
     #[cfg(kiro_windows)]
     {
-        return run_hidden("powershell", &["-NoProfile", "-Command", "(Get-CimInstance Win32_VideoController).Name -join ', '"])
+        run_hidden("powershell", &["-NoProfile", "-Command", "(Get-CimInstance Win32_VideoController).Name -join ', '"])
             .map(|s| s.trim().to_string())
-            .unwrap_or_default();
+            .unwrap_or_default()
     }
 
     // `lspci` is part of pciutils, which every desktop install pulls in; when it

@@ -288,11 +288,12 @@ async fn install_inner(app: &AppHandle) -> Result<(), String> {
             move |chunk_len, total| {
                 let current = downloaded_cb.fetch_add(chunk_len as u64, Ordering::Relaxed) + chunk_len as u64;
                 if let Some(total) = total {
-                    if total > 0 {
-                        let progress = (current.saturating_mul(100) / total) as u32;
+                    // `checked_div` keeps a zero total from panicking; a zero
+                    // total just means the server did not send a length.
+                    if let Some(progress) = current.saturating_mul(100).checked_div(total) {
                         let _ = progress_handle.emit(
                             "auto-update-status",
-                            serde_json::json!({ "status": "downloading", "progress": progress }),
+                            serde_json::json!({ "status": "downloading", "progress": progress as u32 }),
                         );
                     }
                 }

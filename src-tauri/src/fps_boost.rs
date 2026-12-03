@@ -1053,7 +1053,7 @@ pub fn fps_boost_profiles(app: AppHandle) -> Vec<ProfileInfo> {
             seen: p.seen,
         })
         .collect();
-    profiles.sort_by(|a, b| b.seen.cmp(&a.seen));
+    profiles.sort_by_key(|entry| std::cmp::Reverse(entry.seen));
     profiles
 }
 
@@ -1163,7 +1163,7 @@ pub fn fps_boost_set_system_tweaks(app: AppHandle, enabled: bool) -> Result<bool
         for (name, root, key, value, _) in &targets {
             backup
                 .values
-                .push((name.to_string(), reg_get_u32(*root, *key, *value)));
+                .push((name.to_string(), reg_get_u32(*root, key, value)));
         }
         // Write the undo data before the first registry write. If a write then
         // fails, the previous values are already on disk and the rollback below
