@@ -2406,6 +2406,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "chrono-tz",
+ "gtk",
  "image",
  "keyring",
  "minisign-verify",

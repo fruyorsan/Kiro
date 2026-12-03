@@ -7,6 +7,9 @@ mod utils;
 mod capture;
 #[cfg_attr(not(kiro_windows), path = "unix/services.rs")]
 mod services;
+#[cfg(target_os = "linux")]
+#[path = "unix/input_shape.rs"]
+mod input_shape;
 mod commands;
 #[cfg(not(kiro_windows))]
 mod commands_unix;
@@ -388,7 +391,7 @@ fn main() {
             }
             #[cfg(not(kiro_windows))]
             {
-                crate::services::watch_notch_click_through(app.handle().clone());
+                crate::services::watch_window_input(app.handle().clone());
                 crate::services::watch_startup_visibility(app.handle().clone());
             }
 

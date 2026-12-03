@@ -116,6 +116,10 @@ keyring = { version = "3", features = ["windows-native"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3", features = ["linux-native-sync-persistent"] }
+# Already in the tree through Tauri; used directly to set the notch/dock input
+# region (see `src/unix/input_shape.rs`), which is what makes those windows
+# click-through only where their visible UI actually is.
+gtk = "0.18"
 # XInitThreads has to be called before GTK opens the display: Kiro queries
 # monitors and the pointer from worker threads, and Xlib aborts the process if
 # two threads share the connection without it.

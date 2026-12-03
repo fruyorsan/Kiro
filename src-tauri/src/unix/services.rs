@@ -34,6 +34,17 @@ use crate::state::*;
 use crate::types::{AppInfo, MediaInfo, SystemCommand, WindowKind};
 use crate::utils::{get_kiro_scale, get_setting_str};
 
+#[cfg(target_os = "linux")]
+use crate::input_shape::apply_input_shape;
+
+/// Type-checking builds of the Linux paths on a Windows host (`KIRO_FORCE_UNIX=1`)
+/// have no GTK, so there is no input region to set.
+#[cfg(not(target_os = "linux"))]
+fn apply_input_shape(_win: &tauri::WebviewWindow, _rects: &[(i32, i32, i32, i32)]) -> bool {
+    false
+}
+
+
 // ---------------------------------------------------------------------------
 // State the Windows module exposes and the shared code reads
 // ---------------------------------------------------------------------------
@@ -144,63 +155,51 @@ pub fn sync_overlays(app: &AppHandle) {
     }
 }
 
-/// Linux input handling for the notch windows.
+/// Linux input handling for the notch and dock windows.
 ///
-/// The notch window is deliberately much larger than the pill so the panel can
-/// expand inside it without moving the window. Windows hit-tests only the notch
-/// rectangle, but Linux can only make a window take every event or none. The
-/// window therefore starts opaque (so the notch is usable even before the
-/// frontend reports its rectangle) and the watcher below keeps it click-through
-/// everywhere except while the pointer is inside that rectangle: clicks in the
-/// transparent part of the box reach whatever is underneath, and the webview
-/// still sees the hover and the click that opens the panel.
+/// Both windows are much larger than the surface they paint: the notch is
+/// 1920x420 so the panel can expand in place, and the dock is 1920x600 so its
+/// menus and previews have room. Windows hit-tests the reported rectangle on
+/// every cursor move; on Linux the equivalent is the window's *input region*,
+/// which the compositor honours with no pointer polling and no delay, on X11 and
+/// Wayland alike. Everything outside the reported rectangle then reaches
+/// whatever is underneath instead of being swallowed by an invisible window.
 ///
-/// Every request has to wait until the window is on screen: tao's
-/// `set_ignore_cursor_events(true)` unwraps the window's `GdkWindow`, and a
-/// panic in the GTK main loop aborts the process. That is why this cannot be
-/// done from `setup`. Wayland does not report a global pointer position; there
-/// the watcher leaves the window alone rather than leaving it unclickable.
-pub fn watch_notch_click_through(app: AppHandle) {
+/// This replaced a whole-window `set_ignore_cursor_events` toggle driven by an
+/// 80 ms cursor poll. That poll cannot work on Wayland (no global pointer), so
+/// the notch kept taking every click in its 1920x420 box, and the dock never had
+/// any click-through at all, leaving the bottom 600 px of the screen dead.
+///
+/// GTK may only be touched on its own thread and the shape can only be applied
+/// once the GdkWindow exists, so the watcher waits for the window to be on
+/// screen and retries until [`crate::input_shape::apply_input_shape`] accepts it.
+pub fn watch_window_input(app: AppHandle) {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
-    // Fast enough that the notch reacts to the pointer immediately, and a
-    // handful of misses before becoming click-through again so that moving
-    // from the pill into the expanding panel does not fall through the gap
-    // between two rectangle reports.
-    const TICK: Duration = Duration::from_millis(80);
+    // Rectangle reports arrive at animation frame rate; a slower tick is enough
+    // because unchanged regions are not pushed to the compositor again.
+    const TICK: Duration = Duration::from_millis(100);
+    const MARGIN: f64 = 8.0;
+    /// Full-width strip at the very bottom of the dock window. The dock reveals
+    /// itself when the pointer reaches the bottom edge, so that strip has to stay
+    /// interactive even while the bar is retracted.
+    const DOCK_EDGE: f64 = 10.0;
+    /// Ticks the pointer has to be outside the notch before the whole window
+    /// becomes click-through (same grace as the old whole-window toggle).
     const MISSES_BEFORE_IGNORE: u8 = 4;
-    const MARGIN: i32 = 8;
 
     #[derive(Default)]
     struct Track {
-        // Set after the first tick that saw the window on screen; shaping it in
-        // that very tick races the compositor, which may not have realised the
-        // widget yet.
-        seen: bool,
-        misses: u8,
-        applied: Option<bool>,
+        /// Set while the window is on screen. A remapped GdkWindow loses its
+        /// input region, so the shape has to be reapplied after every hide/show.
+        visible: bool,
+        applied: Option<u64>,
         logged: bool,
-        note: &'static str,
-    }
-
-    // Progress markers in `KIRO_WINDOW_DEBUG`, so a headless run can tell
-    // "window never shown" from "shown but no rectangle yet".
-    fn note(track: &mut Track, key: &'static str) {
-        if track.note == key {
-            return;
-        }
-        track.note = key;
-        if let Ok(path) = std::env::var("KIRO_WINDOW_DEBUG") {
-            use std::io::Write;
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(path)
-            {
-                let _ = writeln!(f, "notch: {key}");
-            }
-        }
+        /// Consecutive ticks the pointer was outside the notch. X11 is the only
+        /// backend with a global pointer, so the notch needs this to tell
+        /// "pointer is elsewhere" from "the window never got a pointer report".
+        misses: u8,
     }
 
     let tracks: Arc<Mutex<HashMap<String, Track>>> = Arc::new(Mutex::new(HashMap::new()));
@@ -209,7 +208,9 @@ pub fn watch_notch_click_through(app: AppHandle) {
         std::thread::sleep(TICK);
 
         for (label, win) in app.webview_windows() {
-            if !is_notch_label(&label) {
+            let is_notch = is_notch_label(&label);
+            let is_dock = is_dock_label(&label);
+            if !(is_notch || is_dock) {
                 continue;
             }
             let tracks = tracks.clone();
@@ -224,74 +225,138 @@ pub fn watch_notch_click_through(app: AppHandle) {
                 let track = tracks.entry(label.clone()).or_default();
 
                 if !visible {
-                    note(track, "hidden");
-                    track.seen = false;
-                    track.misses = 0;
+                    track.visible = false;
                     track.applied = None;
                     return;
                 }
-                if !track.seen {
-                    track.seen = true;
-                    note(track, "on screen");
+                if !track.visible {
+                    track.visible = true;
+                    track.applied = None;
+                }
+
+                let scale = w.scale_factor().unwrap_or(1.0);
+                let px = |v: f64| (v * scale).round() as i32;
+                let mut shape: Vec<(i32, i32, i32, i32)> = Vec::new();
+                let mut ready = false;
+
+                if is_notch {
+                    let hidden = notch_hidden()
+                        .lock()
+                        .ok()
+                        .and_then(|m| m.get(&label).copied())
+                        .unwrap_or(false);
+                    if let Some(r) =
+                        notch_rects().lock().ok().and_then(|m| m.get(&label).copied())
+                    {
+                        // Until the notch reports its rectangle the window keeps
+                        // its default (fully interactive) behaviour, so a slow
+                        // frontend never makes the notch unclickable.
+                        ready = true;
+                        let margin = px(MARGIN);
+                        let box_rect = (
+                            px(r.x as f64) - margin,
+                            px(r.y as f64) - margin,
+                            px(r.width as f64) + 2 * margin,
+                            px(r.height as f64) + 2 * margin,
+                        );
+
+                        // X11 exposes the global pointer; Wayland does not. With a
+                        // pointer we can mirror the old hide-on-leave behaviour and
+                        // keep the edge-reveal working; without one the notch simply
+                        // stays interactive inside its own rectangle, which is the
+                        // best that can be done and still lets the rest of the
+                        // oversized window pass clicks through.
+                        let hide = match w.cursor_position() {
+                            Ok(cursor) => {
+                                let over = !hidden
+                                    && cursor.x >= box_rect.0 as f64
+                                    && cursor.x <= (box_rect.0 + box_rect.2) as f64
+                                    && cursor.y >= box_rect.1 as f64
+                                    && cursor.y <= (box_rect.1 + box_rect.3) as f64;
+                                if over {
+                                    track.misses = 0;
+                                } else {
+                                    track.misses = track.misses.saturating_add(1);
+                                }
+                                // A few misses of grace so moving from the pill into
+                                // the expanding panel does not fall through the gap
+                                // between two rectangle reports.
+                                !over && track.misses >= MISSES_BEFORE_IGNORE
+                            }
+                            Err(_) => hidden,
+                        };
+
+                        if !hide {
+                            shape.push(box_rect);
+                        }
+                    }
+                } else if let Some(r) =
+                    dock_rects().lock().ok().and_then(|m| m.get(&label).copied())
+                {
+                    ready = true;
+                    let pad_x = px(5.0);
+                    let pad_top = px(8.0);
+                    let pad_bottom = px(5.0);
+                    shape.push((
+                        px(r.x as f64) - pad_x,
+                        px(r.y as f64) - pad_top,
+                        px(r.width as f64) + 2 * pad_x,
+                        px(r.height as f64) + pad_top + pad_bottom,
+                    ));
+
+                    // Context menus are painted above the bar inside the same
+                    // window; without their rectangle they could not be clicked.
+                    if MENU_IS_OPEN.load(Ordering::Relaxed) {
+                        if let Some(m) = MENU_RECT.lock().ok().and_then(|m| *m) {
+                            let pad = px(5.0);
+                            shape.push((
+                                px(m.x as f64) - pad,
+                                px(m.y as f64) - pad,
+                                px(m.width as f64) + 2 * pad,
+                                px(m.height as f64) + 2 * pad,
+                            ));
+                        }
+                    }
+
+                    if let Ok(size) = w.inner_size() {
+                        let strip = px(DOCK_EDGE);
+                        shape.push((
+                            0,
+                            size.height as i32 - strip,
+                            size.width as i32,
+                            strip,
+                        ));
+                    }
+                }
+
+                if !ready {
                     return;
                 }
 
-                let Some(rect) =
-                    notch_rects().lock().ok().and_then(|m| m.get(&label).copied())
-                else {
-                    note(track, "waiting for rectangle");
+                // Cheap change detection: hash the rectangles so an unchanged
+                // region is not pushed to the compositor ten times a second.
+                let key = shape.iter().fold(1469598103934665603u64, |h, r| {
+                    let mut h = h;
+                    for v in [r.0, r.1, r.2, r.3] {
+                        h = (h ^ v as u64).wrapping_mul(1099511628211);
+                    }
+                    h
+                });
+                if track.applied == Some(key) {
                     return;
-                };
-                let Some((pos, _)) = main_window_rects()
-                    .lock()
-                    .ok()
-                    .and_then(|m| m.get(&label).copied())
-                else {
-                    note(track, "waiting for window position");
-                    return;
-                };
-                // Without a global pointer (Wayland) the window keeps its
-                // default, opaque behaviour instead of becoming unclickable.
-                let Ok(cursor) = w.cursor_position() else {
-                    note(track, "no global pointer");
-                    return;
-                };
-
-                let hidden = notch_hidden()
-                    .lock()
-                    .ok()
-                    .and_then(|m| m.get(&label).copied())
-                    .unwrap_or(false);
-                let over = !hidden && {
-                    let scale = w.scale_factor().unwrap_or(1.0);
-                    let margin = (MARGIN as f64 * scale) as i32;
-                    let left = pos.x + (rect.x as f64 * scale) as i32 - margin;
-                    let right = left + (rect.width as f64 * scale) as i32 + 2 * margin;
-                    let top = pos.y - margin;
-                    let bottom = top + (rect.height as f64 * scale) as i32 + 2 * margin;
-                    cursor.x >= left as f64
-                        && cursor.x <= right as f64
-                        && cursor.y >= top as f64
-                        && cursor.y <= bottom as f64
-                };
-
-                if over {
-                    track.misses = 0;
-                } else {
-                    track.misses = track.misses.saturating_add(1);
                 }
-                let ignore = !over && track.misses >= MISSES_BEFORE_IGNORE;
 
-                if track.applied != Some(ignore) {
-                    let shaped = w.set_ignore_cursor_events(ignore).is_ok();
-                    if shaped && !track.logged {
+                if apply_input_shape(&w, &shape) {
+                    track.applied = Some(key);
+                    if !track.logged {
                         track.logged = true;
                         crate::diagnostics::log(&format!(
-                            "notch click-through active for {label} (ignore={ignore})"
+                            "click-through input region applied for {label} ({} rects)",
+                            shape.len()
                         ));
                         // Same file the smoke test reads: seeing this line means
-                        // the notch window was shown, the frontend reported its
-                        // rectangle, and the input shape was applied without
+                        // the window was shown, the frontend reported its
+                        // rectangle, and the input region was accepted without
                         // taking the GTK loop down.
                         if let Ok(path) = std::env::var("KIRO_WINDOW_DEBUG") {
                             use std::io::Write;
@@ -300,12 +365,14 @@ pub fn watch_notch_click_through(app: AppHandle) {
                                 .append(true)
                                 .open(path)
                             {
-                                let _ =
-                                    writeln!(f, "notch: click-through ignore={ignore} for {label}");
+                                let _ = writeln!(
+                                    f,
+                                    "notch: click-through for {label} ({} rects)",
+                                    shape.len()
+                                );
                             }
                         }
                     }
-                    track.applied = Some(ignore);
                 }
             });
         }
