@@ -12,7 +12,7 @@ import {
   touchClump,
   type ClumpSpec,
 } from "./clumpSim";
-import { entitlementHasTheme, useEntitlements } from "../store/entitlements";
+import { DEV_UNLOCK, entitlementHasTheme, useEntitlements } from "../store/entitlements";
 import { isPremiumTheme } from "../store/catalog";
 import { renderThemePetSvg } from "./petArt";
 import "../season.css";
@@ -1963,10 +1963,13 @@ export function SeasonLayer({
   // Every pet is part of the "Kiro Pets" pack (or the Lifetime bundle), except
   // the pet a premium theme comes with: buying Venom has to give you the spider
   // while Venom is painted, or the store would be selling something it never
-  // delivers. A preview unlocks any pet for 2 minutes without the pack.
+  // delivers. A preview unlocks any pet for 30 seconds without the pack.
   const themeOwnsPet =
     isPremiumTheme(season) && entitlementHasTheme(entitlements, season);
-  const petUnlocked = petPreview !== null || (petOverride ?? (entitlements.pets || themeOwnsPet));
+  // A dev build holds no licence, so every pet would be invisible and could not
+  // be checked on the real surface. Release builds drop this branch.
+  const petUnlocked =
+    DEV_UNLOCK || petPreview !== null || (petOverride ?? (entitlements.pets || themeOwnsPet));
   // The snowman is the paid pet of the free snow theme: rolling snow and
   // shaking a ball off the edge is free for everyone, but stacking the ball into
   // a snowman needs the pets pack (or the lifetime bundle). The store preview

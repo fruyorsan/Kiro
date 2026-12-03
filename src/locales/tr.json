@@ -460,9 +460,9 @@
   "store.pets.included": "Kendi peti dahil",
   "store.card.locked": "PRO",
   "store.preview.button": "Dene",
-  "store.preview.used": "Denendi",
+  "store.preview.used": "Dene",
   "store.preview.running": "{name} şu an masaüstünde",
-  "store.preview.hint": "Hiçbir şey açılmıyor: tema iki dakika görünür, sonra kendi kendine geri alınır.",
+  "store.preview.hint": "Hiçbir şey açılmıyor: tema 30 saniye görünür, sonra kendi kendine geri alınır. İstediğin kadar tekrar deneyebilirsin.",
   "store.preview.stop": "Önizlemeyi bitir",
   "store.locked.hint": "Bu tema premium sette.",
   "store.locked.open": "Mağazayı aç",
@@ -886,5 +886,13 @@
   "general.lowFx": "Hafif görünüm",
   "general.lowFx.desc": "Mevsim efektleri, albüm parıltısı ve duvar kağıdı camı kapanır. Zayıf ekran kartlarında çentik daha akıcı açılır.",
   "store.hero.perk4": "Kiro Boost+ dahil (GPU profili, Game DVR kapalı, yüksek öncelik)",
-  "store.price.regional": "bölgesel"
+  "store.price.regional": "bölgesel",
+  "store.product.wave": "Büyük Dalga",
+  "store.product.wave.desc": "Hokusai dalgaları, köpük ve derin mavi cam.",
+  "store.product.marble": "Mermer Sarmaşık",
+  "store.product.marble.desc": "Mermer damarları ve dock üzerinde biriken yapraklar.",
+  "store.product.rdr": "RDR Vahşi Batı",
+  "store.product.rdr.desc": "Toz, kuru ot ve gün batımı toprağı.",
+  "store.product.minecraft": "Minecraft Fener",
+  "store.product.minecraft.desc": "Toprak ve çim kenar, sallanan fenerler ve kıvılcımlar."
 }

@@ -101,34 +101,12 @@ export function setSeasonTheme(value: string) {
  */
 export const SEASON_PREVIEW_SETTING = "kiro-season-preview";
 
-/** Longest a preview may run, whatever the caller asks for. */
-export const SEASON_PREVIEW_MAX_MS = 2 * 60 * 1000;
-
-// One preview per theme, ever — once used, the button stays disabled.
-const SEASON_PREVIEW_USED_KEY = "kiro-season-preview-used";
-
-export function hasUsedPreview(theme: SeasonEffect): boolean {
-  try {
-    const raw = localStorage.getItem(SEASON_PREVIEW_USED_KEY);
-    if (!raw) return false;
-    const list = JSON.parse(raw);
-    return Array.isArray(list) && list.includes(theme);
-  } catch {
-    return false;
-  }
-}
-
-export function markPreviewUsed(theme: SeasonEffect) {
-  try {
-    const raw = localStorage.getItem(SEASON_PREVIEW_USED_KEY);
-    const list = raw ? JSON.parse(raw) : [];
-    const next = Array.isArray(list) ? list : [];
-    if (!next.includes(theme)) next.push(theme);
-    localStorage.setItem(SEASON_PREVIEW_USED_KEY, JSON.stringify(next));
-  } catch {
-    /* ignore */
-  }
-}
+/**
+ * Longest a preview may run, whatever the caller asks for. Previews can be
+ * started as often as the user likes, so the length is what protects the store:
+ * 30 seconds, everywhere (store, launch, pet).
+ */
+export const SEASON_PREVIEW_MAX_MS = 30 * 1000;
 
 export interface SeasonPreview {
   theme: SeasonEffect;
@@ -170,15 +148,13 @@ export function readSeasonPreview(now = Date.now()): SeasonPreview | null {
  */
 export function startSeasonPreview(
   theme: SeasonEffect,
-  ms = SEASON_PREVIEW_MAX_MS,
-  options: { markUsed?: boolean } = {}
+  ms = SEASON_PREVIEW_MAX_MS
 ) {
   const startedAt = Date.now();
-  const until = startedAt + Math.max(15_000, Math.min(ms, SEASON_PREVIEW_MAX_MS));
+  const until = startedAt + Math.max(5_000, Math.min(ms, SEASON_PREVIEW_MAX_MS));
   const payload: SeasonPreview = { theme, until, startedAt };
   const value = JSON.stringify(payload);
   localStorage.setItem(SEASON_PREVIEW_SETTING, value);
-  if (options.markUsed !== false) markPreviewUsed(theme);
   window.dispatchEvent(new CustomEvent("kiro-season-preview", { detail: payload }));
   void invoke("save_setting", { key: SEASON_PREVIEW_SETTING, value }).catch(() => {});
 }
@@ -239,15 +215,15 @@ export function startPetPreview(pet: SeasonEffect, ms = SEASON_PREVIEW_MAX_MS) {
 }
 
 /**
- * A one-minute taste of a paid theme and its pet, on every launch.
+ * A 30-second taste of a paid theme and its pet, on every launch.
  *
  * Started by the main window right after boot. The choice rotates by launch
  * among the themes this user does not own, so the shop is discovered instead of
  * pushed. It is a preview, not a gift: it runs once per launch, expires on its
- * own, never writes the theme/pet settings, and does not consume the store's
- * "try once" allowance.
+ * own, never writes the theme/pet settings, and does not touch the store's
+ * repeatable 30-second preview buttons.
  */
-export const LAUNCH_PREVIEW_MS = 60 * 1000;
+export const LAUNCH_PREVIEW_MS = 30 * 1000;
 const LAUNCH_PREVIEW_KEY = "kiro-launch-preview";
 
 export function startLaunchPreview(attempt = 0) {
@@ -277,7 +253,7 @@ export function startLaunchPreview(attempt = 0) {
     (at.getFullYear() * 372 + at.getMonth() * 31 + at.getDate() + Math.floor(Math.random() * pool.length)) %
     pool.length;
   const theme = pool[index];
-  startSeasonPreview(theme, LAUNCH_PREVIEW_MS, { markUsed: false });
+  startSeasonPreview(theme, LAUNCH_PREVIEW_MS);
   startPetPreview(theme, LAUNCH_PREVIEW_MS);
 }
 

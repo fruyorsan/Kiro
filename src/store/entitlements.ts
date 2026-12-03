@@ -208,7 +208,7 @@ export function areLicensesLoaded(): boolean {
  * to check on the real surface. Release builds never see this: Vite replaces
  * `import.meta.env.DEV` with `false`, so the branch is dropped at build time.
  */
-const DEV_UNLOCK = import.meta.env.DEV;
+export const DEV_UNLOCK = import.meta.env.DEV;
 
 export function entitlementHasTheme(
   entitlements: Entitlements,

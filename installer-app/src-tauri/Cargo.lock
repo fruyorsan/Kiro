@@ -1693,7 +1693,7 @@ dependencies = [
 
 [[package]]
 name = "kiro-installer"
-version = "1.10.11"
+version = "1.10.12"
 dependencies = [
  "serde",
  "serde_json",

@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Check, Crown, Eye, KeyRound, PawPrint, RefreshCw, Skull, Square, Trash2, Waves, Wine } from "lucide-react";
+import { Boxes, Check, Crown, Eye, Gem, KeyRound, PawPrint, RefreshCw, Skull, Square, Sunset, Trash2, Waves, Wine } from "lucide-react";
 import { useT } from "../i18n";
 import {
   SEASON_PREVIEW_MAX_MS,
   SEASON_SETTING,
-  hasUsedPreview,
   readSeasonPreview,
   setSeasonTheme,
   startSeasonPreview,
@@ -42,6 +41,9 @@ const REFRESH_AFTER_MS = 12 * 60 * 60 * 1000;
 function ThemeIcon({ theme }: { theme: SeasonEffect }) {
   if (theme === "venom") return <Skull size={19} strokeWidth={1.7} />;
   if (theme === "bordeaux") return <Wine size={19} strokeWidth={1.7} />;
+  if (theme === "marble") return <Gem size={19} strokeWidth={1.7} />;
+  if (theme === "rdr") return <Sunset size={19} strokeWidth={1.7} />;
+  if (theme === "minecraft") return <Boxes size={19} strokeWidth={1.7} />;
   return <Waves size={19} strokeWidth={1.7} />;
 }
 
@@ -398,12 +400,11 @@ export function StoreTab() {
                     <button
                       type="button"
                       className="store-btn ghost"
-                      disabled={hasUsedPreview(theme)}
                       onClick={() => handlePreview(theme)}
-                      title={hasUsedPreview(theme) ? t("store.preview.used") : t("store.preview.button")}
+                      title={t("store.preview.button")}
                     >
                       <Eye size={13} />
-                      {hasUsedPreview(theme) ? t("store.preview.used") : t("store.preview.button")}
+                      {t("store.preview.button")}
                     </button>
                   )}
                   <button
