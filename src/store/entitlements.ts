@@ -202,12 +202,21 @@ export function areLicensesLoaded(): boolean {
   return loaded;
 }
 
+/**
+ * A dev build has no licence (the keychain on a build machine is empty), which
+ * would lock every paid theme out of the picker and make theme work impossible
+ * to check on the real surface. Release builds never see this: Vite replaces
+ * `import.meta.env.DEV` with `false`, so the branch is dropped at build time.
+ */
+const DEV_UNLOCK = import.meta.env.DEV;
+
 export function entitlementHasTheme(
   entitlements: Entitlements,
   season: string | null | undefined,
 ): boolean {
   if (!season || season === "auto" || season === "off") return true;
   if (!isPremiumTheme(season)) return true;
+  if (DEV_UNLOCK) return true;
   return entitlements.allAccess || entitlements.themes.includes(season);
 }
 
