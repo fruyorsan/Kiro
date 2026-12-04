@@ -398,18 +398,25 @@ A `PKGBUILD` that installs the AppImage (or builds from source) plus a
 
 ### Direct download page
 
-A one-page site with the three download buttons and a link to Polar is worth
-having before the Store: it is the URL you put in bios, READMEs and the Store
-listing's support field.
+**Done.** <https://fruyorsan.github.io/Kiro/> — one page, two buttons. It is
+`docs/index.html` (English and Turkish, a language toggle) served by GitHub Pages
+through `.github/workflows/pages.yml`. The buttons ask the GitHub API for the
+newest release and point at the exact asset, so a release needs no site edit; if
+the request fails they fall back to `releases/latest`. This is the URL to use in
+bios, READMEs, the Store listing's support field and the SignPath form's
+homepage field.
+
+The screenshots live in `docs/screenshots/` and are shared with the README; when
+one is replaced, both pages update.
 
 ## 6. Order of work
 
-1. **Visibility first** (section 8). It gates the free certificate, and the free
-   certificate gates the Store. Nothing in this document is more urgent.
-2. winget PR for 1.10.15, Scoop bucket, itch.io page — none of them needs a
+1. ~~The download site~~ — done, <https://fruyorsan.github.io/Kiro/>.
+2. **Visibility next** (section 8). It gates the free certificate, and the free
+   certificate gates the Store. Nothing in this document is more urgent, and the
+   site exists so a post has somewhere to send people.
+3. winget PR for 1.10.15, Scoop bucket, itch.io page — none of them needs a
    signature, all of them produce the traffic that the reapplication needs.
-3. A one-page download site, so a visitor does not have to choose between three
-   .exe files on a Releases page.
 4. Store build in the repo (`installer/store.nsi`, `tauri.store.conf.json`,
    release job) — ready and unshipped, waiting for the certificate.
 5. Partner Center account, name reservation, privacy policy URL.
