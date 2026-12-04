@@ -7,11 +7,43 @@
 <meta name="description" content="Kiro replaces the Windows and Linux taskbar with a spring-animated notch and a dock: four surface styles, twelve seasonal themes, AI in the notch, and a performance layer that steps aside for fullscreen games. Free and open source, no telemetry, no account." />
 <meta name="theme-color" content="#0b0d12" />
 <link rel="icon" href="logo.png" />
+<link rel="canonical" href="https://fruyorsan.github.io/Kiro/" />
 <meta property="og:type" content="website" />
+<meta property="og:url" content="https://fruyorsan.github.io/Kiro/" />
 <meta property="og:title" content="Kiro — a notch and a dock instead of the taskbar" />
 <meta property="og:description" content="A taskbar replacement for Windows and Linux. Free and open source, no telemetry, no account." />
-<meta property="og:image" content="social-preview.png" />
+<meta property="og:image" content="https://fruyorsan.github.io/Kiro/social-preview.png" />
+<meta property="og:image:width" content="1280" />
+<meta property="og:image:height" content="640" />
+<meta property="og:video" content="https://fruyorsan.github.io/Kiro/media/kiro-demo.mp4" />
+<meta property="og:video:type" content="video/mp4" />
+<meta property="og:video:width" content="1280" />
+<meta property="og:video:height" content="720" />
 <meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:image" content="https://fruyorsan.github.io/Kiro/social-preview.png" />
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Kiro",
+  "applicationCategory": "DesktopEnhancementApplication",
+  "operatingSystem": "Windows 10, Windows 11, Linux",
+  "url": "https://fruyorsan.github.io/Kiro/",
+  "downloadUrl": "https://github.com/fruyorsan/Kiro/releases/latest",
+  "license": "https://github.com/fruyorsan/Kiro/blob/main/LICENSE",
+  "description": "Kiro replaces the Windows and Linux taskbar with a spring-animated notch and a dock: four surface styles, twelve seasonal themes, AI in the notch, and a performance layer that steps aside for fullscreen games.",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "video": {
+    "@type": "VideoObject",
+    "name": "Kiro in 22 seconds",
+    "description": "The notch, live panels, four surface styles, AI in the notch and the dock.",
+    "thumbnailUrl": "https://fruyorsan.github.io/Kiro/media/poster-b.webp",
+    "contentUrl": "https://fruyorsan.github.io/Kiro/media/kiro-demo.mp4",
+    "uploadDate": "2026-12-04",
+    "duration": "PT22S"
+  }
+}
+</script>
 <style>
   :root {
     --bg: #080a0f;
@@ -110,6 +142,13 @@
     box-shadow: 0 40px 90px -30px rgba(0,0,0,0.9), 0 0 0 1px rgba(255,255,255,0.02) inset;
     background: #0b0e14;
   }
+  .hero-shot video {
+    display: block; width: 100%; height: auto; aspect-ratio: 16 / 9;
+    background: #0b0e14; object-fit: cover;
+  }
+  .caption {
+    color: var(--ink-faint); font-size: 13px; margin-top: 14px; text-align: center;
+  }
 
   section { padding: 84px 0; position: relative; }
   .sec-head { max-width: 66ch; margin-bottom: 38px; }
@@ -129,10 +168,12 @@
   .card p { color: var(--ink-dim); font-size: 14.5px; }
   .card .k { font-size: 19px; margin-bottom: 12px; display: block; }
 
+  /* four small rim shots: one row on a wide screen, never a lone orphan */
   .themes-strip {
-    display: grid; gap: 16px;
-    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    display: grid; gap: 14px;
+    grid-template-columns: repeat(4, 1fr);
   }
+  @media (max-width: 760px) { .themes-strip { grid-template-columns: repeat(2, 1fr); } }
   .themes-strip figure { margin: 0; }
   .themes-strip img {
     width: 100%; height: auto; display: block;
@@ -305,8 +346,28 @@
     </p>
 
     <div class="hero-shot">
-      <img src="screenshots/season-winter.webp" width="1600" height="698" alt="Kiro's notch, dock and Control Center with the Snow and Ice theme" />
+      <video
+        id="demo"
+        poster="media/poster-b.webp"
+        preload="metadata"
+        muted
+        autoplay
+        loop
+        playsinline
+        controls
+        width="1280"
+        height="720"
+        aria-label="A 22-second tour of Kiro: the notch, live panels, themes, AI in the notch and the dock"
+      >
+        <source src="media/kiro-demo.webm" type="video/webm" />
+        <source src="media/kiro-demo.mp4" type="video/mp4" />
+        <img src="screenshots/season-winter.webp" width="1600" height="698" alt="Kiro's notch, dock and Control Center with the Snow and Ice theme" />
+      </video>
     </div>
+    <p class="caption">
+      <span class="lang-en">22 seconds: the notch, live panels, four surface styles, AI in the notch, the dock.</span>
+      <span class="lang-tr">22 saniye: çentik, canlı paneller, dört yüzey stili, çentikte yapay zekâ, dock.</span>
+    </p>
   </div>
 
   <section id="features">
@@ -617,6 +678,20 @@
 <script>
 (function () {
   "use strict";
+
+  /* ---- demo video ----------------------------------------------------- */
+  var demo = document.getElementById("demo");
+  if (demo) {
+    // Autoplay is polite here: muted, short, and it stops when the visitor
+    // asked the OS for less motion.
+    var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)");
+    if (reduce && reduce.matches) {
+      demo.removeAttribute("autoplay");
+      demo.pause();
+    }
+    // Safari on iOS only starts playback from a gesture, so the poster and the
+    // controls have to stand on their own. Nothing to do but leave them.
+  }
 
   /* ---- language ------------------------------------------------------- */
   var html = document.documentElement;
