@@ -16,6 +16,9 @@ still needs confirming in Partner Center are marked **verify**.
   blockers are technical, not bureaucratic: a **code-signing certificate** is
   mandatory for EXE/MSI submissions, the installer must be **silent**, and the
   taskbar replacement is the one thing certification might object to.
+- **The certificate is gated on visibility.** SignPath Foundation, the free
+  option, rejected the first application for lack of stars and outside mentions.
+  So the real next step is marketing, not packaging — see section 8.
 - **The Store does not update EXE/MSI apps.** Existing users update through the
   app's own updater, which Kiro already has. "A GitHub release also reaches
   Store users" therefore works by itself; the Store submission only decides what
@@ -126,22 +129,46 @@ Requirement 2 is the current blocker: the installer is unsigned.
 
 ### 4.3 Signing
 
-`docs/SIGNING.md` already covers the options. For this project the realistic
-order is:
+`docs/SIGNING.md` covers the mechanics. The economics are the problem, and the
+first answer from SignPath Foundation already came back:
 
-| Option | Cost | Time | Notes |
+> Your project does not currently show enough signals for us to issue a
+> Foundation certificate on our behalf. Foundation acceptance depends on public
+> visibility: GitHub stars, forks, contributors, external articles, independent
+> references or discussions (Reddit, Stack Overflow, YouTube) or corporate
+> backing.
+
+That is a **visibility** rejection, not a code-quality one, and it is the whole
+story of this section: the certificate is gated on people knowing about Kiro.
+
+| Option | Cost | Eligible from Turkey? | Notes |
 | --- | --- | --- | --- |
-| **SignPath Foundation** | free | 1–2 weeks approval | GPLv3 qualifies; cloud signing, no token |
-| Certum open-source | ~free, token may cost | 1–2 weeks | private key in token/HSM |
-| Azure Trusted Signing | ~$10/month | days | individuals are usually rejected |
-| OV certificate | €200–400/year | 1–2 weeks | SmartScreen reputation builds slowly |
-| EV certificate | €300–600/year | 1–2 weeks | reputation from day one |
+| SignPath Foundation | free | yes, but rejected | needs stars + outside mentions; reapply later |
+| SignPath paid (Starter) | **$500/year** | yes | same platform, no visibility bar; overkill for one app |
+| Azure Artifact Signing | ~$10/month | **no** | individual must be in US/CA; org list excludes TR |
+| Certum open-source | cheap, token may cost | yes | **verify** current offer and price on certum.store |
+| OV certificate | €200–400/year | yes | SmartScreen reputation builds slowly |
+| EV certificate | €300–600/year | yes | reputation from day one |
+| **MSIX through the Store** | free | yes | Microsoft signs Store packages; no certificate of our own |
 
-SignPath is the obvious first move: it is free, the repository is public GPLv3,
-and the signing step is already sketched in `docs/SIGNING.md`.
+Two of those are worth thinking about, and they pull in opposite directions.
 
-The order of operations matters and is documented there: sign the binaries
-**before** regenerating `*.sig`, or every installed copy fails to update.
+**Certum (or any OV cert)** keeps the current architecture: NSIS installer, our
+updater, GitHub releases, one purchase. It costs money every year.
+
+**MSIX** is free and signed by Microsoft, but it changes everything else: MSIX
+installs are updated by the Store, not by `tauri-plugin-updater`, so the "GitHub
+release reaches Store users" property that the EXE path gives for free has to be
+rebuilt as a Store submission per release. MSIX also needs a full-trust
+(`runFullTrust`) desktop-bridge package, which Tauri does not produce out of the
+box. More work, less money.
+
+Recommendation: **do not buy anything yet.** Run the visibility plan in section
+8 first. If it works, SignPath Foundation is free and the EXE path stays. If it
+does not, Certum is the cheap fallback and MSIX is the free-but-fiddly one.
+
+The order of operations matters and is documented in `docs/SIGNING.md`: sign the
+binaries **before** regenerating `*.sig`, or every installed copy fails to update.
 
 ### 4.4 The silent installer
 
@@ -286,19 +313,21 @@ still in preview and flags have changed between releases.
 
 ### 4.9 Timeline
 
+The right-hand column is the honest answer to "how long": the Store itself is
+fast, and the certificate is the thing that is not.
+
 | When | What | Blocking? |
 | --- | --- | --- |
-| Day 0 | SignPath application, Partner Center account, privacy URL | no |
-| Day 0–2 | Store build: silent installer, versioned asset, `--config` wiring | no |
-| Day 2–10 | SignPath approval | **yes** — everything waits on it |
-| Day 10–12 | Sign, test the signed installer, smoke test | no |
-| Day 12 | First submission in Partner Center | no |
-| Day 12–15 | Certification | **yes** |
-| Day 15 | Live | — |
-| Week 3–4 | `msstore` automation in `release.yml` | no |
+| Now | Partner Center account, privacy URL, Store build (silent installer) | no |
+| Now | winget / Scoop / itch.io, visibility plan (section 8) | no |
+| — | Certificate: SignPath free after enough visibility, or Certum/OV for money | **yes** |
+| +2 days | Sign, test the signed installer, smoke test | no |
+| +2 days | First submission in Partner Center | no |
+| +3 days | Certification | **yes** |
 
-Realistic total: **3 weeks**, of which about 10 days are waiting for the
-certificate and 3 for certification.
+Once the certificate exists, the Store is about a week of calendar time. Until
+then, everything above the certificate line is still worth doing, because none
+of it needs a signature.
 
 ## 5. The other channels
 
@@ -375,14 +404,20 @@ listing's support field.
 
 ## 6. Order of work
 
-1. SignPath application (starts the 1–2 week clock) — nothing else unblocks it.
-2. winget PR for 1.10.15, Scoop bucket, itch.io page — all independent, all this
-   week.
-3. Store build: `installer/store.nsi`, `tauri.store.conf.json`, release job.
-4. Partner Center account and name reservation while waiting for the certificate.
-5. Sign, submit, certify.
-6. `msstore` automation once the app is live.
-7. Flathub / Snap / AUR afterwards, Linux first where the effort is lowest.
+1. **Visibility first** (section 8). It gates the free certificate, and the free
+   certificate gates the Store. Nothing in this document is more urgent.
+2. winget PR for 1.10.15, Scoop bucket, itch.io page — none of them needs a
+   signature, all of them produce the traffic that the reapplication needs.
+3. A one-page download site, so a visitor does not have to choose between three
+   .exe files on a Releases page.
+4. Store build in the repo (`installer/store.nsi`, `tauri.store.conf.json`,
+   release job) — ready and unshipped, waiting for the certificate.
+5. Partner Center account, name reservation, privacy policy URL.
+6. Reapply to SignPath Foundation once the numbers in section 8 are met; if the
+   answer is still no, buy a Certum/OV certificate instead.
+7. Sign, submit, certify.
+8. `msstore` automation once the app is live.
+9. Flathub / Snap / AUR afterwards, Linux first where the effort is lowest.
 
 ## 7. Open questions
 
@@ -395,3 +430,55 @@ listing's support field.
 - **Individual or company account?** Individual is free and instant but
   publishes under a personal name; company needs DUNS and shows the business
   name as publisher, which looks better for a paid product.
+- **Certum's current open-source offer.** The old product page is gone; check
+  certum.store before assuming a price.
+
+## 8. Visibility, which is the actual bottleneck
+
+SignPath Foundation rejected the first application for lack of public signals.
+That single fact reorders the whole roadmap, so the target has to be concrete.
+
+Where Kiro stands (checked before writing this):
+
+| Signal | Now | Enough for a reappearance? |
+| --- | --- | --- |
+| GitHub stars | 12 | no |
+| Forks | 0 | no |
+| Release downloads | 2,119 (1,150 for v1.10.7 alone) | downloads are fine |
+| External articles / videos | 0 | **no — this is the gap** |
+| Reddit / HN / Stack Overflow mentions | 0 | **no — this is the gap** |
+
+Stars are a proxy; **independent mentions are what the rejection actually
+names.** The realistic target before reapplying:
+
+- 2–3 external mentions that Kiro did not write itself: a subreddit post with
+  real discussion, a YouTube clip, a Turkish tech blog or newsletter
+- 50+ stars, 3+ forks
+- one visible issue or PR from someone who is not the maintainer
+
+Ordered by effort per unit of signal:
+
+1. **r/Windows11 and r/desktop post.** Screenshots are already in
+   `docs/screenshots`; the README's opening paragraph is the copy. One post, one
+   day, and it either lands or it does not. This is the highest-variance item on
+   the list and should go first.
+2. **A 15–30 second vertical clip.** It already exists for the outreach in
+   `docs/outreach-log.md`; post it on the same day as the Reddit thread, from the
+   project's own account, so the thread has motion in it.
+3. **Turkish tech communities**, where the language is an advantage rather than
+   a barrier: r/Turkey, Ekşi Sözlük, a Donanım Haber thread. Lower reach, much
+   higher reply rate than cold DMs.
+4. **winget and Scoop listings.** A package in a package manager is an
+   independent reference: someone else's index links to Kiro.
+5. **itch.io page.** A second independent listing, and a different audience.
+6. **The outreach in `docs/launch-copy.md`**, but only after there is something
+   to point at. Cold DMs with no coverage behind them got 0 replies out of 11
+   and are the slowest signal per hour spent.
+
+What not to do: buying stars, star-exchange threads, or a paid "featured on"
+post. SignPath reads the repository, and a spike of empty accounts is worse than
+12 honest ones.
+
+Reapply when two of the three targets above are met, and say in the form what
+changed since the first attempt — the same application twice with no new signals
+gets the same answer.

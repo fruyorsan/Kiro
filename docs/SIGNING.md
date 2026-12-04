@@ -27,10 +27,15 @@ when Authenticode is added.
 ## Free option: SignPath Foundation
 
 SignPath Foundation signs open-source projects for free, in the cloud, with no
-hardware token. GPLv3 satisfies their licence requirement.
+hardware token. GPLv3 satisfies their licence requirement — but the programme is
+also gated on **public visibility**, and Kiro was turned down for that reason on
+4 December 2026: *"your project does not currently show enough signals … GitHub
+stars, forks, contributors, external articles, independent references or
+discussions."* The plan for earning those signals is in
+[docs/ROADMAP.md](ROADMAP.md) section 8. Reapply only once it is met; the same
+application with the same numbers gets the same answer.
 
-1. Apply at <https://signpath.org/apply> with the repository URL. Approval
-   usually takes a few working days to two weeks.
+1. Apply at <https://signpath.org/apply> with the repository URL.
 2. In the SignPath dashboard create a **project** for the repository, one
    **signing policy** (`release-signing`), and **artifact configurations** for
    `Kiro.exe` and `*-setup.exe`.
@@ -88,10 +93,11 @@ part of the policy, so the signature stays valid after the certificate expires.
 
 | Option | Cost | Notes |
 | --- | --- | --- |
-| **SignPath Foundation** | free | Open source only. Best first step. |
-| **Certum open-source certificate** | ~free, token may cost | Private key must live in a token or cloud HSM. |
-| **Microsoft Store** | $19 once | Microsoft signs it, and the Store dashboard reports real installs. Check the policy for shell/taskbar replacements before paying. |
-| **Azure Trusted Signing** | ~$10/month | Individual applicants are generally rejected; needs a company with history. |
+| **SignPath Foundation** | free | Open source only, and **rejected for Kiro on 2026-12-04** for lack of public visibility (stars, forks, articles, discussions). Reapply after `docs/ROADMAP.md` section 8. |
+| **SignPath paid (Starter)** | $500/year | Same platform, no visibility bar. |
+| **Certum open-source certificate** | cheap, token may cost | Private key must live in a token or cloud HSM. Check the current offer first; the old product page is gone. |
+| **Microsoft Store** | free | Microsoft signs Store packages, so an MSIX submission needs no certificate of its own. Partner Center registration is free since the new onboarding flow. Check the policy for shell/taskbar replacements before paying for anything. |
+| **Azure Artifact Signing** (formerly Trusted Signing) | ~$10/month | **Not available from Turkey.** Public Trust individual validation is US/Canada only, and the organisation list does not include Türkiye. |
 | **OV certificate** | €200–400/year | SmartScreen reputation builds up over time. |
 | **EV certificate** | €300–600/year | Reputation from day one. Most expensive, most certain. |
 
