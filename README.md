@@ -25,7 +25,7 @@ level and boosts the game instead of competing with it.
 [![Sponsor](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/fruyorsan)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/fruyorsan)
 
-[**Download**](https://github.com/fruyorsan/Kiro/releases/latest) &nbsp;·&nbsp; [Features](#features) &nbsp;·&nbsp; [Themes](#themes-and-seasons) &nbsp;·&nbsp; [AI](#ai-in-the-notch) &nbsp;·&nbsp; [FPS Boost](#fps-boost) &nbsp;·&nbsp; [Screenshots](#screenshots) &nbsp;·&nbsp; [Install](#install) &nbsp;·&nbsp; [Settings](SETTINGS.md) &nbsp;·&nbsp; [Press](PRESS.md) &nbsp;·&nbsp; [Support](#support) &nbsp;·&nbsp; [Report a bug](https://github.com/fruyorsan/Kiro/issues/new/choose)
+[**Download**](https://fruyorsan.github.io/Kiro/) &nbsp;·&nbsp; [Features](#features) &nbsp;·&nbsp; [Themes](#themes-and-seasons) &nbsp;·&nbsp; [AI](#ai-in-the-notch) &nbsp;·&nbsp; [FPS Boost](#fps-boost) &nbsp;·&nbsp; [Screenshots](#screenshots) &nbsp;·&nbsp; [Install](#install) &nbsp;·&nbsp; [Settings](SETTINGS.md) &nbsp;·&nbsp; [Press](PRESS.md) &nbsp;·&nbsp; [Support](#support) &nbsp;·&nbsp; [Report a bug](https://github.com/fruyorsan/Kiro/issues/new/choose)
 
 <br />
 
@@ -252,7 +252,7 @@ Read the full design in [docs/fps-boost.md](docs/fps-boost.md).
 
 **Windows**
 
-1. Download `Kiro-Setup-<version>.exe` from the [latest release](https://github.com/fruyorsan/Kiro/releases/latest).
+1. Download `Kiro-Setup-<version>.exe` from [fruyorsan.github.io/Kiro](https://fruyorsan.github.io/Kiro/) or from the [latest release](https://github.com/fruyorsan/Kiro/releases/latest).
 2. Choose **Just me** or **All users**. An all-users install asks for administrator permission once.
 3. Kiro starts with a short splash, then the notch and dock appear together.
 
@@ -268,11 +268,13 @@ Kiro updates itself: a green dot on the notch means an update is ready, and **Au
 
 On Linux the notch and dock are ordinary always-on-top windows placed at the top and bottom of the screen, the panels use `nmcli`, `bluetoothctl`, `pactl` and `playerctl` for hardware, and fullscreen games get the same step-aside behaviour by hiding the windows instead of unregistering an appbar.
 
-**Code signing.** Kiro uses the [SignPath Foundation](https://signpath.org/) for
-free code signing of its Windows installers. The signing setup is not live yet, so
-Windows still shows an unknown-publisher warning the first time you run an
-installer. This paragraph changes to "signed" when the first signed installer
-ships, and not before.
+**Code signing.** Kiro is not code-signed yet. It applied to the free SignPath
+Foundation programme and was declined once, because that programme selects for
+public visibility (stars, mentions, outside discussion) rather than for licence
+or code quality; the options and the plan are in
+[docs/SIGNING.md](docs/SIGNING.md). So Windows still shows an unknown-publisher
+warning the first time you run an installer. This paragraph changes to "signed"
+when the first signed installer ships, and not before.
 
 > **Antivirus warnings:** an unsigned installer is flagged by Windows SmartScreen, and a few heuristic antivirus engines flag it too, until reputation builds up. Kiro is open source, has no telemetry or tracking, and every installer is built by the release workflow in this repository. You can read every line, [build it yourself](#build-from-source), or drop the installer into [VirusTotal](https://www.virustotal.com/) before running it.
 
