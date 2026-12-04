@@ -14,18 +14,18 @@ level and boosts the game instead of competing with it.
 
 <br />
 
-[![Download for Windows](https://img.shields.io/github/v/release/fruyorsan/Kiro?style=for-the-badge&label=Download%20for%20Windows&color=0078D4&labelColor=0078D4&logo=windows&logoColor=white)](https://fruyorsan.github.io/Kiro/)
-[![Download for Linux](https://img.shields.io/github/v/release/fruyorsan/Kiro?style=for-the-badge&label=Download%20for%20Linux&color=FCC624&labelColor=333333&logo=linux&logoColor=white)](https://fruyorsan.github.io/Kiro/)
-[![Downloads](https://img.shields.io/github/downloads/fruyorsan/Kiro/total?style=for-the-badge&label=Downloads&color=6E7681&labelColor=2D333B&logo=github&logoColor=white)](https://github.com/fruyorsan/Kiro/releases)
+<a href="https://fruyorsan.github.io/Kiro/" target="_blank" rel="noopener"><img src="https://img.shields.io/github/v/release/fruyorsan/Kiro?style=for-the-badge&label=Download%20for%20Windows&color=0078D4&labelColor=0078D4&logo=windows&logoColor=white" alt="Download for Windows" /></a>
+<a href="https://fruyorsan.github.io/Kiro/" target="_blank" rel="noopener"><img src="https://img.shields.io/github/v/release/fruyorsan/Kiro?style=for-the-badge&label=Download%20for%20Linux&color=FCC624&labelColor=333333&logo=linux&logoColor=white" alt="Download for Linux" /></a>
+<a href="https://github.com/fruyorsan/Kiro/releases" target="_blank" rel="noopener"><img src="https://img.shields.io/github/downloads/fruyorsan/Kiro/total?style=for-the-badge&label=Downloads&color=6E7681&labelColor=2D333B&logo=github&logoColor=white" alt="Downloads" /></a>
 
 <br />
 
 [![License](https://img.shields.io/badge/License-GPL--3.0-3DA639?style=for-the-badge&logo=gnu&logoColor=white)](LICENSE)
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011%20%C2%B7%20Linux-FCC624?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/fruyorsan/Kiro/releases/latest)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011%20%C2%B7%20Linux-FCC624?style=for-the-badge&logo=linux&logoColor=white)](https://fruyorsan.github.io/Kiro/)
 [![Sponsor](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/fruyorsan)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/fruyorsan)
 
-[**Download**](https://fruyorsan.github.io/Kiro/) &nbsp;·&nbsp; [Features](#features) &nbsp;·&nbsp; [Themes](#themes-and-seasons) &nbsp;·&nbsp; [AI](#ai-in-the-notch) &nbsp;·&nbsp; [FPS Boost](#fps-boost) &nbsp;·&nbsp; [Screenshots](#screenshots) &nbsp;·&nbsp; [Install](#install) &nbsp;·&nbsp; [Settings](SETTINGS.md) &nbsp;·&nbsp; [Press](PRESS.md) &nbsp;·&nbsp; [Support](#support) &nbsp;·&nbsp; [Report a bug](https://github.com/fruyorsan/Kiro/issues/new/choose)
+<a href="https://fruyorsan.github.io/Kiro/" target="_blank" rel="noopener"><strong>Download</strong></a> &nbsp;·&nbsp; [Features](#features) &nbsp;·&nbsp; [Themes](#themes-and-seasons) &nbsp;·&nbsp; [AI](#ai-in-the-notch) &nbsp;·&nbsp; [FPS Boost](#fps-boost) &nbsp;·&nbsp; [Screenshots](#screenshots) &nbsp;·&nbsp; [Install](#install) &nbsp;·&nbsp; [Settings](SETTINGS.md) &nbsp;·&nbsp; [Press](PRESS.md) &nbsp;·&nbsp; [Support](#support) &nbsp;·&nbsp; [Report a bug](https://github.com/fruyorsan/Kiro/issues/new/choose)
 
 <br />
 
