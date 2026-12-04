@@ -1,0 +1,397 @@
+# Distribution roadmap
+
+Where Kiro ships today, where else it can ship, and what the Microsoft Store
+actually requires for a free listing with Polar licences.
+
+Written after v1.10.15. Everything here was checked against Microsoft's current
+documentation (late 2026) and against this repository; the places where a fact
+still needs confirming in Partner Center are marked **verify**.
+
+## TL;DR
+
+- **Licences do not involve GitHub at all.** Keys are issued by Polar when an
+  order completes and checked by `kiro.exe` against `api.polar.sh`. GitHub only
+  hosts the installer. No scopes, tokens or repository permissions are needed.
+- **Microsoft Store is free to enter** and the listing itself can be free. The
+  blockers are technical, not bureaucratic: a **code-signing certificate** is
+  mandatory for EXE/MSI submissions, the installer must be **silent**, and the
+  taskbar replacement is the one thing certification might object to.
+- **The Store does not update EXE/MSI apps.** Existing users update through the
+  app's own updater, which Kiro already has. "A GitHub release also reaches
+  Store users" therefore works by itself; the Store submission only decides what
+  *new* customers download.
+- Beyond GitHub the cheap wins are **winget** (already in the repo), **Scoop**
+  (the portable zip is a perfect fit) and **itch.io**.
+
+## 1. Licences have nothing to do with GitHub
+
+| Step | Who does it | GitHub involved? |
+| --- | --- | --- |
+| Issue a key | Polar, when an order completes | no |
+| Show the key | Polar customer portal | no |
+| Activate a key | `kiro.exe` → `https://api.polar.sh/v1/customer-portal/license-keys/activate` | no |
+| Validate a key | same host, `.../validate` | no |
+| Survive an outage | local cache in `src/store/entitlements.ts` | no |
+| Deliver the app | GitHub Releases + `latest.json` | yes, already working |
+
+The customer-portal endpoints are public (no API key), so the desktop app talks
+to Polar directly. `src-tauri/src/commands.rs:5584` is the only place the URL is
+built. Nothing about licensing changes when the app is installed from the Store.
+
+The one thing that *is* tied to GitHub is the **updater signature**: the public
+key is compiled into the binary and the private key signs every release. A Store
+build must be built from the same source and signed with the same updater key,
+otherwise its updates fail to verify. That is a build-time concern, not a
+permission.
+
+## 2. Where Kiro stands today
+
+| Piece | State |
+| --- | --- |
+| Windows installer | NSIS, `installMode: currentUser`, 40 languages, custom GUI installer (`Kiro-Setup-<v>.exe`) |
+| Windows portable | `kiro-<v>-portable-windows-x64.zip` |
+| Linux | AppImage (self-updating) + `.deb` |
+| Auto-update | `tauri-plugin-updater`, GitHub `latest.json`, 24 h rollout gate |
+| Code signing | **unsigned** — no Authenticode certificate yet (see `docs/SIGNING.md`) |
+| winget | manifests for 1.10.7, 1.10.10, 1.10.12 in `packaging/winget` |
+| Store | not submitted, no Partner Center account |
+| Licence | Polar, 9 benefits, offline cache, `KiroGift24` discount |
+
+## 3. Channel matrix
+
+| Channel | Platform | Cost | One-off work | Per release | Audience | Verdict |
+| --- | --- | --- | --- | --- | --- | --- |
+| GitHub Releases | Win, Linux | free | done | automatic | existing + technical users | primary, keep |
+| Microsoft Store | Windows | free | 2–3 weeks | 5 min or automated | mainstream Windows users | **do it** |
+| winget | Windows | free | 1 PR | `bun run winget` + PR | devs, IT, power users | **do it now** |
+| Scoop | Windows | free | ~2 h | 5 min | devs | **do it** |
+| itch.io | Win, Linux | free | ~1 h | upload zip | themes/pets crowd | **do it** |
+| Chocolatey | Windows | free (community repo) | ~3 h + moderation | 15 min | sysadmins | later |
+| Flathub | Linux | free | 2–4 days + review | automatic | Linux desktop | later |
+| Snap Store | Linux | free | ~1 day + classic review | 10 min | Ubuntu | later |
+| AUR | Arch | free | ~2 h | 10 min | Arch users | later |
+| PortableApps | Windows | free | ~1 h | 10 min | portable users | optional |
+| AlternativeTo, Softpedia, MajorGeeks | web | free | ~1 h each | — | search traffic | optional |
+| Homebrew Cask | macOS | free | n/a | — | — | no macOS build |
+| Steam, Epic | — | $100 / invite | — | — | gamers | no |
+
+Two things not worth doing: a **paid** Store listing (Microsoft commerce takes a
+cut, needs tax/payout paperwork, and the Polar stack would be bypassed) and
+republishing on game stores (Kiro is not a game and the audience is not there).
+
+## 4. Microsoft Store
+
+### 4.1 What the Store is and is not
+
+Confirmed from Microsoft's docs:
+
+- Registration is **free** for both individual and company accounts, but only
+  through <https://storedeveloper.microsoft.com>. Any other entry point still
+  shows the legacy paid flow.
+- Individual accounts verify with a government ID + selfie, usually minutes.
+  Company accounts need a DUNS number or business documents, 2–5 working days.
+- Traditional **EXE/MSI submissions are accepted**, not only MSIX.
+- Certification takes **up to 3 business days**; once it passes the app appears
+  in about 15 minutes.
+- **The Store does not push updates to existing EXE/MSI users.** In Microsoft's
+  words: *"The Store does not provide these updates automatically or manually to
+  existing users. The Store allows existing users to install in-app updates
+  through your app, if your installer supports it."*
+- Win32 package versioning is not tracked by the Store; the version lives in the
+  installer.
+- The CLI (`msstore`) can publish updates for **free products only**, and only
+  **after** the first submission has gone through Partner Center.
+
+That last pair is the good news: because the Store leaves updates to the app,
+Kiro's existing updater stays on, and Store users get every GitHub release the
+same day as everyone else.
+
+### 4.2 Hard requirements for an EXE/MSI submission
+
+Microsoft's package requirements, verbatim in substance:
+
+1. **HTTPS, versioned, immutable download URL.** The binary behind it must not
+   change after submission; a new build means a new URL.
+   GitHub release asset URLs satisfy this — they are HTTPS, contain the version,
+   and are immutable once uploaded. Never re-upload a release asset in place.
+2. **Every PE file must be Authenticode-signed** with a certificate chaining to
+   the Microsoft Trusted Root Program. Unsigned is rejected, not warned about.
+3. **Silent install.** Starting the installer must show no UI. A UAC prompt is
+   allowed; our per-user install does not even need one.
+4. **Standalone installer**, not a web/downloader stub.
+5. Clean uninstall with a normal ARP entry (NSIS already writes one).
+6. Privacy policy URL, support URL, age-rating questionnaire, screenshots.
+
+Requirement 2 is the current blocker: the installer is unsigned.
+
+### 4.3 Signing
+
+`docs/SIGNING.md` already covers the options. For this project the realistic
+order is:
+
+| Option | Cost | Time | Notes |
+| --- | --- | --- | --- |
+| **SignPath Foundation** | free | 1–2 weeks approval | GPLv3 qualifies; cloud signing, no token |
+| Certum open-source | ~free, token may cost | 1–2 weeks | private key in token/HSM |
+| Azure Trusted Signing | ~$10/month | days | individuals are usually rejected |
+| OV certificate | €200–400/year | 1–2 weeks | SmartScreen reputation builds slowly |
+| EV certificate | €300–600/year | 1–2 weeks | reputation from day one |
+
+SignPath is the obvious first move: it is free, the repository is public GPLv3,
+and the signing step is already sketched in `docs/SIGNING.md`.
+
+The order of operations matters and is documented there: sign the binaries
+**before** regenerating `*.sig`, or every installed copy fails to update.
+
+### 4.4 The silent installer
+
+`Kiro-Setup-<v>.exe` is a GUI installer (a Tauri app of its own) and can never be
+the Store package. `Kiro_<v>_x64-setup.exe` is NSIS: it accepts `/S`, but run
+with no arguments it shows the wizard, which requirement 3 forbids.
+
+Plan: build a **third** Windows artifact for the Store only.
+
+- copy Tauri's NSIS template into `installer/store.nsi` and set
+  `SilentInstall silent` at the top;
+- add `src-tauri/tauri.store.conf.json` (a merge patch, like
+  `tauri.linux.conf.json`) that points `bundle.windows.nsis.template` at it and
+  renames the output;
+- build it in `release.yml` with
+  `bunx tauri build --config src-tauri/tauri.store.conf.json`;
+- the URL submitted to the Store is
+  `https://github.com/fruyorsan/Kiro/releases/download/v<version>/Kiro-Store-<version>.exe`.
+
+The updater keeps using the normal NSIS installer, which is already silent when
+given `/S`. No change there.
+
+### 4.5 The taskbar question
+
+This is the only part that is genuinely uncertain. Kiro hides the Windows
+taskbar and registers itself with `SHAppBarMessage`, i.e. it replaces a shell
+component rather than decorating it. The Store policies do not forbid shell
+utilities, and similar tools exist in the Store, but certification does run the
+app and could flag it. **verify** against the current policy text before
+submitting.
+
+Cheapest path, in order:
+
+1. **Submit as-is first.** It costs one certification cycle (≤3 days) to find
+   out, and a rejection is not a ban — it comes with a reason.
+2. If rejected, ship a **Store build** behind a flag:
+   `KIRO_STORE=1` at compile time → the dock runs as an ordinary always-on-top
+   window, `set_taskbar_visibility` and the appbar registration are compiled out,
+   and the settings page says the taskbar replacement is not available in the
+   Store version. Everything else — themes, pets, calendar, AI agents — is
+   unaffected.
+3. Only if both fail: drop the Store as a channel. Nothing else in this
+   document depends on it.
+
+One detail worth fixing regardless: if the dock hides the taskbar on first run
+without asking, add an explicit first-run confirmation. It reads better to a
+reviewer and it is the right behaviour for a shell replacement.
+
+### 4.6 Payments are allowed
+
+Store policy 10.8.1, current text:
+
+> Non-game products made available on PC devices may either use a secure
+> third-party purchase API or the Microsoft Store in-product purchase API for
+> in-app purchases of digital items or services that are consumed or used within
+> the product.
+
+Kiro is a non-game PC product, and Polar (via Stripe) is a secure third-party
+purchase API. So:
+
+- the Store listing is **free**;
+- themes and pets are still sold on Polar at the current prices;
+- Microsoft takes no commission and there are no payout/tax forms;
+- `src/store/entitlements.ts` and the Polar benefits stay exactly as they are.
+
+Do not build a bare "Buy" button that silently opens a browser: policy 10.8.2
+wants the commerce provider identified at the point of payment. Polar's checkout
+page does that itself, so linking straight to it is fine.
+
+### 4.7 First submission (manual, one afternoon)
+
+1. Reserve the name `Kiro` in Partner Center. **verify** that it is free — the
+   AWS IDE uses the same display name, and name reservations are global.
+2. Fill Properties: category (Personalisation or Utilities), privacy policy URL,
+   support URL, system requirements.
+3. Age rating questionnaire. Mention in the description that "Blood" and "Venom"
+   are cosmetic themes, so the names are not read as content.
+4. Screenshots (1920×1080 or 1366×768), store logo, description in EN + TR.
+5. Packages: the signed, silent, versioned installer URL from 4.4.
+6. Submit. Certification ≤3 business days.
+
+The privacy policy needs a public URL. The simplest is GitHub Pages on this
+repository (`PRIVACY.md` rendered), or a page on the project site if one exists.
+
+### 4.8 Updates after launch
+
+```
+git tag v1.11.0
+   └─ release.yml
+        ├─ build + sign + publish GitHub release   → every existing user
+        │                                            (Store users included,
+        │                                             through the app updater)
+        └─ msstore submission update               → new Store customers
+             (new versioned installer URL)            (1–3 days later, fine)
+```
+
+Because the Store only decides what new customers download, the Store step is
+**not** time-critical. It can run automatically from `release.yml` or manually
+once a month; users are already up to date either way.
+
+Worth one manual check on the first Store install: that the app's own updater can
+replace a copy the Store installed. The NSIS installer is per-user and writes to
+`%LocalAppData%\Kiro`, which the Store does not lock or redirect for MSI/EXE
+apps, so it should — but relying on it without testing it once would be a bad
+trade.
+
+Automating it needs an Entra ID tenant linked to Partner Center, an app
+registration with the Partner Center API permission, and the seller/tenant/client
+credentials as repository secrets. `microsoft-store-apppublisher` only installs
+the CLI; the work is done by `msstore` itself, which for MSI/EXE takes the
+submission JSON, replaces the installer URL and publishes:
+
+```yaml
+  store:
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    steps:
+      - uses: microsoft/microsoft-store-apppublisher@v1.4
+      - run: >
+          msstore reconfigure
+          --tenantId ${{ secrets.PARTNER_CENTER_TENANT_ID }}
+          --sellerId ${{ secrets.PARTNER_CENTER_SELLER_ID }}
+          --clientId ${{ secrets.PARTNER_CENTER_CLIENT_ID }}
+          --clientSecret ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}
+      - shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          $url = "https://github.com/fruyorsan/Kiro/releases/download/${{ github.ref_name }}/Kiro-Store-$version.exe"
+          $pkg = msstore submission get ${{ vars.STORE_PRODUCT_ID }} | ConvertFrom-Json
+          # The installer URL is one field of $pkg. Run `submission get` once by hand,
+          # set it here, then push the whole JSON back:
+          #   $pkg.<path to installer url> = $url
+          $json = $pkg | ConvertTo-Json -Depth 32
+          msstore submission update ${{ vars.STORE_PRODUCT_ID }} $json
+          msstore submission publish ${{ vars.STORE_PRODUCT_ID }}
+```
+
+**verify** the JSON field that carries the installer URL (`submission get` on a
+real MSI/EXE product prints it) and keep the CLI on a pinned version: it is
+still in preview and flags have changed between releases.
+
+### 4.9 Timeline
+
+| When | What | Blocking? |
+| --- | --- | --- |
+| Day 0 | SignPath application, Partner Center account, privacy URL | no |
+| Day 0–2 | Store build: silent installer, versioned asset, `--config` wiring | no |
+| Day 2–10 | SignPath approval | **yes** — everything waits on it |
+| Day 10–12 | Sign, test the signed installer, smoke test | no |
+| Day 12 | First submission in Partner Center | no |
+| Day 12–15 | Certification | **yes** |
+| Day 15 | Live | — |
+| Week 3–4 | `msstore` automation in `release.yml` | no |
+
+Realistic total: **3 weeks**, of which about 10 days are waiting for the
+certificate and 3 for certification.
+
+## 5. The other channels
+
+### winget — do this release
+
+The manifests and the script already exist (`packaging/winget/README.md`).
+For 1.10.15:
+
+```powershell
+bun run winget
+winget validate --manifest packaging/winget/manifests/f/fruyorsan/Kiro/1.10.15
+```
+
+then copy the folder into a fork of `microsoft/winget-pkgs` and open the PR.
+After the first merge, `vedantmgoyal2009/winget-releaser` can open that PR
+automatically from `release.yml` on every tag.
+
+### Scoop — the easiest win
+
+Scoop is built for exactly the artifact we already publish: a portable zip.
+Create a bucket repository (`fruyorsan/scoop-kiro`) with:
+
+```json
+{
+  "version": "1.10.15",
+  "url": "https://github.com/fruyorsan/Kiro/releases/download/v1.10.15/kiro-1.10.15-portable-windows-x64.zip",
+  "hash": "<sha256>",
+  "bin": "kiro.exe",
+  "shortcuts": [["kiro.exe", "Kiro"]]
+}
+```
+
+Users then run `scoop bucket add kiro https://github.com/fruyorsan/scoop-kiro`
+and `scoop install kiro`. Updating the manifest is a two-line edit per release.
+
+### itch.io
+
+Free hosting, no review, and the audience (themes, pets, desktop toys) overlaps
+with Kiro's. Upload the portable zip as a Windows build and the AppImage as a
+Linux build, price it as "free / pay what you want" and keep the real sales on
+Polar. The release workflow already produces both files.
+
+### Chocolatey
+
+A `.nupkg` wrapping the NSIS installer with
+`chocolateyInstall.ps1` running it with `/S`. Free, but the community repository
+is moderated and can take days to weeks. Worth doing after the Store, when the
+installer is signed — an unsigned package tends to attract moderation questions.
+
+### Flathub
+
+The biggest Linux store, but the most work: a Flatpak manifest that builds from
+source in Flathub's sandbox, plus review. Hiding the panel is the awkward part:
+under X11 a sandboxed app can only do it with X11 access, and under Wayland no
+app can do it at all, so the Flatpak build would be a dock without the taskbar
+replacement. Budget 2–4 days and expect review comments.
+
+### Snap
+
+Straightforward packaging, but the taskbar work almost certainly needs
+`confinement: classic`, and classic confinement is manually reviewed by Canonical
+(weeks, and not always granted for desktop toys). Lower priority than Flathub.
+
+### AUR
+
+A `PKGBUILD` that installs the AppImage (or builds from source) plus a
+`.desktop` file. No review, high credibility with Arch users, ~2 hours.
+
+### Direct download page
+
+A one-page site with the three download buttons and a link to Polar is worth
+having before the Store: it is the URL you put in bios, READMEs and the Store
+listing's support field.
+
+## 6. Order of work
+
+1. SignPath application (starts the 1–2 week clock) — nothing else unblocks it.
+2. winget PR for 1.10.15, Scoop bucket, itch.io page — all independent, all this
+   week.
+3. Store build: `installer/store.nsi`, `tauri.store.conf.json`, release job.
+4. Partner Center account and name reservation while waiting for the certificate.
+5. Sign, submit, certify.
+6. `msstore` automation once the app is live.
+7. Flathub / Snap / AUR afterwards, Linux first where the effort is lowest.
+
+## 7. Open questions
+
+- **Is the display name `Kiro` available in the Store?** The AWS IDE uses it.
+  If not, `Kiro Dock` or `Kiro Themes` works, but it should be decided before
+  the listing copy is written.
+- **Does certification accept a taskbar replacement?** Only a submission
+  answers this; the fallback in 4.5 is cheap to build but should not be built
+  before it is needed.
+- **Individual or company account?** Individual is free and instant but
+  publishes under a personal name; company needs DUNS and shows the business
+  name as publisher, which looks better for a paid product.
