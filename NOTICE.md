@@ -21,6 +21,22 @@ carry the adapted code.
 - Source: https://github.com/kua8/Nectar
 - License: GNU General Public License v3.0
 
+## Contributors
+
+These people wrote code that is still part of Kiro. The credits are also shown
+in the app (Settings > About > Credits) and on the website, in both the free and
+the paid build.
+
+- Halil İbrahim Eriş - https://github.com/Halilibrahimeris - overlay layer
+- William Salas - https://github.com/wsalas19 - music palette
+- Chirayu Patel - https://github.com/chirayupatel9 - wallpaper, attention dots
+- Kağan Güngör - https://github.com/kagangungor - tray flyout, uninstaller
+- Hüseyin Özcan - https://github.com/huseyinozcanasta - localized shell handling
+- Armone - https://github.com/Armone0 - notch and settings polish
+
+Written permissions from contributors to relicense their work are recorded in
+[docs/CONSENTS.md](docs/CONSENTS.md).
+
 ## Other dependencies
 
 Kiro is built with Tauri, Rust, React, TypeScript and Vite. Their licenses are

@@ -1,11 +1,12 @@
 ﻿import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
-import { Compass, Download, FlaskConical, RefreshCw, FileDown, Upload, RotateCcw, Trash2, ClipboardCopy, FolderOpen, Crosshair, Image as ImageIcon, Coffee, HeartHandshake, Scale, ShieldCheck, FileCode2 } from "lucide-react";
+import { Compass, Download, FlaskConical, RefreshCw, FileDown, Upload, RotateCcw, Trash2, ClipboardCopy, FolderOpen, Crosshair, Image as ImageIcon, Coffee, HeartHandshake, Scale, ShieldCheck, FileCode2, Users } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { SettingRow } from "./SettingRow";
 import { useT } from "../i18n";
 import { useKiroLogo } from "../kiroLogo";
+import { CONTRIBUTORS } from "../contributors";
 
 interface AboutTabProps {
   appVersion: string;
@@ -338,6 +339,21 @@ export function AboutTab({
             <span className="slider"></span>
           </label>
         </SettingRow>
+      </div>
+
+      <div className="setting-group-label setting-group-label--spaced">{t("about.credits.group")}</div>
+      <div className="setting-group">
+        {CONTRIBUTORS.map((person, index) => (
+          <SettingRow
+            key={person.github}
+            icon={Users}
+            label={person.name}
+            desc={t(person.roleKey)}
+            action
+            divider={index < CONTRIBUTORS.length - 1}
+            onClick={() => void openUrl(person.github).catch(() => {})}
+          />
+        ))}
       </div>
 
       <div className="setting-group-label setting-group-label--spaced">
