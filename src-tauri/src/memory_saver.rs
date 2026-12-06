@@ -36,6 +36,11 @@ const RETRIM_MS: i64 = 45_000;
 
 const MEDIA_RETRIM_MS: i64 = 120_000;
 
+// Ceiling for the idle backoff above. Ten minutes still leaves a machine that
+// sits at the desktop all afternoon with a trimmed tree, without the constant
+// trim/re-fault cycle a flat interval caused.
+const RETRIM_MAX_MS: i64 = 600_000;
+
 const STARTUP_GRACE_MS: i64 = 8_000;
 
 // The cursor being this close to a hot edge means a reveal is seconds away, so
@@ -328,6 +333,16 @@ pub fn start_reclaim_worker(app: tauri::AppHandle) {
         .name("kiro-mem".into())
         .spawn(move || {
             let mut last_trim = 0i64;
+            // How long to wait after a trim before considering another one.
+            // Doubling this while the desktop stays idle turns a flat 45 s
+            // drumbeat (~1900 trims a day on a machine left alone) into a
+            // handful. Every trim is an `EmptyWorkingSet` sweep across the
+            // whole process tree, and each one makes the next dock/notch
+            // reveal fault its renderer back in - that is the stutter users
+            // feel when they come back to the keyboard. A trim that has
+            // already happened keeps its benefit; repeating it adds nothing
+            // but I/O.
+            let mut backoff_ms = RETRIM_MS;
 
             loop {
                 std::thread::sleep(Duration::from_millis(1_000));
@@ -385,19 +400,25 @@ pub fn start_reclaim_worker(app: tauri::AppHandle) {
                 let idle = since_interaction.min(system_idle_ms());
 
                 if idle < SETTLE_MS {
+                    // The user is back at the keyboard. Drop back to the base
+                    // interval so the next idle stretch trims promptly again.
+                    backoff_ms = RETRIM_MS;
                     continue;
                 }
 
                 let retrim = if crate::state::ANY_MEDIA_PLAYING.load(Ordering::Relaxed) {
                     MEDIA_RETRIM_MS
                 } else {
-                    RETRIM_MS
+                    backoff_ms
                 };
                 if !forced && now.saturating_sub(last_trim) < retrim {
                     continue;
                 }
 
                 last_trim = now;
+                // Back off while the user stays away. Capped, so a returning
+                // user is never more than RETRIM_MAX_MS behind a fresh trim.
+                backoff_ms = (backoff_ms * 2).min(RETRIM_MAX_MS);
                 let trimmed = trim_tree();
                 // Sweep every time: a settings window or a new renderer may
                 // have appeared since the last trim and would otherwise keep

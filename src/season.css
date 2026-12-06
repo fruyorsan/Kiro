@@ -1254,3 +1254,88 @@ html.perf-lite .season-layer {
 .season-pet-accessory.acc-scarf {
   bottom: 1px;
 }
+
+/* Accessory shapes, drawn in CSS so they scale with the sprite and never need
+   a second copy of the theme artwork. */
+.season-pet-accessory.acc-scarf {
+  width: 17px;
+  height: 5px;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #ff9a9a 0%, #d84a4f 60%, #a92f36 100%);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+.season-pet-accessory.acc-scarf::after {
+  content: "";
+  position: absolute;
+  right: -2px;
+  top: 3px;
+  width: 5px;
+  height: 7px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #d84a4f, #a92f36);
+  transform: rotate(-12deg);
+}
+
+.season-pet-accessory.acc-glasses {
+  display: flex;
+  gap: 1.5px;
+}
+
+.season-pet-accessory.acc-glasses::before,
+.season-pet-accessory.acc-glasses::after {
+  content: "";
+  width: 7px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(14, 20, 34, 0.82);
+  border: 0.8px solid rgba(255, 255, 255, 0.7);
+  box-shadow: 0 0 2px rgba(0, 0, 0, 0.45);
+}
+
+.season-pet-accessory.acc-crown {
+  width: 0;
+  height: 0;
+  border-left: 7px solid transparent;
+  border-right: 7px solid transparent;
+  border-bottom: 8px solid #f5c542;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.45));
+}
+
+.season-pet-accessory.acc-halo {
+  width: 14px;
+  height: 5px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 236, 150, 0.95);
+  box-shadow: 0 0 6px rgba(255, 224, 120, 0.85);
+}
+
+/* Moods that change the whole sprite rather than one limb. */
+.season-crab.is-sleep {
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.78)) brightness(0.84) saturate(0.82);
+}
+
+.season-crab.is-sleep svg {
+  animation: kiroPetSleepBreathe 3.8s ease-in-out infinite;
+}
+
+@keyframes kiroPetSleepBreathe {
+  0%, 100% { transform: translateY(0.4px) scaleY(0.97); }
+  50%      { transform: translateY(0px) scaleY(1); }
+}
+
+.season-crab.is-sweat svg {
+  animation: kiroPetSweatShiver 0.9s ease-in-out infinite;
+}
+
+@keyframes kiroPetSweatShiver {
+  0%, 100% { transform: translateX(0); }
+  25%      { transform: translateX(-0.6px); }
+  75%      { transform: translateX(0.6px); }
+}
+
+.season-crab.is-tired svg {
+  transform: translateY(1px) scaleY(0.94);
+  transform-origin: 50% 100%;
+  transition: transform 0.25s ease;
+}

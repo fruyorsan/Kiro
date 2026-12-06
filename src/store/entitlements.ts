@@ -16,6 +16,9 @@ import {
  */
 export const LEGACY_LICENSES_KEY = "kiro-polar-licenses";
 
+/** Prevents a double-click from burning two activation slots on Polar. */
+let activationLock = false;
+
 export interface StoredLicense {
   key: string;
   benefitId: string;
@@ -315,25 +318,31 @@ async function verify(license: StoredLicense): Promise<VerifyOutcome> {
 }
 
 export async function activateLicense(rawKey: string): Promise<ActivationResult> {
-  const key = rawKey.trim();
-  if (!key) throw new Error("empty");
+  if (activationLock) throw new Error("busy");
+  activationLock = true;
+  try {
+    const key = rawKey.trim();
+    if (!key) throw new Error("empty");
 
-  const result = await invoke<PolarActivation>("polar_activate_license", {
-    key,
-    organizationId: POLAR_ORG_ID,
-  });
-  const licenseKey = unwrapLicenseKey(result);
-  const product = productForBenefit(licenseKey.benefit_id ?? "");
-  if (!product) throw new Error("unknown-product");
-  const activationId = result.id ?? result.activation?.id ?? "";
-  if (!activationId) throw new Error("activation-missing");
-  const license = licenseFromPolar(key, result, activationId);
-  if (!license) throw new Error("not-found");
+    const result = await invoke<PolarActivation>("polar_activate_license", {
+      key,
+      organizationId: POLAR_ORG_ID,
+    });
+    const licenseKey = unwrapLicenseKey(result);
+    const product = productForBenefit(licenseKey.benefit_id ?? "");
+    if (!product) throw new Error("unknown-product");
+    const activationId = result.id ?? result.activation?.id ?? "";
+    if (!activationId) throw new Error("activation-missing");
+    const license = licenseFromPolar(key, result, activationId);
+    if (!license) throw new Error("not-found");
 
-  const list = rawLicenses.filter((item) => item.key !== key);
-  list.push(license);
-  await persist(list);
-  return { product, license };
+    const list = rawLicenses.filter((item) => item.key !== key);
+    list.push(license);
+    await persist(list);
+    return { product, license };
+  } finally {
+    activationLock = false;
+  }
 }
 
 export async function removeLicense(key: string): Promise<{ slotFreed: boolean }> {

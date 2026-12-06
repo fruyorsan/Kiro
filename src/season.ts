@@ -358,6 +358,8 @@ export const PET_SURFACE_SETTING = "kiro-pet-surface";
 export const PET_SPECIES_SETTING = "kiro-pet-species";
 export const PET_ACCESSORY_SETTING = "kiro-pet-accessory";
 export const PET_SCALE_SETTING = "kiro-pet-scale";
+/** Sit on the top edge of the window you are working in. */
+export const PET_PERCH_SETTING = "kiro-pet-perch";
 
 export type PetSurfaceMode = "both" | "dock" | "notch";
 export type PetSpeciesOverride =
@@ -380,6 +382,7 @@ export interface PetSettings {
   species: PetSpeciesOverride;
   accessory: PetAccessory;
   scale: PetScalePreset;
+  perch: boolean;
 }
 
 export const PET_SPECIES_TO_SEASON: Record<Exclude<PetSpeciesOverride, "auto">, SeasonEffect> = {
@@ -400,6 +403,7 @@ export function usePetSettings(): PetSettings {
   const [speciesRaw, setSpeciesRaw] = useState<string | null>(() => localStorage.getItem(PET_SPECIES_SETTING));
   const [accessoryRaw, setAccessoryRaw] = useState<string | null>(() => localStorage.getItem(PET_ACCESSORY_SETTING));
   const [scaleRaw, setScaleRaw] = useState<string | null>(() => localStorage.getItem(PET_SCALE_SETTING));
+  const [perchRaw, setPerchRaw] = useState<string | null>(() => localStorage.getItem(PET_PERCH_SETTING));
 
   useEffect(() => {
     const onStorage = () => {
@@ -408,6 +412,7 @@ export function usePetSettings(): PetSettings {
       setSpeciesRaw(localStorage.getItem(PET_SPECIES_SETTING));
       setAccessoryRaw(localStorage.getItem(PET_ACCESSORY_SETTING));
       setScaleRaw(localStorage.getItem(PET_SCALE_SETTING));
+      setPerchRaw(localStorage.getItem(PET_PERCH_SETTING));
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
@@ -419,6 +424,7 @@ export function usePetSettings(): PetSettings {
     [PET_SPECIES_SETTING]: (v) => setSpeciesRaw(String(v)),
     [PET_ACCESSORY_SETTING]: (v) => setAccessoryRaw(String(v)),
     [PET_SCALE_SETTING]: (v) => setScaleRaw(String(v)),
+    [PET_PERCH_SETTING]: (v) => setPerchRaw(String(v)),
   });
 
   return useMemo(() => {
@@ -435,6 +441,7 @@ export function usePetSettings(): PetSettings {
         : "none";
     const scale: PetScalePreset =
       scaleRaw === "normal" ? "normal" : "small";
-    return { enabled, surface, species, accessory, scale };
-  }, [enabledRaw, surfaceRaw, speciesRaw, accessoryRaw, scaleRaw]);
+    const perch = perchRaw !== "false";
+    return { enabled, surface, species, accessory, scale, perch };
+  }, [enabledRaw, surfaceRaw, speciesRaw, accessoryRaw, scaleRaw, perchRaw]);
 }

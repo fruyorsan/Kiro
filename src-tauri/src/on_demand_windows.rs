@@ -181,15 +181,68 @@ fn present(win: &WebviewWindow) {
     ));
     // Forcing a foreground activation needs a Win32 hint that has no equivalent
     // in the X11/Wayland protocols; `set_focus` above is the portable part.
+    //
+    // `SetForegroundWindow` alone is not enough: Windows refuses it for a
+    // process that does not own the foreground, which is exactly the case here
+    // (the user clicks the dock, but the dock window is click-through and the
+    // real foreground is whatever app they were working in). The message then
+    // looks like "Settings never opens" even though the window exists, is
+    // visible and has focus - it is simply painted behind the other window.
+    //
+    // Attaching to the foreground thread's input queue lifts the restriction,
+    // and the brief TOPMOST flip raises the window above a normal one. The
+    // topmost flag is dropped again right after, so the window keeps behaving
+    // like an ordinary app (it must not float over games).
     #[cfg(kiro_windows)]
     if let Ok(hwnd) = win.hwnd() {
         unsafe {
             use windows::Win32::UI::WindowsAndMessaging::{
-                SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+                BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId,
+                SetForegroundWindow, SetWindowPos, ShowWindow, HWND_NOTOPMOST, HWND_TOPMOST,
+                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_RESTORE, SW_SHOW,
             };
+            // `AttachThreadInput` lives in the Threading module in this
+            // windows-rs version, not in WindowsAndMessaging.
+            use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
             let _ = ShowWindow(hwnd, SW_SHOW);
             let _ = ShowWindow(hwnd, SW_RESTORE);
+
+            let foreground = GetForegroundWindow();
+            let mut fg_pid = 0u32;
+            let fg_thread = if foreground.0.is_null() {
+                0
+            } else {
+                GetWindowThreadProcessId(foreground, Some(&mut fg_pid))
+            };
+            let this_thread = GetCurrentThreadId();
+            let attached = fg_thread != 0
+                && fg_thread != this_thread
+                && AttachThreadInput(this_thread, fg_thread, true).as_bool();
+
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+            let _ = BringWindowToTop(hwnd);
             let _ = SetForegroundWindow(hwnd);
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_NOTOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+
+            if attached {
+                let _ = AttachThreadInput(this_thread, fg_thread, false);
+            }
         }
     }
 }
@@ -206,7 +259,11 @@ fn set_memory_level(win: &WebviewWindow, low: bool) {
         let Ok(core) = webview.controller().CoreWebView2() else {
             return;
         };
-        let Ok(core) = core.cast::<ICoreWebView2_19>() else {
+        // ICoreWebView2_19 (SetMemoryUsageTargetLevel) requires WebView2 Runtime >= 109.
+        // On older Windows 10 installs the cast fails silently; log once and skip.
+        let Ok(core19) = core.cast::<ICoreWebView2_19>() else {
+            #[cfg(debug_assertions)]
+            eprintln!("[kiro] WebView2 < 109: memory limiter unavailable");
             return;
         };
         let level = if low {
@@ -214,7 +271,7 @@ fn set_memory_level(win: &WebviewWindow, low: bool) {
         } else {
             COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
         };
-        let _ = core.SetMemoryUsageTargetLevel(level);
+        let _ = core19.SetMemoryUsageTargetLevel(level);
     });
     // WebKitGTK has no per-webview memory target level. Windows are still hidden
     // so the compositor can stop rendering them; the flags below keep the shared
@@ -232,16 +289,21 @@ fn set_suspended(win: &WebviewWindow, suspend: bool) {
         let Ok(core) = webview.controller().CoreWebView2() else {
             return;
         };
-        let Ok(core) = core.cast::<ICoreWebView2_3>() else {
+        // ICoreWebView2_3 (TrySuspend/Resume) requires WebView2 Runtime >= 94.
+        // Older runtimes just skip suspend; the memory trimmer still trims the
+        // working set so the effect is similar.
+        let Ok(core3) = core.cast::<ICoreWebView2_3>() else {
+            #[cfg(debug_assertions)]
+            eprintln!("[kiro] WebView2 < 94: suspend unavailable");
             return;
         };
 
         if suspend {
-            let _ = core.TrySuspend(
+            let _ = core3.TrySuspend(
                 &webview2_com::TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(()))),
             );
         } else {
-            let _ = core.Resume();
+            let _ = core3.Resume();
         }
     });
     #[cfg(not(kiro_windows))]

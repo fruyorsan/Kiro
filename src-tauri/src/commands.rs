@@ -6,7 +6,7 @@ use windows::core::Interface;
 use windows::Win32::Foundation::{HWND, LPARAM};
 #[cfg(kiro_windows)]
 use windows::Win32::UI::WindowsAndMessaging::EnumWindows;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::types::{MediaInfo, IntRect, AppInfo, BrightnessChangeEvent};
 #[cfg(kiro_windows)]
@@ -3031,6 +3031,7 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
 
     // Hide the dock/notch pet while the desktop follower is active so there is
     // only one pet on screen — it genuinely leaves the dock to chase the pointer.
+    PET_FOLLOW_ACTIVE.store(true, Ordering::Relaxed);
     let _ = app.emit("kiro-pet-follow-state", true);
 
     let initial = app.cursor_position().unwrap_or(tauri::PhysicalPosition::new(500.0, 500.0));
@@ -3079,6 +3080,7 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
             let _ = w.hide();
         }
         let _ = app.emit("kiro-pet-follow-state", false);
+        PET_FOLLOW_ACTIVE.store(false, Ordering::Relaxed);
         RUNNING.store(false, Ordering::SeqCst);
     });
 }
@@ -4695,6 +4697,278 @@ pub fn get_uptime_secs() -> Result<u64, String> {
     // does. Milliseconds are all the uptime widget shows seconds for.
     unsafe { Ok(windows::Win32::System::SystemInformation::GetTickCount64() / 1000) }
 }
+
+/// Everything the theme pet's mood depends on, read in one call.
+///
+/// The pet reacts to the machine it lives on (hot CPU, low battery, a game in
+/// the foreground) and to the user being away. Polling one command every few
+/// seconds keeps that cheap: the dashboard widgets already call the CPU and RAM
+/// helpers separately, and doing the same from the pet would double the work.
+#[derive(serde::Serialize, Clone)]
+pub struct PetAmbient {
+    pub cpu: u32,
+    pub ram: f32,
+    /// `None` on a desktop with no battery.
+    pub battery: Option<u8>,
+    pub charging: bool,
+    /// Seconds since the last keyboard or mouse input, system-wide.
+    pub idle_secs: u64,
+    /// A game is in the foreground and Kiro has stepped aside for it.
+    pub game: bool,
+    /// Any fullscreen app owns the foreground.
+    pub fullscreen: bool,
+}
+
+#[cfg(kiro_windows)]
+#[tauri::command]
+pub fn get_pet_ambient() -> Result<PetAmbient, String> {
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    use windows::Win32::System::SystemInformation::GetTickCount;
+
+    let cpu = get_cpu_usage().unwrap_or(0);
+    let ram = get_ram_usage().unwrap_or(0.0);
+
+    let mut battery = None;
+    let mut charging = false;
+    unsafe {
+        let mut status = SYSTEM_POWER_STATUS::default();
+        if GetSystemPowerStatus(&mut status).is_ok() {
+            // 255 means "unknown" - desktops report that instead of 100.
+            if status.BatteryLifePercent != 255 {
+                battery = Some(status.BatteryLifePercent);
+            }
+            charging = status.ACLineStatus == 1;
+        }
+    }
+
+    let idle_secs = unsafe {
+        let mut info = LASTINPUTINFO {
+            cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+            dwTime: 0,
+        };
+        if GetLastInputInfo(&mut info).as_bool() {
+            let now = GetTickCount();
+            now.wrapping_sub(info.dwTime) as u64 / 1000
+        } else {
+            0
+        }
+    };
+
+    Ok(PetAmbient {
+        cpu,
+        ram,
+        battery,
+        charging,
+        idle_secs,
+        game: CURRENT_FOREGROUND_GAME_FULLSCREEN.load(Ordering::Relaxed),
+        fullscreen: CURRENT_FOREGROUND_FULLSCREEN.load(Ordering::Relaxed),
+    })
+}
+
+/// True while the desktop follower owns the little pet window.
+#[cfg(kiro_windows)]
+pub static PET_FOLLOW_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+#[cfg(kiro_windows)]
+static PET_PERCH_ENABLED: AtomicBool = AtomicBool::new(false);
+#[cfg(kiro_windows)]
+static PET_PERCH_RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Turns the "sit on the top edge of the window you are working in" behaviour
+/// on or off.
+///
+/// The pet cannot do this from the dock: that window stops at the taskbar, and
+/// the notch only covers the top of the screen. It rides in the same tiny
+/// always-on-top window the cursor follower uses. A cheap 60 ms loop watches the
+/// foreground window; when it has been sitting still for a while the pet climbs
+/// onto its title bar, and the moment the window is dragged the pet falls off and
+/// goes back to the dock.
+#[cfg(kiro_windows)]
+#[tauri::command]
+pub fn set_pet_perch_enabled(app: AppHandle, enabled: bool) {
+    PET_PERCH_ENABLED.store(enabled, Ordering::Relaxed);
+    if !enabled {
+        return;
+    }
+    if PET_PERCH_RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || perch_watcher(app));
+}
+
+#[cfg(kiro_windows)]
+fn perch_watcher(app: AppHandle) {
+    use std::time::{Duration, Instant};
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetSystemMetrics, GetWindowLongW, GetWindowRect, GetWindowTextLengthW,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_STYLE, SM_CXSCREEN, SM_CYSCREEN,
+        WS_CAPTION, WS_CHILD,
+    };
+
+    /// How long the foreground window must stay put before the pet climbs it.
+    const SETTLE: Duration = Duration::from_secs(11);
+    /// After returning, do not climb again for a while. Ambient, not constant.
+    const COOLDOWN: Duration = Duration::from_secs(180);
+    /// How long it sits on a window before slipping back on its own.
+    const LINGER: Duration = Duration::from_secs(25);
+
+    let mut last_hwnd: isize = 0;
+    let mut last_rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    let mut stable_since = Instant::now();
+    let mut perched_hwnd: isize = 0;
+    let mut perched_since = Instant::now();
+    let mut cooldown_until: Option<Instant> = None;
+
+    let pet_window = |app: &AppHandle| app.get_webview_window("pet");
+
+    let hide = |app: &AppHandle| {
+        if let Some(win) = pet_window(app) {
+            let _ = win.hide();
+        }
+        let _ = app.emit("kiro-pet-perch", "leave");
+    };
+
+    // Leaves the perch: play the fall for a moment, then hide.
+    let fall = |app: &AppHandle, from_y: i32, from_x: i32| {
+        let _ = app.emit("kiro-pet-perch", "fall");
+        if let Some(win) = pet_window(app) {
+            let mut y = from_y;
+            let mut vy = 40.0f32;
+            for _ in 0..20 {
+                vy += 240.0;
+                y += (vy * 0.02) as i32;
+                let _ = win.set_position(tauri::PhysicalPosition::new(from_x, y));
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let _ = win.hide();
+        }
+        let _ = app.emit("kiro-pet-perch", "leave");
+    };
+
+    while PET_PERCH_ENABLED.load(Ordering::Relaxed) && !SHUTTING_DOWN.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(60));
+
+        if PET_FOLLOW_ACTIVE.load(Ordering::Relaxed) {
+            if perched_hwnd != 0 {
+                hide(&app);
+                perched_hwnd = 0;
+                cooldown_until = Some(Instant::now() + COOLDOWN);
+            }
+            continue;
+        }
+
+        let hwnd = unsafe { GetForegroundWindow() };
+        if hwnd.is_invalid() {
+            if perched_hwnd != 0 {
+                hide(&app);
+                perched_hwnd = 0;
+            }
+            continue;
+        }
+
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        let own = pid == std::process::id();
+
+        let mut rect = RECT::default();
+        let readable = !own
+            && unsafe { IsWindowVisible(hwnd).as_bool() }
+            && !unsafe { IsIconic(hwnd).as_bool() }
+            && unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok()
+            && unsafe { GetWindowTextLengthW(hwnd) } > 0;
+
+        let mut candidate = false;
+        if readable {
+            let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32;
+            let w = rect.right - rect.left;
+            let h = rect.bottom - rect.top;
+            let (sw, sh) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+            let has_bar = style & WS_CAPTION.0 != 0 && style & WS_CHILD.0 == 0;
+            // Fullscreen and maximized windows have their "top edge" under the
+            // notch or off-screen, so there is nothing to sit on.
+            let not_fullscreen = w < sw - 4 || h < sh - 4;
+            candidate = has_bar && not_fullscreen && w > 320 && h > 200;
+        }
+
+        let key = hwnd.0 as isize;
+        let moved = rect.left != last_rect.left
+            || rect.top != last_rect.top
+            || rect.right != last_rect.right
+            || rect.bottom != last_rect.bottom;
+
+        if !candidate {
+            if perched_hwnd != 0 {
+                hide(&app);
+                perched_hwnd = 0;
+                cooldown_until = Some(Instant::now() + COOLDOWN);
+            }
+            last_hwnd = 0;
+            continue;
+        }
+
+        if perched_hwnd != 0 {
+            if key != perched_hwnd {
+                // The user switched apps: the pet does not teleport across.
+                hide(&app);
+                perched_hwnd = 0;
+                cooldown_until = Some(Instant::now() + COOLDOWN);
+            } else if moved {
+                // The window is being dragged: that is the pet's cue to fall.
+                let (px, py) = perch_position(&app, &rect);
+                fall(&app, py, px);
+                perched_hwnd = 0;
+                cooldown_until = Some(Instant::now() + COOLDOWN);
+            } else if perched_since.elapsed() > LINGER {
+                hide(&app);
+                perched_hwnd = 0;
+                cooldown_until = Some(Instant::now() + COOLDOWN);
+            }
+            continue;
+        }
+
+        if key != last_hwnd || moved {
+            last_hwnd = key;
+            last_rect = rect;
+            stable_since = Instant::now();
+            continue;
+        }
+
+        let cooled = cooldown_until.map(|t| Instant::now() >= t).unwrap_or(true);
+        if cooled && stable_since.elapsed() >= SETTLE {
+            let (px, py) = perch_position(&app, &rect);
+            if let Some(win) = pet_window(&app) {
+                let _ = win.set_position(tauri::PhysicalPosition::new(px, py));
+                let _ = win.show();
+            }
+            let _ = app.emit("kiro-pet-perch", "perched");
+            perched_hwnd = key;
+            perched_since = Instant::now();
+        }
+    }
+
+    if perched_hwnd != 0 {
+        hide(&app);
+    }
+    PET_PERCH_RUNNING.store(false, Ordering::SeqCst);
+}
+
+/// Where the pet window must sit so the sprite's feet rest on the window's top
+/// edge. The sprite is centred in a 150x170 logical window and its feet land at
+/// about 62% of the height, so the window is lifted by that much.
+#[cfg(kiro_windows)]
+fn perch_position(app: &AppHandle, rect: &windows::Win32::Foundation::RECT) -> (i32, i32) {
+    let (w, h) = app
+        .get_webview_window("pet")
+        .and_then(|win| win.outer_size().ok().map(|s| (s.width as i32, s.height as i32)))
+        .unwrap_or((188, 212));
+    let feet = (h as f32 * 0.62) as i32;
+    let x = (rect.left + rect.right) / 2 - w / 2;
+    let y = rect.top - feet + 2;
+    (x, y)
+}
+
 
 #[derive(serde::Serialize, Clone)]
 pub struct ProcessInfo {

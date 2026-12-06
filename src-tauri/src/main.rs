@@ -307,6 +307,8 @@ fn main() {
             get_ram_usage,
             get_disk_space,
             get_uptime_secs,
+            get_pet_ambient,
+            set_pet_perch_enabled,
             get_network_speed,
             get_running_processes,
             kill_process,
@@ -471,80 +473,79 @@ fn main() {
             // `build` fail; that used to abort the setup hook, so the whole app
             // exited on startup. A missing tray is not a reason to have no
             // Kiro: every tray action is also reachable from the dock menu.
-            let tray_result: tauri::Result<()> = (|| {
-                use tauri::menu::{Menu, MenuItem};
-                use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-                std::thread::spawn(|| {
-                    std::thread::sleep(std::time::Duration::from_secs(5));
-                    crate::tray_icons::warm_up();
-                });
-                let handle = app.handle();
-                let make = |id: &str, key: &'static str| -> tauri::Result<MenuItem<tauri::Wry>> {
-                    let item = MenuItem::with_id(app, id, crate::i18n::tr(handle, key), true, None::<&str>)?;
-                    crate::i18n::register_tray_item(item.clone(), key);
-                    Ok(item)
-                };
-                let quit_item = make("quit", "general.quit")?;
-                let restart_item = make("restart", "general.restart")?;
-                let settings_item = make("settings", "dockmenu.openSettings")?;
-                let calendar_item = make("calendar", "dockmenu.openCalendar")?;
-                let menu = Menu::with_items(app, &[&calendar_item, &settings_item, &restart_item, &quit_item])?;
-                let ah = app.handle().clone();
-                let mut tray = TrayIconBuilder::new();
-                // Without a bundled icon default_window_icon() is None; the old
-                // unwrap panicked the whole startup and left no tray at all.
-                if let Some(icon) = app.default_window_icon() {
-                    tray = tray.icon(icon.clone());
-                }
-                tray
-                    .tooltip("Kiro")
-                    .menu(&menu)
-                    .on_menu_event(move |_, event| match event.id().as_ref() {
-                        "quit" => {
-                            crate::commands::restore_taskbar_and_exit(&ah);
-                        }
-                        "restart" => {
-                            crate::state::SHUTTING_DOWN.store(true, std::sync::atomic::Ordering::Relaxed);
-                            // Only the Windows build reserves screen edges; on Linux the
-                            // windows are ordinary and simply get destroyed.
-                            #[cfg(kiro_windows)]
-                            for (label, w) in ah.webview_windows() {
-                                if crate::state::is_notch_label(&label) || crate::state::is_dock_label(&label) {
-                                    if let Ok(hwnd) = w.hwnd() { unregister_appbar_native(hwnd); }
-                                }
+            //
+            // Create the tray in a background task so a failure never blocks
+            // startup. The first 5 seconds are the most fragile window for
+            // Wayland/GNOME sessions that need a moment to register their
+            // StatusNotifier host.
+            let app_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                let tray_result: tauri::Result<()> = (|| {
+                    use tauri::menu::{Menu, MenuItem};
+                    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+                    let make = |id: &str, key: &'static str| -> tauri::Result<MenuItem<tauri::Wry>> {
+                        let item = MenuItem::with_id(&app_handle, id, crate::i18n::tr(&app_handle, key), true, None::<&str>)?;
+                        crate::i18n::register_tray_item(item.clone(), key);
+                        Ok(item)
+                    };
+                    let quit_item = make("quit", "general.quit")?;
+                    let restart_item = make("restart", "general.restart")?;
+                    let settings_item = make("settings", "dockmenu.openSettings")?;
+                    let calendar_item = make("calendar", "dockmenu.openCalendar")?;
+                    let menu = Menu::with_items(&app_handle, &[&calendar_item, &settings_item, &restart_item, &quit_item])?;
+                    let ah = app_handle.clone();
+                    let mut tray = TrayIconBuilder::new();
+                    if let Some(icon) = app_handle.default_window_icon() {
+                        tray = tray.icon(icon.clone());
+                    }
+                    tray
+                        .tooltip("Kiro")
+                        .menu(&menu)
+                        .on_menu_event(move |_, event| match event.id().as_ref() {
+                            "quit" => {
+                                crate::commands::restore_taskbar_and_exit(&ah);
                             }
-                            if let Some(w) = ah.get_webview_window("settings") { let _ = w.destroy(); }
-                            if let Some(w) = ah.get_webview_window("calendar") { let _ = w.destroy(); }
-                            if let Some(w) = ah.get_webview_window("notepad") { let _ = w.destroy(); }
-                            std::env::set_var("KIRO_RESTARTING", "1");
-                            close_single_instance_handles();
-
-                            ah.restart();
-                        }
-                        "settings" => {
-                            crate::commands::open_settings_window(ah.clone());
-                        }
-                        "calendar" => {
-                            crate::commands::open_calendar_window(ah.clone());
-                        }
-                        _ => {}
-                    })
-                    .on_tray_icon_event(|tray, event| {
-                        if let TrayIconEvent::Click {
-                            button: MouseButton::Left,
-                            button_state: MouseButtonState::Up,
-                            ..
-                        } = event
-                        {
-                            crate::commands::open_settings_window(tray.app_handle().clone());
-                        }
-                    })
-                    .build(app)?;
-                Ok(())
-            })();
-            if let Err(err) = tray_result {
-                crate::diagnostics::log(&format!("tray unavailable, continuing without it: {err}"));
-            }
+                            "restart" => {
+                                crate::state::SHUTTING_DOWN.store(true, std::sync::atomic::Ordering::Relaxed);
+                                #[cfg(kiro_windows)]
+                                for (label, w) in ah.webview_windows() {
+                                    if crate::state::is_notch_label(&label) || crate::state::is_dock_label(&label) {
+                                        if let Ok(hwnd) = w.hwnd() { unregister_appbar_native(hwnd); }
+                                    }
+                                }
+                                if let Some(w) = ah.get_webview_window("settings") { let _ = w.destroy(); }
+                                if let Some(w) = ah.get_webview_window("calendar") { let _ = w.destroy(); }
+                                if let Some(w) = ah.get_webview_window("notepad") { let _ = w.destroy(); }
+                                std::env::set_var("KIRO_RESTARTING", "1");
+                                close_single_instance_handles();
+                                ah.restart();
+                            }
+                            "settings" => {
+                                crate::commands::open_settings_window(ah.clone());
+                            }
+                            "calendar" => {
+                                crate::commands::open_calendar_window(ah.clone());
+                            }
+                            _ => {}
+                        })
+                        .on_tray_icon_event(|tray, event| {
+                            if let TrayIconEvent::Click {
+                                button: MouseButton::Left,
+                                button_state: MouseButtonState::Up,
+                                ..
+                            } = event
+                            {
+                                crate::commands::open_settings_window(tray.app_handle().clone());
+                            }
+                        })
+                        .build(&app_handle)?;
+                    Ok(())
+                })();
+                if let Err(err) = tray_result {
+                    crate::diagnostics::log(&format!("tray unavailable, continuing without it: {err}"));
+                }
+            });
 
             // Support hook: `KIRO_DEBUG_OPEN=calendar|settings|notepad` opens
             // that panel a few seconds after startup, so a user who reports

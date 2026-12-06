@@ -996,8 +996,27 @@ pub fn get_uptime_secs() -> Result<u64, String> {
 }
 
 #[tauri::command]
-pub fn get_running_processes() -> Result<Vec<ProcessInfo>, String> {
-    let entries = std::fs::read_dir("/proc").map_err(|e| e.to_string())?;
+pub fn get_pet_ambient() -> Result<crate::commands::PetAmbient, String> {
+    // /proc/uptime is boot time, not idleness, and this desktop is driven by the
+    // pointer the app never gets to see. Reporting zero idle keeps the pet awake
+    // instead of pretending the user left, which is the graceful direction.
+    Ok(crate::commands::PetAmbient {
+        cpu: get_cpu_usage().unwrap_or(0),
+        ram: get_ram_usage().unwrap_or(0.0),
+        battery: None,
+        charging: false,
+        idle_secs: 0,
+        game: false,
+        fullscreen: false,
+    })
+}
+
+/// Pencereye tüneme is a Win32 window walk; on Linux the pet stays in the dock.
+#[tauri::command]
+pub fn set_pet_perch_enabled(_enabled: bool) {}
+
+#[tauri::command]
+pub fn get_running_processes() -> Result<Vec<ProcessInfo>, String> {    let entries = std::fs::read_dir("/proc").map_err(|e| e.to_string())?;
     let mut processes = Vec::new();
     for entry in entries.flatten() {
         let pid: u32 = match entry.file_name().to_string_lossy().parse() {

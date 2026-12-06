@@ -80,6 +80,13 @@ pub fn init() {
         std::process::id(),
         platform_label()
     ));
+    #[cfg(not(kiro_windows))]
+    {
+        // X11 click-through works; native Wayland has no input shape API.
+        // The notch/dock will capture clicks on transparent areas on Wayland
+        // (GNOME default, KDE Plasma 6). This is a platform limitation, not a bug.
+        log("note: Wayland input shape unsupported; notch/dock click-through limited to X11/XWayland");
+    }
 }
 
 pub fn log_dir() -> Option<PathBuf> {

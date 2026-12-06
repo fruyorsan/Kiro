@@ -278,6 +278,7 @@ fn place_flyout(flyout: HWND, anchor: Option<(i32, i32)>) {
     }
 }
 
+#[allow(dead_code)]
 pub fn warm_up() {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);

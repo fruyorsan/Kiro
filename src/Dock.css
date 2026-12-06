@@ -355,18 +355,40 @@ body {
      padding transition makes it measure the wrong target and snap at the end. */
   overflow: visible;
   /* Re-enable pointer events for the dock itself */
+  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
 }
 
 .dock.dock-impacted {
   padding: 8px 14px;
 }
 
+/* The icon row must never paint outside the pill. The dock is a compact pill
+   whose width framer-motion animates from 34 px up to fit its content; while
+   that spring runs, and whenever the window is narrower than the row (a very
+   wide pin set, a small screen, a big UI scale), the icons used to spill past
+   the rounded background and hang over the desktop because `overflow` was
+   `visible`. Worse, the spill stayed after adding an app: the row was measured
+   once and never re-constrained, so the new icon landed outside the bar.
+   Capping the row and letting it scroll keeps every icon inside the pill and
+   makes adding an app safe no matter how many are pinned. */
 .dock-reorder-container {
   display: flex;
   flex-direction: row;
   align-items: center;
   gap: 12px;
-  overflow: visible;
+  overflow-x: auto;
+  overflow-y: visible;
+  max-width: calc(100vw - 64px);
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  /* Icons are dragged with pointer events; the row must not turn into a
+     scroll gesture surface mid-drag. */
+  overscroll-behavior-x: contain;
+}
+
+.dock-reorder-container::-webkit-scrollbar {
+  display: none;
 }
 
 .dock-reorder-group {
@@ -374,6 +396,7 @@ body {
   flex-direction: row;
   align-items: center;
   gap: 12px;
+  flex-shrink: 0;
 }
 
 /* An empty group (all pinned, or all unpinned) still took part in the parent's

@@ -1,5 +1,6 @@
 ﻿import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
+import { invoke } from "@tauri-apps/api/core";
 import {
   usePetSettings,
   useSeason,
@@ -14,6 +15,16 @@ import {
 } from "./clumpSim";
 import { DEV_UNLOCK, entitlementHasTheme, useEntitlements } from "../store/entitlements";
 import { isPremiumTheme } from "../store/catalog";
+import {
+  addHappiness,
+  happinessLevel,
+  isMorning,
+  isNight,
+  readHappiness,
+  seasonalAccessory,
+  usePetAmbient,
+  type PetDress,
+} from "../petBehaviour";
 import { renderThemePetSvg } from "./petArt";
 import "../season.css";
 
@@ -153,7 +164,7 @@ const POP_REST_CLOTH = 1.9;
 const POP_REST_BALL = 0.45;
 const POP_GRAVITY = 640;
 
-type PetMood = "roam" | "happy" | "alert" | "curled" | "tongue" | "webdrop";
+type PetMood = "roam" | "happy" | "alert" | "curled" | "tongue" | "webdrop" | "startle" | "sweat" | "tired";
 
 interface CrabSpec {
   active: boolean;
@@ -173,6 +184,10 @@ interface CrabSpec {
   transferOutTimer: number;
   webDropY: number;
   scaleBoost: number;
+  /** Asleep after a long idle stretch or on a quiet night. */
+  sleeping: boolean;
+  /** While > 0 the pet was just woken and stays up regardless of idleness. */
+  awakeFor: number;
 }
 
 interface SnowmanSpec {
@@ -1997,9 +2012,116 @@ export function SeasonLayer({
       (openBottom ? petSettings.surface === "dock" : petSettings.surface === "notch"));
   const effectivePetSeason: SeasonEffect | null = season;
   const renderedPetSeason: SeasonEffect | null = petPreview ?? effectivePetSeason;
+  // The user's chosen accessory always wins; otherwise the season decides, so a
+  // winter theme gets a scarf and a summer one sunglasses without anyone opening
+  // settings.
+  const accessoryDress: PetDress =
+    petSettings.accessory !== "none"
+      ? (petSettings.accessory as PetDress)
+      : seasonalAccessory(renderedPetSeason);
   const petScaleMult =
     petScaleOverride ??
     (petSettings.scale === "small" ? 0.82 : 1);
+
+  // ---- The pet's little brain -------------------------------------------------
+  // Ambient signals are polled once every quarter minute, never per frame; the
+  // animation loop only reads the resulting flags.
+  const ambient = usePetAmbient(petAllowedOnSurface);
+  const [happiness, setHappiness] = useState<number>(() => readHappiness());
+  // The pet can leave the dock to sit on a window's title bar (a separate tiny
+  // window does that). While it is out, the dock copy hides so there is only
+  // ever one of it on screen. Only a ref is needed: the frame loop reads it.
+  const perchedRef = useRef(false);
+  const brainRef = useRef({
+    cpu: 0,
+    ram: 0,
+    battery: null as number | null,
+    charging: false,
+    idleSecs: 0,
+    game: false,
+    night: false,
+    morning: false,
+    happiness: 70,
+    accessory: "none" as PetDress,
+    notifyAt: 0,
+    notifyHandled: 0,
+    lastSweatAt: 0,
+    lastYawnAt: 0,
+    lastHappyAt: 0,
+  });
+
+  useEffect(() => {
+    const b = brainRef.current;
+    b.cpu = ambient.cpu;
+    b.ram = ambient.ram;
+    b.battery = ambient.battery;
+    b.charging = ambient.charging;
+    b.idleSecs = ambient.idleSecs;
+    b.game = ambient.game;
+  }, [ambient]);
+
+  useEffect(() => {
+    const b = brainRef.current;
+    b.night = isNight();
+    b.morning = isMorning();
+    b.accessory = accessoryDress;
+    // Re-evaluated on a timer so the pet falls asleep / yawns when the clock
+    // crosses a boundary without needing a reload. The check itself is trivial.
+    const timer = window.setInterval(() => {
+      b.night = isNight();
+      b.morning = isMorning();
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [accessoryDress, ambient]);
+
+  useEffect(() => {
+    brainRef.current.happiness = happiness;
+  }, [happiness]);
+
+  // Events from the rest of the app: a notification makes the pet jump, and the
+  // perching window tells the dock copy to hide while it is out.
+  useEffect(() => {
+    let alive = true;
+    let offPerch: (() => void) | undefined;
+    let offNotify: (() => void) | undefined;
+    try {
+      listen<string>("kiro-pet-perch", (event) => {
+        if (!alive) return;
+        const state = String(event.payload ?? "");
+        const out = state === "perched" || state === "fall";
+        perchedRef.current = out;
+      }).then((fn) => {
+        if (!alive) fn();
+        else offPerch = fn;
+      }).catch(() => {});
+
+      listen<unknown>("kiro-pet-notify", () => {
+        if (!alive) return;
+        brainRef.current.notifyAt = performance.now();
+      }).then((fn) => {
+        if (!alive) fn();
+        else offNotify = fn;
+      }).catch(() => {});
+    } catch {
+      /* no Tauri host (preview harness) */
+    }
+    return () => {
+      alive = false;
+      offPerch?.();
+      offNotify?.();
+    };
+  }, []);
+
+  // Only the dock owns the perching watcher: it is alive all day, and the notch
+  // window lives at the top of the screen where windows do not have title bars.
+  useEffect(() => {
+    if (!openBottom) return;
+    const enabled = petAllowedOnSurface && petSettings.perch && petPreview === null;
+    invoke("set_pet_perch_enabled", { enabled }).catch(() => {});
+    return () => {
+      if (enabled) invoke("set_pet_perch_enabled", { enabled: false }).catch(() => {});
+    };
+  }, [openBottom, petAllowedOnSurface, petSettings.perch, petPreview]);
   const uid = useId().replace(/:/g, "");
   const snowGradId = `kiroSnowFill-${uid}`;
   const iceGradId = `kiroIceFill-${uid}`;
@@ -2157,6 +2279,8 @@ export function SeasonLayer({
       transferOutTimer: 0,
       webDropY: 0,
       scaleBoost: 0,
+      sleeping: false,
+      awakeFor: 0,
     },
     pop: Array.from({ length: MAX_POP_PIECES }, () => ({
       active: false,
@@ -2494,6 +2618,16 @@ export function SeasonLayer({
     const applyPointer = (rx: number, ry: number, source: "move" | "down" | "native") => {
       const sim = simRef.current;
       if (sim.w <= 0) return;
+
+      // A hand anywhere near the surface wakes a napping pet: the whole point of
+      // the sleep state is that it ends the moment it is noticed.
+      const sleepingPet = sim.crab;
+      sleepingPet.awakeFor = 8;
+      if (sleepingPet.sleeping) {
+        sleepingPet.sleeping = false;
+        sleepingPet.emote = "!";
+        sleepingPet.emoteTimer = 1.1;
+      }
 
       // Same band as before: the visible surface plus the small overhang the
       // ball and icicles occupy. The theme ornaments outside it are fed by the
@@ -3273,9 +3407,85 @@ export function SeasonLayer({
         sim.w > 60;
       if (hasThemePet && petEl) {
         const cr = sim.crab;
+        const brain = brainRef.current;
+        const nowSec = now / 1000;
         const isFlyer = pSeason === "blossom" || pSeason === "gilded" || pSeason === "helios" || pSeason === "minecraft";
         const isHopper = pSeason === "rain";
         const edgeSign = sim.ridgeEdge === "bottom" ? -1 : 1;
+
+        // A notification arrives once and the pet jumps once: mark it as read so
+        // the flag does not retrigger every frame.
+        if (brain.notifyAt > 0 && brain.notifyAt !== brain.notifyHandled) {
+          brain.notifyHandled = brain.notifyAt;
+          if (!perchedRef.current && cr.active) {
+            cr.hopVy = -180;
+            cr.hopY = -2;
+            cr.scaleBoost = 0.24;
+            cr.mood = "alert";
+            cr.moodTimer = 1.5;
+            cr.emote = "!";
+            cr.emoteTimer = 1.7;
+            cr.pauseTimer = 0;
+          }
+        }
+
+        // Sleep: a long stretch with no keyboard or mouse, or a late night with
+        // only a short pause. Any pointer activity wakes it for a few seconds.
+        if (cr.awakeFor > 0) cr.awakeFor = Math.max(0, cr.awakeFor - dt);
+        const sleepyNow =
+          !perchedRef.current &&
+          cr.awakeFor <= 0 &&
+          (brain.idleSecs >= 180 || (brain.night && brain.idleSecs >= 75));
+        if (sleepyNow && !cr.sleeping) {
+          cr.sleeping = true;
+          cr.mood = "roam";
+          cr.moodTimer = 0;
+          cr.hopY = 0;
+          cr.hopVy = 0;
+          cr.emote = "💤";
+          cr.emoteTimer = 2.8;
+        } else if (!sleepyNow && cr.sleeping) {
+          cr.sleeping = false;
+        }
+
+        const hot = brain.cpu >= 85 || brain.ram >= 92;
+        const lowBattery = brain.battery !== null && brain.battery <= 20 && !brain.charging;
+        const cheer = happinessLevel(brain.happiness);
+
+        // Ambient moods only take over while the pet is simply roaming, so a
+        // freshly petted or startled pet is never cut off mid-reaction.
+        if (!cr.sleeping && cr.active && !perchedRef.current && cr.mood === "roam" && cr.moodTimer === 0) {
+          if (hot && nowSec - brain.lastSweatAt > 42) {
+            brain.lastSweatAt = nowSec;
+            cr.mood = "sweat";
+            cr.moodTimer = 2.2;
+            cr.emote = "💦";
+            cr.emoteTimer = 2.0;
+            cr.pauseTimer = Math.max(cr.pauseTimer, 0.7);
+          } else if (lowBattery && nowSec - brain.lastYawnAt > 55) {
+            brain.lastYawnAt = nowSec;
+            cr.mood = "tired";
+            cr.moodTimer = 2.4;
+            cr.emote = "🥱";
+            cr.emoteTimer = 2.0;
+            cr.pauseTimer = Math.max(cr.pauseTimer, 1.1);
+          } else if (brain.morning && nowSec - brain.lastYawnAt > 95) {
+            brain.lastYawnAt = nowSec;
+            cr.mood = "tired";
+            cr.moodTimer = 1.6;
+            cr.emote = "🥱";
+            cr.emoteTimer = 1.6;
+          } else if (cheer > 0.72 && nowSec - brain.lastHappyAt > 70) {
+            brain.lastHappyAt = nowSec;
+            cr.mood = "happy";
+            cr.moodTimer = 1.3;
+            cr.emote = "✨";
+            cr.emoteTimer = 1.3;
+            cr.hopVy = -80;
+            cr.hopY = -0.5;
+            cr.scaleBoost = 0.1;
+          }
+        }
 
         if (cr.petCooldown > 0) cr.petCooldown = Math.max(0, cr.petCooldown - dt);
         if (cr.scaleBoost > 0) cr.scaleBoost = Math.max(0, cr.scaleBoost - dt * 0.9);
@@ -3313,10 +3523,13 @@ export function SeasonLayer({
 
         if (cr.active) {
           cr.roamTime += dt;
-          const speedMult = cr.mood === "alert" ? 1.75 : cr.mood === "happy" ? 1.25 : 1;
+          const tiredSlow = lowBattery ? 0.6 : 1;
+          const speedMult = (cr.mood === "alert" ? 1.75 : cr.mood === "happy" ? 1.25 : cr.mood === "sweat" ? 0.85 : 1) * tiredSlow;
           const baseSpeed = (pSeason === "venom" ? 34 : isFlyer ? 28 : isHopper ? 18 : 22) * speedMult;
 
-          if (cr.mood === "curled") {
+          if (cr.sleeping) {
+            // Asleep: stays exactly where it stopped, breathing only.
+          } else if (cr.mood === "curled") {
             // Curled hedgehog stays put until timer finishes
           } else if (cr.pauseTimer > 0) {
             cr.pauseTimer = Math.max(0, cr.pauseTimer - dt);
@@ -3363,7 +3576,7 @@ export function SeasonLayer({
           }
 
           if (cr.active) {
-            const resting = (cr.pauseTimer > 0 && cr.hopY === 0) || cr.mood === "curled";
+            const resting = cr.sleeping || (cr.pauseTimer > 0 && cr.hopY === 0) || cr.mood === "curled";
             const tiltDeg = resting ? 0 : Math.sin(cr.walkPhase) * (isFlyer ? 7 : 5);
             const rawBobY = isFlyer
               ? -5 - Math.sin(cr.walkPhase * 0.8) * 3.2
@@ -3392,8 +3605,11 @@ export function SeasonLayer({
             petEl.classList.toggle("is-curled", cr.mood === "curled");
             petEl.classList.toggle("is-tongue", cr.mood === "tongue");
             petEl.classList.toggle("is-webdrop", cr.mood === "webdrop");
-            petEl.style.opacity = "1";
-            petEl.style.pointerEvents = "";
+            petEl.classList.toggle("is-sweat", cr.mood === "sweat");
+            petEl.classList.toggle("is-tired", cr.mood === "tired");
+            petEl.classList.toggle("is-sleep", cr.sleeping);
+            petEl.style.opacity = perchedRef.current ? "0" : "1";
+            petEl.style.pointerEvents = perchedRef.current ? "none" : "";
             petEl.style.transform = `translate3d(${cr.x.toFixed(1)}px, ${totalY.toFixed(1)}px, 0) scale(${(faceFlip * sc).toFixed(3)}, ${sc.toFixed(3)}) rotate(${tiltDeg.toFixed(1)}deg)`;
             if (emoteEl) {
               if (cr.emoteTimer > 0 && cr.emote) {
@@ -3509,6 +3725,12 @@ export function SeasonLayer({
     const cr = sim.crab;
     const pSeason = sim.petSeason;
     if (!sim.petAllowed || !pSeason || pSeason === "snow" || !cr.active) return;
+    // Petting wakes it and makes it a little happier. No feeding timer, no
+    // punishment: happiness only drifts down slowly while nobody plays.
+    cr.sleeping = false;
+    cr.awakeFor = 12;
+    const nextHappiness = addHappiness(4);
+    setHappiness(nextHappiness);
     cr.hopVy = -155;
     cr.hopY = -1;
     cr.pauseTimer = 0;
@@ -3543,6 +3765,10 @@ export function SeasonLayer({
         : "✨";
     }
     cr.emoteTimer = 1.3;
+    // A well-loved pet answers every touch with a heart as well.
+    if (nextHappiness >= 70) {
+      cr.emote = cr.emote ? `${cr.emote} 💗` : "💗";
+    }
     const kind: ScatteredParticle["kind"] =
       pSeason === "wave" || pSeason === "rain" ? "droplet"
       : pSeason === "leaves" ? "leaf"
@@ -3842,6 +4068,17 @@ export function SeasonLayer({
             onClick={(e) => e.stopPropagation()}
           >
             {renderThemePetSvg(renderedPetSeason)}
+            <span
+              ref={petEmoteRef}
+              className="season-pet-emote"
+              aria-hidden="true"
+            />
+            {accessoryDress !== "none" && (
+              <span
+                className={`season-pet-accessory acc-${accessoryDress}`}
+                aria-hidden="true"
+              />
+            )}
           </span>
         )}
 
