@@ -55,6 +55,7 @@ Each one happens only because of a feature you turned on or an action you took.
 | You search a city for weather or a second clock | `geocoding-api.open-meteo.com` | The text you typed |
 | You add a calendar | The ICS or CalDAV address **you** supplied (Google, iCloud, Outlook, Proton, Nextcloud, your own server) | A standard calendar request, with your credentials if you set an account |
 | You activate or refresh a licence key | `api.polar.sh` | The licence key you typed and Polar's public organisation id |
+| You open Settings › Store | `fruyorsan.github.io` | A request for the public price list (`prices.json`). No identifier is attached, and the answer is cached for a day |
 | Kiro checks for updates | `api.github.com` | A request for the public release list. No identifier is attached |
 
 Nothing else is contacted. There is no background upload, no usage statistics and

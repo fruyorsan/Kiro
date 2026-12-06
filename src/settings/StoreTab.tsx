@@ -17,13 +17,11 @@ import {
 } from "../season";
 import {
   CUSTOMER_PORTAL_URL,
-  LIFETIME_PRODUCT,
-  PETS_PRODUCT,
-  STORE_PRODUCTS,
   isPremiumTheme,
   productForBenefit,
   type StoreProduct,
 } from "../store/catalog";
+import { useStorePrices } from "../store/prices";
 import {
   activateLicense,
   entitlementHasTheme,
@@ -76,6 +74,10 @@ export function StoreTab() {
       secondary: `${t("store.price.regional")} ${product.price}`,
     };
   };
+  // Shelf prices can be changed from the site (`docs/prices.json`) without a
+  // release, so the tab renders whatever the price file says and falls back to
+  // the compiled catalog when it cannot be read.
+  const { lifetime: LIFETIME_PRODUCT, pets: PETS_PRODUCT, products: STORE_PRODUCTS } = useStorePrices();
   const [keyInput, setKeyInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);

@@ -2401,7 +2401,7 @@ dependencies = [
 
 [[package]]
 name = "kiro"
-version = "1.10.16"
+version = "1.10.17"
 dependencies = [
  "base64 0.22.1",
  "chrono",

@@ -36,6 +36,9 @@ jobs:
         run: |
           mkdir -p _site
           cp docs/index.html docs/logo.png docs/social-preview.png _site/
+          # The app reads its shelf prices from here, so a price change is a
+          # docs push rather than a release.
+          cp docs/prices.json _site/prices.json
           cp -r docs/screenshots _site/screenshots
           cp -r docs/media _site/media
           touch _site/.nojekyll
