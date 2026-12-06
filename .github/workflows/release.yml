@@ -115,6 +115,9 @@ jobs:
       - name: Generate release notes
         id: notes
         shell: bash
+        # Keep these notes ASCII. The Windows runner replaces every non-ASCII
+        # byte written to $GITHUB_OUTPUT with "?", so Turkish text reached the
+        # published release as "??entikte". Translate or transliterate instead.
         run: |
           TAG="${GITHUB_REF_NAME}"
           VERSION="${TAG#v}"
