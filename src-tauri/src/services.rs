@@ -2688,7 +2688,7 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
     if code >= 0 && wparam.0 == WM_LBUTTONDOWN as usize && !SHUTTING_DOWN.load(Ordering::Relaxed) {
         let pt = (*(lparam.0 as *const MSLLHOOKSTRUCT)).pt;
         if in_show_desktop_corner(pt.x, pt.y) {
-            std::thread::spawn(|| crate::commands::send_win_chord(windows::Win32::UI::Input::KeyboardAndMouse::VK_D));
+            crate::commands::toggle_show_desktop();
         }
     }
     CallNextHookEx(None, code, wparam, lparam)
@@ -2706,13 +2706,18 @@ fn in_show_desktop_corner(x: i32, y: i32) -> bool {
         return false;
     }
     // The dock and the bottom-right notch can both be parked in that corner.
-    // When either was granted the click by the hit test, the click belongs to
-    // the pill, not to Show Desktop: hijacking it would minimise every window
-    // (and Kiro with them) right under the user's cursor, which reads as "the
-    // dock does nothing when I click it".
-    if MH_LAST_MAIN_IGNORE.load(Ordering::Relaxed) == 0
-        || MH_LAST_DOCK_IGNORE.load(Ordering::Relaxed) == 0
-    {
+    // Earlier this read the click-through flags the mouse worker last computed,
+    // but those only refresh when the cursor moves: a click that arrived right
+    // after the pointer stopped (or one sent without a preceding move) read a
+    // stale "the dock owns this point" and was silently dropped - "I click the
+    // bottom-right corner and the desktop never shows up". Ask Windows what is
+    // actually under the cursor instead, which is exact and costs one call per
+    // click rather than per mouse move.
+    if let Some(true) = self_window_at(x, y) {
+        // A Kiro window (dock pill, notch, an open menu) is under the point:
+        // that click belongs to the window, not to Show Desktop. Hijacking it
+        // would minimise every window right under the user's cursor, which
+        // reads as "the dock does nothing when I click it".
         return false;
     }
     let (Some((mx, my)), Some((mw, mh))) = (
@@ -2723,6 +2728,40 @@ fn in_show_desktop_corner(x: i32, y: i32) -> bool {
     };
     let (right, bottom) = (mx + mw as i32, my + mh as i32);
     x >= right - CORNER && x < right && y >= bottom - CORNER && y < bottom
+}
+
+/// True when the window under the point belongs to this process, or is the
+/// taskbar itself (the taskbar has its own Show Desktop button there, and
+/// toggling a second time would undo it).
+#[cfg(kiro_windows)]
+fn self_window_at(x: i32, y: i32) -> Option<bool> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetWindowThreadProcessId, WindowFromPoint,
+    };
+    let point = windows::Win32::Foundation::POINT { x, y };
+    let hwnd = unsafe { WindowFromPoint(point) };
+    if hwnd.0.is_null() {
+        return None;
+    }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    if pid != 0 && pid == std::process::id() {
+        return Some(true);
+    }
+    let mut buf = [0u16; 64];
+    let len = unsafe { GetClassNameW(hwnd, &mut buf) };
+    if len > 0 {
+        let class = String::from_utf16_lossy(&buf[..len as usize]);
+        if class.starts_with("Shell_TrayWnd")
+            || class.starts_with("Shell_SecondaryTrayWnd")
+            || class.starts_with("TrayNotifyWnd")
+            || class.starts_with("TrayShowDesktopButtonWnd")
+        {
+            // The taskbar handles its own click; keep the hook out of it.
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
 /// Smart and Peek notches stay hidden while a fullscreen window covers their monitor.

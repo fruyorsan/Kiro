@@ -977,7 +977,22 @@ pub fn get_disk_space() -> Result<u64, String> {
         .nth(3)
         .and_then(|v| v.parse().ok())
         .ok_or("unexpected df output")?;
-    Ok(available_kb * 1024)
+    // The Windows backend and the widget both speak gigabytes; returning raw
+    // bytes here made the disk widget print the free space as a 12-digit "GB"
+    // value on Linux.
+    Ok(available_kb / (1024 * 1024))
+}
+
+#[tauri::command]
+pub fn get_uptime_secs() -> Result<u64, String> {
+    // First field of /proc/uptime is seconds since boot, with a fractional part.
+    let uptime = std::fs::read_to_string("/proc/uptime").map_err(|e| e.to_string())?;
+    let secs = uptime
+        .split_whitespace()
+        .next()
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    Ok(secs.max(0.0) as u64)
 }
 
 #[tauri::command]

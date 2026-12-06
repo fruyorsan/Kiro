@@ -50,6 +50,7 @@ Each one happens only because of a feature you turned on or an action you took.
 | --- | --- | --- |
 | You ask the notch AI a question | `api.anthropic.com`, `api.openai.com` or `generativelanguage.googleapis.com`, whichever provider you selected | Your prompt, any images you attached, the conversation context and **your own API key** |
 | Weather is on | `api.open-meteo.com` | An approximate location (coordinates) |
+| The Air Quality widget is placed on a side | `air-quality-api.open-meteo.com` | An approximate location (coordinates) |
 | Weather is on and you have not set a city | `ipapi.co`, `freeipapi.com`, `ipwho.is`, `get.geojs.io` | Your IP address, to estimate a city. Only one of these is tried, and only to fill in the location |
 | You search a city for weather or a second clock | `geocoding-api.open-meteo.com` | The text you typed |
 | You add a calendar | The ICS or CalDAV address **you** supplied (Google, iCloud, Outlook, Proton, Nextcloud, your own server) | A standard calendar request, with your credentials if you set an account |

@@ -1374,6 +1374,18 @@ input:checked + .slider:before {
   color: var(--kiro-text, rgba(255, 255, 255, 0.7));
 }
 
+/* The "swap side" button is disabled when the other side already holds the
+   maximum, so the picker cannot build a layout the notch was not sized for. */
+.widget-pill-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.widget-pill-btn:disabled:hover {
+  background: transparent;
+  color: var(--kiro-text-muted, rgba(255, 255, 255, 0.2));
+}
+
 .widget-pill-btn--x:hover {
   background: rgba(239, 68, 68, 0.25);
   color: #ef4444;
@@ -2848,7 +2860,14 @@ input:checked + .slider:before {
 
 /* --- Page transition ---------------------------------------------------- */
 .settings-pane {
-  animation: settings-pane-in 0.22s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  /* `backwards`, not `both`: `both` keeps the final keyframe's
+     `transform: translateY(0)` on the element for the rest of its life, and
+     any transform - even an identity one - turns the pane into the containing
+     block for `position: fixed` descendants. The drag overlay and anything
+     else fixed inside the pane was then positioned against the scrolled pane
+     instead of the viewport. The last keyframe equals the default styles, so
+     dropping the fill costs nothing visually. */
+  animation: settings-pane-in 0.22s cubic-bezier(0.22, 0.61, 0.36, 1) backwards;
 }
 
 @keyframes settings-pane-in {
@@ -4494,6 +4513,21 @@ input:checked + .slider:before {
 
 .store-msg.err {
   color: #ff9aae;
+}
+
+.store-key-manage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin: 10px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.store-key-manage .store-legal-link {
+  flex: none;
 }
 
 .store-license-list {

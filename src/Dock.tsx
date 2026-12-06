@@ -1,4 +1,4 @@
-﻿import { useState, useEffect, useLayoutEffect, useMemo, useRef, memo } from 'react';
+﻿import { useState, useEffect, useLayoutEffect, useMemo, useRef, memo, type MouseEvent as ReactMouseEvent } from 'react';
 import { motion, AnimatePresence, Reorder } from 'framer-motion';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -388,6 +388,23 @@ const Dock = memo(function Dock() {
   const [dockNotepad, setDockNotepad] = useState(() => localStorage.getItem("kiro-dock-notepad-enabled") !== "false");
   const [dockTaskView, setDockTaskView] = useState(() => localStorage.getItem("kiro-dock-taskview-enabled") === "true");
   const [dockShowDesktop, setDockShowDesktop] = useState(() => localStorage.getItem("kiro-dock-show-desktop-corner") === "true");
+  // Showing the desktop hides every window, including the one this button sits
+  // in. If the dock then auto-hides there is no way to press the same button a
+  // second time, so the user is stuck on the desktop ("I click and can't get
+  // out"). Keep the dock pinned open for a few seconds after the toggle so the
+  // second click can bring the windows back.
+  const [desktopTogglePinned, setDesktopTogglePinned] = useState(false);
+  const desktopToggleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toggleDesktop = (e: ReactMouseEvent) => {
+    e.stopPropagation();
+    setDesktopTogglePinned(true);
+    if (desktopToggleTimer.current) clearTimeout(desktopToggleTimer.current);
+    desktopToggleTimer.current = setTimeout(() => setDesktopTogglePinned(false), 6000);
+    invoke('show_desktop').catch(() => {});
+  };
+  useEffect(() => () => {
+    if (desktopToggleTimer.current) clearTimeout(desktopToggleTimer.current);
+  }, []);
   const [dockRecycle, setDockRecycle] = useState(() => localStorage.getItem("kiro-dock-recycle-enabled") === "true");
   const [dockDrives, setDockDrives] = useState<string[]>(() => parseDrives(localStorage.getItem("kiro-dock-drives")));
   const [dockMenuHidden, setDockMenuHidden] = useState<string[]>(() => parseDrives(localStorage.getItem("kiro-dock-menu-hidden")));
@@ -493,11 +510,11 @@ const Dock = memo(function Dock() {
   // now opt-out (Settings > Dock > "Keep the dock on the desktop"). The same
   // switch also stops peek mode from hiding the dock on an empty desktop; with
   // a window on screen peek still gets out of the way.
-  const isHidden = ((dockMode === 'smart' || dockMode === 'peek') && (isFullscreen || (isShellSurfaceFocused && !dockDesktopPersist))) ||
+  const isHidden = !desktopTogglePinned && (((dockMode === 'smart' || dockMode === 'peek') && (isFullscreen || (isShellSurfaceFocused && !dockDesktopPersist))) ||
     (!startupAnimating && (
       (dockMode === 'smart' && isOverlapped && interactionState === 'none') ||
       (dockMode === 'peek' && interactionState === 'none' && (!dockDesktopPersist || isOverlapped))
-    ));
+    )));
 
   // Adaptive mode (fixed dock): stretch to a full-width taskbar while a window
   // is maximized. It stays off by default so the dock keeps its compact pill.
@@ -2053,7 +2070,7 @@ const Dock = memo(function Dock() {
                 <div
                   className="dock-show-desktop"
                   title={t('dockmenu.showDesktop')}
-                  onClick={(e) => { e.stopPropagation(); invoke('show_desktop').catch(() => { }); }}
+                  onClick={toggleDesktop}
                 />
               )}
 

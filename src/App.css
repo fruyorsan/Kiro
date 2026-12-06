@@ -375,6 +375,17 @@ img {
     /* Optical adjustment for Inter font baseline */
 }
 
+/* Air quality: a level-coloured dot plus the AQI number. The colour is set
+   inline from the level, so one rule covers every state. */
+.aqi-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.16), 0 0 5px currentColor;
+    transition: background 220ms ease;
+}
+
 /* Music visualizer - horizontal bars (like iPhone Dynamic Island) */
 .music-visualizer {
     display: flex;
@@ -1576,6 +1587,11 @@ img {
     box-sizing: border-box;
     display: flex;
     align-items: stretch;
+    /* The album art is taller than the collapsed pill while the notch animates
+       open, so it used to poke out of the rounded body. Clip it to the surface
+       it belongs to (the AI panel and tooltips live outside this element). */
+    overflow: hidden;
+    border-radius: inherit;
 }
 
 .compact-premium-layout {
@@ -4016,6 +4032,11 @@ img {
   border-radius: 50%;
   background: radial-gradient(circle, rgba(242, 212, 137, 0.32), rgba(242, 212, 137, 0) 70%);
   animation: focus-moon-pulse 3.4s ease-in-out infinite;
+  /* The pulse runs for as long as Do Not Disturb is on -- days at a time. Under
+     the parent's drop-shadow filter it was re-rastered on every display frame,
+     which cost about a fifth of a core on a 144 Hz panel. Its own layer turns
+     the pulse into a cached bitmap the compositor only moves and fades. */
+  will-change: transform, opacity;
 }
 
 @keyframes focus-moon-pulse {

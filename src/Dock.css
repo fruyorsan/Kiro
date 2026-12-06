@@ -376,6 +376,13 @@ body {
   gap: 12px;
 }
 
+/* An empty group (all pinned, or all unpinned) still took part in the parent's
+   `gap: 12px` even though it measured 0 px wide: the dock grew ~12 px of dead
+   space on one side only. Hide it so the icons stay centred. */
+.dock-reorder-group:empty {
+  display: none;
+}
+
 .dock-group-divider {
   width: 1px;
   align-self: stretch;

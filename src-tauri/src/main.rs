@@ -306,6 +306,7 @@ fn main() {
             get_cpu_usage,
             get_ram_usage,
             get_disk_space,
+            get_uptime_secs,
             get_network_speed,
             get_running_processes,
             kill_process,

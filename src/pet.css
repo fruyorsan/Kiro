@@ -28,6 +28,22 @@ body {
   transform-origin: 50% 100%;
   filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.45));
   animation: pet-hop 0.48s ease-in-out infinite;
+  /* The hop is a transform animation living under a drop-shadow filter. Without
+     a layer of its own the filter is re-rastered on every display frame, which
+     kept a whole renderer and the GPU process busy in a window nobody can see.
+     Promoting the sprite makes the hop nearly free. */
+  will-change: transform;
+}
+
+/* The follower window exists all day but is only shown when a pet is sent out.
+   While it rests nobody can see it, so the hop and its layer are dropped. */
+.pet-body.is-resting .pet-sprite {
+  animation: none;
+  will-change: auto;
+}
+
+.pet-body.is-resting .pet-tag {
+  display: none;
 }
 
 .pet-flip {

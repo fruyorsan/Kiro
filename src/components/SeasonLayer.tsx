@@ -355,22 +355,33 @@ function pileLeaf(
     const ceiling = peak * Math.max(0.12, shoulder);
     const px = clamp(x + dx, 3, w - 3);
 
-    // A leaf lies on what is already below it, so look up the local column.
-    let top = 0;
+    // Stacking on a column that already has leaves nudges the new one sideways,
+    // so the heap settles as a loose carpet instead of one tall tower.
     let near = 0;
     for (let i = 0; i < pile.length; i++) {
       const s = pile[i];
-      if (!s.active || Math.abs(s.x - px) > 8) continue;
-      near++;
+      if (s.active && Math.abs(s.x - px) <= 8) near++;
+    }
+    const jitter = near === 0 ? (Math.random() - 0.5) * 2.2 : (Math.random() - 0.5) * 4.2;
+    // The leaf rests at the clamped spot, so the column under it has to be
+    // measured there and not at `px`. Near an edge the clamp collapses many
+    // different `px` values onto the same x; measuring before the clamp let a
+    // narrow (collapsed) bar build one tall column at its very end.
+    const slotX = clamp(px + jitter, 10, w - 10);
+
+    // A leaf lies on what is already below it, so look up the local column.
+    let top = 0;
+    for (let i = 0; i < pile.length; i++) {
+      const s = pile[i];
+      if (!s.active || Math.abs(s.x - slotX) > 7) continue;
       const l = liftOf(s);
       if (l > top) top = l;
     }
-    // Stacking on a column that already has leaves nudges the new one sideways,
-    // so the heap settles as a loose carpet instead of one tall tower.
-    const jitter = near === 0 ? (Math.random() - 0.5) * 2.2 : (Math.random() - 0.5) * 4.2;
     const nextLift = top + 1.55 + Math.random() * 0.95;
-    // The heap has no room left here: let this leaf slide off the side.
-    if (!stray && nextLift > ceiling) continue;
+    // The heap has no room left here: let this leaf slide off the side. Strays
+    // used to skip this check, so on the clamped edge column they stacked
+    // without any limit at all and grew a 100+ px tower of leaves.
+    if (nextLift > ceiling) continue;
 
     let slot: PileLeaf | null = null;
     for (let i = 0; i < pile.length; i++) {
@@ -382,7 +393,7 @@ function pileLeaf(
     if (!slot) return;
 
     slot.active = true;
-    slot.x = clamp(px + jitter, 10, w - 10);
+    slot.x = slotX;
     slot.y = ridgeEdge === "bottom" ? h + nextLift : -nextLift;
     // A settled leaf lies mostly flat with a slight tilt. Fully random angles
     // read as confetti, not as leaves resting on each other; a rare upright one
@@ -3032,10 +3043,21 @@ export function SeasonLayer({
         const variant = String(leaf.variant);
         if (el.dataset.kind !== kind) el.dataset.kind = kind;
         if (el.dataset.variant !== variant) el.dataset.variant = variant;
+        // A heap can outlive a width change (collapsed pill → expanded panel) or
+        // a theme switch, and the stored lift is absolute. Clamp both here so a
+        // stale leaf can never hang off the bar or stack into a tower: the
+        // surface shows a shallow bank, never a column.
+        const maxLift = PILE_HEIGHT * 1.45;
+        const lift =
+          sim.ridgeEdge === "bottom"
+            ? clamp(leaf.y - sim.h, 0, maxLift)
+            : clamp(-leaf.y, 0, maxLift);
+        const drawY = sim.ridgeEdge === "bottom" ? sim.h + lift : -lift;
+        const drawX = clamp(leaf.x, 4, Math.max(4, sim.w - 4));
         // A leaf fades in where it lands instead of popping into the heap.
         el.style.opacity = Math.min(1, leaf.age * 5).toFixed(2);
         el.style.transform =
-          `translate3d(${leaf.x.toFixed(1)}px, ${leaf.y.toFixed(1)}px, 0) ` +
+          `translate3d(${drawX.toFixed(1)}px, ${drawY.toFixed(1)}px, 0) ` +
           `rotate(${leaf.rot.toFixed(0)}deg) scale(${leaf.scale.toFixed(2)})`;
       }
 

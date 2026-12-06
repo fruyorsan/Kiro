@@ -421,28 +421,40 @@ html.perf-lite .season-layer {
   background: linear-gradient(135deg, #fff6fa, #ffd0e2);
 }
 
-/* Marble: the ivy leaves that pile up keep the carved-stone look, so the heap
-   reads as part of the same sculpture rather than autumn leaves on a rock. */
+/* Marble: every marble leaf — the ones that pile up and the ones still falling —
+   is the same carved Carrara ivy leaf that grows on the vine. Before, the heap
+   used pale CSS blobs while the air carried 3px grey dust, so the two never read
+   as the same material; this single drawing keeps them identical. */
+.season-pile-leaf[data-kind="marble"],
+.season-marble .season-flake,
+.season-marble .season-scattered[data-kind="dust"] {
+  border-radius: 0;
+  background: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-0.8 -5.2 11 10.4'%3E%3Cpath d='M0,0 C1.4,-2.6 3.8,-4.5 5.8,-3.0 C5.3,-1.3 7.2,-1.6 9.4,0 C7.2,1.6 5.3,1.3 5.8,3.0 C3.8,4.5 1.4,2.6 0,0 Z' fill='%23f4f2eb' stroke='%237e8692' stroke-width='0.52'/%3E%3Cpath d='M0.5,0 L7.6,0 M2.6,0 L4.7,-2.1 M2.6,0 L4.7,2.1' stroke='%238a92a0' stroke-width='0.42' fill='none' stroke-linecap='round'/%3E%3Cpath d='M1.8,-0.8 Q3.8,-1.8 5.4,-0.5 M3.4,1.2 Q4.8,1.9 6.5,0.6' stroke='%23ba9a58' stroke-opacity='0.48' stroke-width='0.34' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  background-position: center;
+  filter: drop-shadow(0 1px 1.5px rgba(40, 55, 72, 0.38));
+}
+
 .season-pile-leaf[data-kind="marble"] {
-  width: 9.5px;
-  height: 7px;
-  border-radius: 74% 12% 74% 12%;
-  background: linear-gradient(135deg, #ffffff 0%, #e8eef4 52%, #b9c6d3 100%);
-  box-shadow: 0 1px 2px rgba(40, 55, 72, 0.35), inset 0 0 1px rgba(255, 255, 255, 0.9);
+  width: 10px;
+  height: 9.4px;
+  box-shadow: none;
 }
 
 .season-pile-leaf[data-kind="marble"][data-variant="1"] {
-  background: linear-gradient(135deg, #fbfdff 0%, #dde6ee 55%, #a9b8c8 100%);
+  filter: drop-shadow(0 1px 1.5px rgba(40, 55, 72, 0.34)) brightness(1.06) saturate(0.97);
 }
 
 .season-pile-leaf[data-kind="marble"][data-variant="2"] {
-  width: 8px;
-  height: 6px;
-  background: linear-gradient(135deg, #ffffff 0%, #cfdae5 60%, #97a7b8 100%);
+  width: 8.6px;
+  height: 8.1px;
+  filter: drop-shadow(0 1px 1.5px rgba(40, 55, 72, 0.42)) brightness(0.86) saturate(0.8);
 }
 
 .season-pile-leaf[data-kind="marble"][data-variant="3"] {
-  background: linear-gradient(135deg, #f6fafd 0%, #e2eaf1 50%, #b0bfcd 100%);
+  filter: drop-shadow(0 1px 1.5px rgba(40, 55, 72, 0.36)) brightness(1.01) saturate(1.06) sepia(0.06);
 }
 
 /* ---------------------------------------------------------------------------
@@ -695,35 +707,49 @@ html.perf-lite .season-layer {
 /* ---------------------------------------------------------------------------
    Material themes: marble, venom (black symbiote) and gilded gold.
 
-   The vine geometry is shared, but the falling debris is not leaves: each
-   material drops its own thing.
+   The vine geometry is shared. Marble drops the same carved leaves it grows;
+   the others drop their own material.
    --------------------------------------------------------------------------- */
 
-/* Marble: fine drifting stone dust. */
+/* Marble: the same carved ivy leaf that grows on the vine also falls, so the
+   air and the heap are one material. */
 .season-marble .season-flake {
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #ffffff, #c6cad2 70%, rgba(180, 186, 196, 0) 100%);
-  box-shadow: 0 0 3px rgba(210, 216, 226, 0.5);
+  width: 10px;
+  height: 9.4px;
+  border-radius: 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-0.8 -5.2 11 10.4'%3E%3Cpath d='M0,0 C1.4,-2.6 3.8,-4.5 5.8,-3.0 C5.3,-1.3 7.2,-1.6 9.4,0 C7.2,1.6 5.3,1.3 5.8,3.0 C3.8,4.5 1.4,2.6 0,0 Z' fill='%23f4f2eb' stroke='%237e8692' stroke-width='0.52'/%3E%3Cpath d='M0.5,0 L7.6,0 M2.6,0 L4.7,-2.1 M2.6,0 L4.7,2.1' stroke='%238a92a0' stroke-width='0.42' fill='none' stroke-linecap='round'/%3E%3Cpath d='M1.8,-0.8 Q3.8,-1.8 5.4,-0.5 M3.4,1.2 Q4.8,1.9 6.5,0.6' stroke='%23ba9a58' stroke-opacity='0.48' stroke-width='0.34' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  background-position: center;
+  box-shadow: none;
+  filter: drop-shadow(0 1px 1.5px rgba(40, 55, 72, 0.38));
 }
 .season-marble .season-flake.season-variant-1 {
-  width: 2px;
-  height: 2px;
+  width: 9px;
+  height: 8.5px;
+  filter: drop-shadow(0 1px 1.5px rgba(40, 55, 72, 0.34)) brightness(1.06) saturate(0.97);
 }
 .season-marble .season-flake.season-variant-2 {
-  width: 4px;
-  height: 4px;
+  width: 11px;
+  height: 10.3px;
   border-radius: 0;
-  clip-path: polygon(50% 0%, 100% 60%, 30% 100%);
-  background: linear-gradient(135deg, #ffffff, #c3c8d0);
-  box-shadow: none;
+  clip-path: none;
+  filter: drop-shadow(0 1.5px 2px rgba(40, 55, 72, 0.44)) brightness(0.86) saturate(0.8);
+}
+.season-marble .season-flake.season-variant-3 {
+  width: 8px;
+  height: 7.5px;
+  filter: drop-shadow(0 1px 1.5px rgba(40, 55, 72, 0.32)) brightness(1.01) saturate(1.06) sepia(0.06);
 }
 .season-marble .season-scattered[data-kind="dust"] {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #ffffff, #cdd1d8 70%, rgba(190, 196, 206, 0.1) 100%);
+  width: 8px;
+  height: 7.5px;
+  border-radius: 0;
+  background: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-0.8 -5.2 11 10.4'%3E%3Cpath d='M0,0 C1.4,-2.6 3.8,-4.5 5.8,-3.0 C5.3,-1.3 7.2,-1.6 9.4,0 C7.2,1.6 5.3,1.3 5.8,3.0 C3.8,4.5 1.4,2.6 0,0 Z' fill='%23f4f2eb' stroke='%237e8692' stroke-width='0.52'/%3E%3Cpath d='M0.5,0 L7.6,0 M2.6,0 L4.7,-2.1 M2.6,0 L4.7,2.1' stroke='%238a92a0' stroke-width='0.42' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  background-position: center;
 }
 .season-marble .season-perim-vine {
   filter: drop-shadow(0 1.5px 2.2px rgba(20, 24, 34, 0.45));

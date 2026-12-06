@@ -2,7 +2,7 @@
   "name": "kiro",
   "private": true,
   "license": "GPL-3.0-only",
-  "version": "1.10.15",
+  "version": "1.10.16",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "bump": "bun scripts/bump-version.mjs",
-    "winget": "bun scripts/winget-manifest.mjs"
+    "winget": "bun scripts/winget-manifest.mjs",
+    "clean:rust": "bun scripts/clean-rust-cache.mjs"
   },
   "dependencies": {
     "@crabnebula/tauri-plugin-drag": "^2.1.0",

@@ -1,9 +1,8 @@
 import type { ComponentType, SVGProps } from "react";
 
-export interface WidgetConfig {
-  left: string[];
-  right: string[];
-}
+// One definition, shared with the notch and the widget picker (see
+// `widgetCatalog.ts`) so the three copies cannot drift apart.
+export type { WidgetConfig } from "../widgetCatalog";
 
 export interface MonitorInfo {
   id: string;

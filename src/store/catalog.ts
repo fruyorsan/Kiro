@@ -7,6 +7,14 @@ import type { SeasonEffect } from "../season";
  */
 export const POLAR_ORG_ID = "83a9dc1f-acea-444f-b417-ca61aef90c25";
 
+/**
+ * Where a buyer can see their keys and free an activation slot. Polar lets the
+ * customer deactivate an old machine here (the licence benefit has "Enable user
+ * to deactivate instances via Polar" on), which is the only way out of the
+ * one-device limit after a reinstall or a format.
+ */
+export const CUSTOMER_PORTAL_URL = "https://polar.sh/kiro-themes/portal";
+
 /** Themes that are sold. Every other theme stays free for everyone. */
 export const PREMIUM_THEMES: SeasonEffect[] = [
   "venom",
@@ -58,8 +66,8 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     nameKey: "store.product.venom",
     descKey: "store.product.venom.desc",
     price: "₺49",
-  usd: "~$2.99",
-  doner: "≈ ½ döner 🥙",
+    usd: "~$2.49",
+    doner: "≈ ½ döner 🥙",
     checkoutUrl: "https://buy.polar.sh/polar_cl_jrQZcTSAiyWwqm7vN4jNQHrzBYdQqO745flVG0t7UWd",
     themes: ["venom"],
     allAccess: false,
@@ -75,8 +83,8 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     nameKey: "store.product.bordeaux",
     descKey: "store.product.bordeaux.desc",
     price: "₺49",
-  usd: "~$2.99",
-  doner: "≈ ½ döner 🥙",
+    usd: "~$2.49",
+    doner: "≈ ½ döner 🥙",
     checkoutUrl: "https://buy.polar.sh/polar_cl_repMYFb9CiaIKoPm3ZlXub4cBJKWY8P5y0U2D10XJH8",
     themes: ["bordeaux"],
     allAccess: false,
@@ -89,8 +97,8 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     nameKey: "store.product.tentacle",
     descKey: "store.product.tentacle.desc",
     price: "₺49",
-  usd: "~$2.99",
-  doner: "≈ ½ döner 🥙",
+    usd: "~$2.49",
+    doner: "≈ ½ döner 🥙",
     checkoutUrl: "https://buy.polar.sh/polar_cl_HYAeA7LaQt7wkljysb4qKbAL4Gm4VQwcROeVi27I0fP",
     themes: ["tentacle"],
     allAccess: false,
@@ -103,7 +111,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     nameKey: "store.product.wave",
     descKey: "store.product.wave.desc",
     price: "₺49",
-    usd: "~$2.99",
+    usd: "~$2.49",
     doner: "≈ ½ döner 🥙",
     checkoutUrl: "https://buy.polar.sh/polar_cl_hcN59EO6jxjDCjZlo77ia4812oZiJORrix35j1XW6EB",
     themes: ["wave"],
@@ -117,7 +125,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     nameKey: "store.product.marble",
     descKey: "store.product.marble.desc",
     price: "₺49",
-    usd: "~$2.99",
+    usd: "~$2.49",
     doner: "≈ ½ döner 🥙",
     checkoutUrl: "https://buy.polar.sh/polar_cl_FaV9XzFRH1gGHB8U8j3kNSZIhNb4KSHuM2Nwn4Mv382",
     themes: ["marble"],
@@ -131,7 +139,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     nameKey: "store.product.rdr",
     descKey: "store.product.rdr.desc",
     price: "₺49",
-    usd: "~$2.99",
+    usd: "~$2.49",
     doner: "≈ ½ döner 🥙",
     checkoutUrl: "https://buy.polar.sh/polar_cl_keDtxugM9W6pcQ76oaK80PQ1LkYTZiaxZpCv80xLgUV",
     themes: ["rdr"],
@@ -145,7 +153,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     nameKey: "store.product.minecraft",
     descKey: "store.product.minecraft.desc",
     price: "₺49",
-    usd: "~$2.99",
+    usd: "~$2.49",
     doner: "≈ ½ döner 🥙",
     checkoutUrl: "https://buy.polar.sh/polar_cl_sxlnxDAySx901e282GjKpuX7Z4j6kNZ5J9DiY27TPTY",
     themes: ["minecraft"],
@@ -161,7 +169,7 @@ export const PETS_PRODUCT: StoreProduct = {
   nameKey: "store.product.pets",
   descKey: "store.product.pets.desc",
   price: "₺75",
-  usd: "~$4.49",
+  usd: "~$3.99",
   doner: "≈ ¾ döner 🥙",
   checkoutUrl: "https://buy.polar.sh/polar_cl_ZST4Ai37S0giE8ZmHReJZlHWohVaptHNqsiV51i0OYw",
   themes: [],
@@ -175,9 +183,9 @@ export const LIFETIME_PRODUCT: StoreProduct = {
   kind: "bundle",
   nameKey: "store.product.lifetime",
   descKey: "store.product.lifetime.desc",
-  price: "₺129",
-  usd: "~$8.99",
-  doner: "≈ 1¼ döner 🥙",
+  price: "₺249",
+  usd: "~$6.99",
+  doner: "2 döner 🥙",
   checkoutUrl: "https://buy.polar.sh/polar_cl_qHZCqyazjtSRRg3WBf0TW1gYZqC9G97Dy934f4c9x9W",
   themes: PREMIUM_THEMES,
   allAccess: true,

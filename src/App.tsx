@@ -13,6 +13,7 @@ import { PlayIcon, PauseIcon, SkipBackIcon, SkipForwardIcon, VolumeLowIcon, Volu
 import { CompactMediaPlayer } from "./CompactMediaPlayer";
 import { artTheme, FALLBACK_THEME, type ArtTheme } from "./music/palette";
 import { useWeather } from "./hooks/useWeather";
+import { useAirQuality, AQI_COLORS } from "./hooks/useAirQuality";
 import { useSettingsSync } from "./hooks/useSettingsSync";
 import { useTrailingThrottle } from "./hooks/useTrailingThrottle";
 import { useCaldav } from "./hooks/useCaldav";
@@ -35,6 +36,7 @@ import { AI_MAX_IMAGES, fileToAiImage, imageFilesFrom, imageFilesFromDataTransfe
 import { playAgentSound } from "./agentSounds";
 import { AgentLeft, AgentPanel, type AgentActivity } from "./components/AgentStatus";
 import type { WidgetConfig } from "./components/StatusWidgetConfig";
+import { parseWidgetConfig } from "./widgetCatalog";
 import {
   DEFAULT_DUAL_CLOCK_ZONE,
   dayShiftLabel,
@@ -50,6 +52,7 @@ import {
   MemoryStick,
   HardDrive,
   ArrowUpDown,
+  Timer,
 } from "lucide-react";
 import { setVisibleInterval, setRegionInterval } from "./hooks/visibleInterval";
 
@@ -681,6 +684,7 @@ function App() {
   const [diskSpace, setDiskSpace] = useState(0);
   const [netUpSpeed, setNetUpSpeed] = useState(0);
   const [netDownSpeed, setNetDownSpeed] = useState(0);
+  const [uptimeSecs, setUptimeSecs] = useState(0);
   const [statusWidgets, setStatusWidgets] = useState<WidgetConfig>({ left: ["weather"], right: ["battery"] });
 
   const [windowLabel, setWindowLabel] = useState<string>("");
@@ -1438,6 +1442,11 @@ function App() {
   // Weather hook
   const { temperature, weatherCondition, weatherIcon: WeatherIcon, cityName, tempUnit } = useWeather(settingsWeatherEnabled);
 
+  // Air quality is only polled while its widget is actually placed on a side.
+  const airQuality = useAirQuality(
+    statusWidgets.left.includes("aqi") || statusWidgets.right.includes("aqi"),
+  );
+
   const refreshNotchMode = () => {
     invoke<string>('get_notch_mode_for_window').then(setNotchMode).catch(() => {});
   };
@@ -1465,34 +1474,60 @@ function App() {
         if (local !== null) return local;
         return fallback;
       };
+      // Bool toggles the Settings window owns. `settings.json` is the source of
+      // truth: if it has no record of a toggle, the user never flipped it, so the
+      // default applies and a leftover localStorage copy must not win. That stale
+      // copy is what silently switched weather off here (a restored settings.json
+      // had no key, localStorage still said "false"), and the same trap could hide
+      // any other panel. Reading through this also cleans the stale key so every
+      // window agrees again.
+      const hasStored = (key: string) =>
+        settings[key] !== undefined && settings[key] !== null;
+      const readBoolSetting = (key: string, fallback: boolean) => {
+        if (hasStored(key)) return String(settings[key]) !== "false";
+        try {
+          localStorage.removeItem(key);
+        } catch {
+          /* storage disabled */
+        }
+        return fallback;
+      };
 
-      setSettingsWeatherEnabled(getVal("kiro-weather-enabled", "true") !== "false");
-      setSettingsCalendarEnabled(getVal("kiro-calendar-enabled", "true") !== "false");
-      setSettingsTimerEnabled((getVal("kiro-timer-enabled") ?? getVal("kiro-calendar-enabled", "true")) !== "false");
-      setSettingsTimerSoundEnabled(getVal("kiro-timer-sound-enabled", "true") !== "false");
-      setSettingsStopwatchEnabled((getVal("kiro-stopwatch-enabled") ?? getVal("kiro-calendar-enabled", "true")) !== "false");
-      setSettingsDualClockEnabled(getVal("kiro-dual-clock-enabled", "false") === "true");
-      setClockSeconds(getVal("kiro-clock-seconds", "false") === "true");
-      setLowFx(getVal("kiro-low-fx", "false") === "true");
+      setSettingsWeatherEnabled(readBoolSetting("kiro-weather-enabled", true));
+      setSettingsCalendarEnabled(readBoolSetting("kiro-calendar-enabled", true));
+      setSettingsTimerEnabled(
+        hasStored("kiro-timer-enabled")
+          ? readBoolSetting("kiro-timer-enabled", true)
+          : readBoolSetting("kiro-calendar-enabled", true),
+      );
+      setSettingsTimerSoundEnabled(readBoolSetting("kiro-timer-sound-enabled", true));
+      setSettingsStopwatchEnabled(
+        hasStored("kiro-stopwatch-enabled")
+          ? readBoolSetting("kiro-stopwatch-enabled", true)
+          : readBoolSetting("kiro-calendar-enabled", true),
+      );
+      setSettingsDualClockEnabled(readBoolSetting("kiro-dual-clock-enabled", false));
+      setClockSeconds(readBoolSetting("kiro-clock-seconds", false));
+      setLowFx(readBoolSetting("kiro-low-fx", false));
       setDualClockZone(getVal("kiro-dual-clock-zone") || DEFAULT_DUAL_CLOCK_ZONE);
       setDualClockLabel(getVal("kiro-dual-clock-label") || DEFAULT_DUAL_CLOCK_ZONE);
-      setSettingsMusicModeEnabled(getVal("kiro-music-mode-enabled", "true") !== "false");
-      setSettingsMusicCompactNotch(getVal("kiro-music-compact-notch", "true") !== "false");
+      setSettingsMusicModeEnabled(readBoolSetting("kiro-music-mode-enabled", true));
+      setSettingsMusicCompactNotch(readBoolSetting("kiro-music-compact-notch", true));
       const viz = getVal("kiro-media-visualizer-enabled") ?? getVal("kiro-visualizer-enabled", "true");
       setSettingsVisualizerEnabled(viz !== "false");
       setSettingsAlbumArtEnabled(getVal("kiro-media-album-art-enabled", "true") !== "false");
-      setSettingsAmbienceEnabled(getVal("kiro-media-ambience-enabled", "true") !== "false");
-      setSettingsCompactGlowEnabled(getVal("kiro-media-compact-glow-enabled", "true") !== "false");
-      setSettingsArtworkTheme(getVal("kiro-media-artwork-theme", "false") === "true");
-      setSettingsCornersEnabled(getVal("kiro-corners-enabled", "false") === "true");
+      setSettingsAmbienceEnabled(readBoolSetting("kiro-media-ambience-enabled", true));
+      setSettingsCompactGlowEnabled(readBoolSetting("kiro-media-compact-glow-enabled", true));
+      setSettingsArtworkTheme(readBoolSetting("kiro-media-artwork-theme", false));
+      setSettingsCornersEnabled(readBoolSetting("kiro-corners-enabled", false));
       setNotchBottomRight(getVal("kiro-notch-position", "top") === "bottom-right");
       setAiProvider(getVal("kiro-ai-provider", "claude") || "claude");
       // Panel visibility has to come from the stored settings too, otherwise a
       // stale localStorage value can hide the quick-settings panel forever.
-      setPanelControlCenter(getVal("kiro-panel-control-center-enabled", "true") !== "false");
-      setPanelShelf(getVal("kiro-panel-shelf-enabled", "true") !== "false");
+      setPanelControlCenter(readBoolSetting("kiro-panel-control-center-enabled", true));
+      setPanelShelf(readBoolSetting("kiro-panel-shelf-enabled", true));
       setPanelOrder(parsePanelOrder(getVal("kiro-panel-order")));
-      setTimeFormat24h(getVal("kiro-time-format-24h") !== "false");
+      setTimeFormat24h(readBoolSetting("kiro-time-format-24h", true));
       setSettingsLegacyMode(getVal("kiro-legacy-mode") === "true");
       const scrollVolume = getVal("kiro-notch-scroll-volume") === "true";
       localStorage.setItem("kiro-notch-scroll-volume", String(scrollVolume));
@@ -1568,13 +1603,33 @@ function App() {
       }
 
       const widgetsVal = getVal("kiro-status-widgets");
-      if (widgetsVal) {
-        try {
-          const parsed = JSON.parse(widgetsVal);
-          if (parsed && Array.isArray(parsed.left) && Array.isArray(parsed.right)) {
-            setStatusWidgets(parsed);
+      const parsedWidgets = parseWidgetConfig(widgetsVal);
+      if (parsedWidgets) {
+        setStatusWidgets(parsedWidgets);
+        // A stored layout can name a widget this build does not know (downgrade,
+        // hand-edited file) or repeat one. Every reader sanitizes, but leaving
+        // the bad value in settings.json means it keeps coming back, so rewrite
+        // the cleaned layout once on load.
+        if (widgetsVal) {
+          try {
+            const raw = JSON.parse(widgetsVal) as { left?: unknown[]; right?: unknown[] };
+            const rawCount = (raw?.left?.length ?? 0) + (raw?.right?.length ?? 0);
+            const cleanCount = parsedWidgets.left.length + parsedWidgets.right.length;
+            // Only heal when something actually survived or nothing was stored.
+            // If every entry was unknown (e.g. a newer build's widget on an older
+            // one) keep the file intact rather than erasing the user's layout.
+            if (cleanCount > 0 || rawCount === 0) {
+              if (JSON.stringify(raw) !== JSON.stringify(parsedWidgets)) {
+                invoke("save_setting", {
+                  key: "kiro-status-widgets",
+                  value: JSON.stringify(parsedWidgets),
+                }).catch(() => {});
+              }
+            }
+          } catch {
+            /* unparsable values never reach here: parseWidgetConfig returns null */
           }
-        } catch {}
+        }
       }
     }).catch(console.error);
   }, [windowLabel]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1671,12 +1726,8 @@ function App() {
       "kiro-notch-monitor-mode": refreshNotchMode,
       "kiro-notch-monitor-id": refreshNotchMode,
       "kiro-status-widgets": (value) => {
-        try {
-          const parsed = JSON.parse(value);
-          if (parsed && Array.isArray(parsed.left) && Array.isArray(parsed.right)) {
-            setStatusWidgets(parsed);
-          }
-        } catch {}
+        const parsed = parseWidgetConfig(value == null ? null : String(value));
+        if (parsed) setStatusWidgets(parsed);
       },
       "kiro-show-update-indicator": (value) => setShowUpdateIndicator(String(value) === "true"),
       "kiro-time-format-24h": setTimeFormat24h,
@@ -2154,6 +2205,7 @@ function App() {
       disk_free_gb: number;
       net_up: number;
       net_down: number;
+      uptime_secs: number;
     }
 
     // The CPU/RAM/disk/network widgets only exist while the notch is open, so
@@ -2169,6 +2221,7 @@ function App() {
         setDiskSpace(m.disk_free_gb);
         setNetUpSpeed(m.net_up);
         setNetDownSpeed(m.net_down);
+        setUptimeSecs(m.uptime_secs);
       }).catch((e) => console.warn("metrics:", e));
     };
     fetchMetrics();
@@ -2589,6 +2642,27 @@ function App() {
             <span className="label">{temperature}°{tempUnit === "fahrenheit" ? "F" : "C"}</span>
           </div>
         );
+      case "aqi": {
+        // A pure read-out: the dot is the level colour and the number is the
+        // European AQI, so the chip stays as short as the CPU one.
+        if (!airQuality.level || airQuality.aqi === null) return null;
+        const level = airQuality.level;
+        const levelLabel = t(`aqi.level.${level}`);
+        const pm = airQuality.pm25 !== null ? ` · PM2.5 ${Math.round(airQuality.pm25)}` : "";
+        return (
+          <div
+            className="passive-feature"
+            key="aqi"
+            {...tip(`${t("widgets.aqi.tip")} — ${airQuality.aqi} · ${levelLabel}${pm}`)}
+          >
+            <span
+              className="aqi-dot"
+              style={{ background: AQI_COLORS[level], color: AQI_COLORS[level] }}
+            />
+            <span className="label">{airQuality.aqi}</span>
+          </div>
+        );
+      }
       case "battery":
         if (!hasBattery) return null;
         return (
@@ -2632,9 +2706,32 @@ function App() {
             <span className="label">↑{formatBytes(netUpSpeed)} ↓{formatBytes(netDownSpeed)}</span>
           </div>
         );
+      case "uptime":
+        return (
+          <div className="passive-feature" key="uptime" {...tip(t("widgets.uptime.tip"))}>
+            <Timer size={12} strokeWidth={2} />
+            <span className="label">{formatUptime(uptimeSecs)}</span>
+          </div>
+        );
       default:
         return null;
     }
+  };
+
+  /**
+   * Uptime reads best as the two units that matter: "3d 4h" once it is old
+   * enough for days to exist, "4h 20m" before that, and "20m" for the first
+   * hour. Never "0d" or a bare "0h" next to something larger. The unit letters
+   * come from the locale, so Turkish shows "3g 4s" / "4s 20dk".
+   */
+  const formatUptime = (totalSecs: number) => {
+    if (!Number.isFinite(totalSecs) || totalSecs < 0) return "—";
+    const mins = Math.floor(totalSecs / 60);
+    const hours = Math.floor(mins / 60);
+    const days = Math.floor(hours / 24);
+    if (days > 0) return t("widgets.uptime.days", { d: days, h: hours % 24 });
+    if (hours > 0) return t("widgets.uptime.hours", { h: hours, m: mins % 60 });
+    return t("widgets.uptime.minutes", { m: mins });
   };
 
   const formatBytes = (bytes: number) => {

@@ -9,6 +9,7 @@ import { useSettingsSync } from "../hooks/useSettingsSync";
 import { hexToHsl, DEFAULT_ACCENT_COLOR, STYLE_OPACITY, type ThemePreset } from "../theme";
 import { DEFAULT_DUAL_CLOCK_ZONE } from "../dualClock";
 import type { WidgetConfig, MonitorInfo, MonitorMode } from "./types";
+import { parseWidgetConfig } from "../widgetCatalog";
 import { hydrateStorageFromSettings } from "../storage";
 import { getEntitlements } from "../store/entitlements";
 
@@ -413,15 +414,8 @@ export function useSettings() {
       apply(getVal("kiro-theme-accent"), setThemeAccent, (v) => v);
       apply(getVal("kiro-theme-accent-color"), setThemeAccentColor, (v) => v);
 
-      const widgetsVal = getVal("kiro-status-widgets");
-      if (widgetsVal) {
-        try {
-          const parsed = JSON.parse(widgetsVal);
-          if (parsed && Array.isArray(parsed.left) && Array.isArray(parsed.right)) {
-            setStatusWidgets(parsed);
-          }
-        } catch {}
-      }
+      const parsedWidgets = parseWidgetConfig(getVal("kiro-status-widgets"));
+      if (parsedWidgets) setStatusWidgets(parsedWidgets);
     } catch (e) {
       console.error("Failed to load settings:", e);
     }

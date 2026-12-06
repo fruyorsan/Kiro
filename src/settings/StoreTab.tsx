@@ -16,6 +16,7 @@ import {
   type SeasonEffect,
 } from "../season";
 import {
+  CUSTOMER_PORTAL_URL,
   LIFETIME_PRODUCT,
   PETS_PRODUCT,
   STORE_PRODUCTS,
@@ -456,6 +457,16 @@ export function StoreTab() {
           </button>
         </div>
         {message && <p className={`store-msg ${message.kind}`}>{message.text}</p>}
+        <p className="store-key-manage">
+          <span>{t("store.key.manageHint")}</span>
+          <button
+            type="button"
+            className="store-legal-link"
+            onClick={() => void openUrl(CUSTOMER_PORTAL_URL).catch(() => {})}
+          >
+            {t("store.key.manage")}
+          </button>
+        </p>
       </section>
 
       {licenses.length > 0 && (

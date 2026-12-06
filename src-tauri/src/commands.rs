@@ -641,6 +641,101 @@ fn toggle_start_menu() {
 }
 
 #[cfg(kiro_windows)]
+static LAST_SHOW_DESKTOP_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// Toggles "Show desktop" exactly like the taskbar button does.
+///
+/// The history here matters, because every previous attempt looked right and
+/// failed on a real machine:
+///
+/// * A synthetic Win+D chord was the first try. It can arrive twice for one
+///   press (dock strip + corner gesture) and, when the dock then auto-hid
+///   behind the empty desktop, there was nothing left to click a second time -
+///   "I click and can't get back out".
+/// * Posting `WM_COMMAND 419` to `Shell_TrayWnd` (the id the taskbar's Show
+///   Desktop button uses) fixed the double-fire, but on Windows 10 that command
+///   only ever *shows* the desktop. Pressing it again is a no-op, so the user
+///   stayed stuck on an empty desktop. Verified on the target machine: 419
+///   minimises every window, a second 419 does nothing, Win+D toggles both ways.
+///
+/// The shell's own automation object is the real toggle: the very method
+/// Explorer's taskbar button calls. `Shell.Application.ToggleDesktop` restores
+/// the windows on the second call, so the strip and the corner both work as
+/// toggles. If COM is unavailable (a trimmed session, an unusual shell) fall
+/// back to Win+D, which is at least bidirectional.
+///
+/// The debounce stops the dock strip and the corner gesture from toggling twice
+/// for a single click.
+#[cfg(kiro_windows)]
+pub fn toggle_show_desktop() {
+    let now = crate::utils::get_now_ms();
+    if now - LAST_SHOW_DESKTOP_MS.load(Ordering::Relaxed) < 350 {
+        return;
+    }
+    LAST_SHOW_DESKTOP_MS.store(now, Ordering::Relaxed);
+    std::thread::spawn(|| {
+        if !shell_toggle_desktop() {
+            send_win_chord(windows::Win32::UI::Input::KeyboardAndMouse::VK_D);
+        }
+    });
+}
+
+/// Calls `Shell.Application.ToggleDesktop`, the method the taskbar's Show
+/// Desktop button runs. Returns false when COM or the dispatch call fails.
+#[cfg(kiro_windows)]
+fn shell_toggle_desktop() -> bool {
+    use windows::core::{GUID, HSTRING, PCWSTR};
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, IDispatch, CLSCTX_ALL,
+        COINIT_APARTMENTTHREADED, DISPATCH_METHOD, DISPPARAMS,
+    };
+    use windows::Win32::System::Variant::VARIANT;
+
+    // Shell.Application: {13709620-C279-11CE-A49E-444553540000}
+    const CLSID_SHELL_APPLICATION: GUID = GUID::from_u128(0x13709620_c279_11ce_a49e_444553540000);
+
+    unsafe {
+        // The spawned thread has no apartment yet. RPC_E_CHANGED_MODE means
+        // somebody already initialised it as MTA, which is fine for a dispatch
+        // call; only call CoUninitialize when this call actually balanced.
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let should_uninit = hr.is_ok();
+
+        let mut toggled = false;
+        if let Ok(shell) = CoCreateInstance::<_, IDispatch>(&CLSID_SHELL_APPLICATION, None, CLSCTX_ALL) {
+            let name = HSTRING::from("ToggleDesktop");
+            let names = [PCWSTR(name.as_ptr())];
+            let iid_null = GUID::zeroed();
+            let mut dispid = 0i32;
+            if shell
+                .GetIDsOfNames(&iid_null, names.as_ptr(), 1, 0, &mut dispid)
+                .is_ok()
+            {
+                let params = DISPPARAMS::default();
+                let mut result = VARIANT::default();
+                toggled = shell
+                    .Invoke(
+                        dispid,
+                        &iid_null,
+                        0,
+                        DISPATCH_METHOD,
+                        &params,
+                        Some(&mut result),
+                        None,
+                        None,
+                    )
+                    .is_ok();
+            }
+        }
+
+        if should_uninit {
+            CoUninitialize();
+        }
+        toggled
+    }
+}
+
+#[cfg(kiro_windows)]
 pub fn send_win_chord(key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) {
     use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_LWIN};
     let input = |vk: VIRTUAL_KEY, up: bool| INPUT {
@@ -2863,7 +2958,7 @@ pub fn open_tray_at_cursor() {
 #[cfg(kiro_windows)]
 #[tauri::command]
 pub fn show_desktop() {
-    std::thread::spawn(|| send_win_chord(windows::Win32::UI::Input::KeyboardAndMouse::VK_D));
+    toggle_show_desktop();
 }
 
 #[cfg(kiro_windows)]
@@ -4480,6 +4575,9 @@ pub struct SystemMetrics {
     disk_free_gb: u64,
     net_up: u64,
     net_down: u64,
+    /// Seconds the machine has been running. This is the only metric that does
+    /// not need a previous sample, so it is always accurate on the first poll.
+    uptime_secs: u64,
 }
 
 #[tauri::command]
@@ -4496,6 +4594,7 @@ pub async fn get_system_metrics() -> SystemMetrics {
             disk_free_gb: get_disk_space().unwrap_or(0),
             net_up,
             net_down,
+            uptime_secs: get_uptime_secs().unwrap_or(0),
         }
     })
     .await
@@ -4505,16 +4604,20 @@ pub async fn get_system_metrics() -> SystemMetrics {
         disk_free_gb: 0,
         net_up: 0,
         net_down: 0,
+        uptime_secs: 0,
     })
 }
 
 #[cfg(kiro_windows)]
 #[tauri::command]
 pub fn get_cpu_usage() -> Result<u32, String> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static LAST_IDLE: AtomicU64 = AtomicU64::new(0);
-    static LAST_KERNEL: AtomicU64 = AtomicU64::new(0);
-    static LAST_USER: AtomicU64 = AtomicU64::new(0);
+    use std::sync::{Mutex, OnceLock};
+    // The counters are absolute values since boot, so the first sample has no
+    // previous reading to subtract. Treating "no previous sample" as zeros made
+    // the very first call report the system's *lifetime* average (often 10-20%)
+    // instead of the current load. Keeping it as an Option matches the Unix
+    // backend and returns 0 until a second reading exists.
+    static LAST: OnceLock<Mutex<Option<(u64, u64, u64)>>> = OnceLock::new();
 
     unsafe {
         let mut idle = windows::Win32::Foundation::FILETIME::default();
@@ -4527,9 +4630,13 @@ pub fn get_cpu_usage() -> Result<u32, String> {
         let kernel_u64 = (kernel.dwHighDateTime as u64) << 32 | kernel.dwLowDateTime as u64;
         let user_u64 = (user.dwHighDateTime as u64) << 32 | user.dwLowDateTime as u64;
 
-        let prev_idle = LAST_IDLE.swap(idle_u64, Ordering::Relaxed);
-        let prev_kernel = LAST_KERNEL.swap(kernel_u64, Ordering::Relaxed);
-        let prev_user = LAST_USER.swap(user_u64, Ordering::Relaxed);
+        let cell = LAST.get_or_init(|| Mutex::new(None));
+        let mut previous = cell.lock().map_err(|e| e.to_string())?;
+        let Some((prev_idle, prev_kernel, prev_user)) = *previous else {
+            *previous = Some((idle_u64, kernel_u64, user_u64));
+            return Ok(0);
+        };
+        *previous = Some((idle_u64, kernel_u64, user_u64));
 
         let idle_delta = idle_u64.saturating_sub(prev_idle);
         let kernel_delta = kernel_u64.saturating_sub(prev_kernel);
@@ -4559,18 +4666,34 @@ pub fn get_ram_usage() -> Result<f32, String> {
 #[cfg(kiro_windows)]
 #[tauri::command]
 pub fn get_disk_space() -> Result<u64, String> {
+    // Windows is not guaranteed to live on C:. Reading the drive from the
+    // environment keeps the widget honest for people who installed it with the
+    // system on another letter (and makes the call fail gracefully instead of
+    // always reporting C:).
+    let root = windows::core::HSTRING::from(format!(
+        "{}\\",
+        std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string())
+    ));
     unsafe {
         let mut free_bytes = 0u64;
         let mut total_bytes = 0u64;
         let mut total_free = 0u64;
         windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
-            windows::core::w!("C:\\"),
+            &root,
             Some(&mut free_bytes),
             Some(&mut total_bytes),
             Some(&mut total_free),
         ).map_err(|e| format!("GetDiskFreeSpaceEx failed: {e}"))?;
         Ok(free_bytes / (1024 * 1024 * 1024))
     }
+}
+
+#[cfg(kiro_windows)]
+#[tauri::command]
+pub fn get_uptime_secs() -> Result<u64, String> {
+    // 64-bit counter, so it does not wrap after the 49.7 days GetTickCount
+    // does. Milliseconds are all the uptime widget shows seconds for.
+    unsafe { Ok(windows::Win32::System::SystemInformation::GetTickCount64() / 1000) }
 }
 
 #[derive(serde::Serialize, Clone)]

@@ -37,6 +37,11 @@ export function Pet() {
   const [season, setSeason] = useState<SeasonEffect>(() => readSeason());
   const [facing, setFacing] = useState<number>(1);
   const [isTurkish] = useState<boolean>(() => readLanguage() === "tr");
+  // The window is created at startup and stays hidden until a pet is sent out.
+  // Nothing here is worth painting while it is hidden, so the sprite only
+  // mounts while the follower is actually on screen: an always-running hop in
+  // an invisible window used to keep a whole renderer busy all day.
+  const [following, setFollowing] = useState<boolean>(false);
   const unlocked = entitlements.pets;
 
   // The window is created once at startup and only shown on demand, so the
@@ -47,7 +52,11 @@ export function Pet() {
       const next = readSeason();
       return next === current ? current : next;
     });
-    const timer = window.setInterval(sync, 400);
+    // Theme changes only matter while a pet is out, so the poll is slow and
+    // stops entirely when the window is hidden.
+    const timer = window.setInterval(() => {
+      if (!document.hidden) sync();
+    }, 1_000);
     const onVisible = () => sync();
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", onVisible);
@@ -64,8 +73,10 @@ export function Pet() {
       else unlistenFacing = fn;
     }).catch(() => {});
 
-    listen<boolean>("kiro-pet-follow-state", () => {
-      if (alive) sync();
+    listen<boolean>("kiro-pet-follow-state", (e) => {
+      if (!alive) return;
+      setFollowing(!!e.payload);
+      sync();
     }).then((fn) => {
       if (!alive) fn();
       else unlistenState = fn;
@@ -95,7 +106,7 @@ export function Pet() {
   if (!unlocked) return null;
 
   return (
-    <div className="pet-body">
+    <div className={`pet-body ${following ? "is-following" : "is-resting"}`}>
       <div className="pet-sprite">
         <div className="pet-flip" style={{ transform: `scaleX(${facing})` }}>
           {renderThemePetSvg(season)}

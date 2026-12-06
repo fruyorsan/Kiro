@@ -129,11 +129,11 @@ and the notch — the snowman, rabbit, cat, crab, frog, spider, raven, octopus a
 anything added later, including new pet features and interactions at no extra
 cost. The theme decides which one walks the edge.
 
-**Kiro Themes Lifetime** — ₺129 unlocks every
+**Kiro Themes Lifetime** — ₺249 unlocks every
 premium theme *and* every pet, including everything released later, plus
 **Kiro Boost+** (the forced GPU profile, Game DVR off and a higher process
 priority while you play). Single themes are ₺49 each and the pets pack is ₺75.
-Prices follow your region: ₺49 / ₺75 / ₺129 in Türkiye, $2.99 / $4.49 / $8.99
+Prices follow your region: ₺49 / ₺75 / ₺249 in Türkiye, $2.49 / $3.99 / $6.99
 everywhere else. Keys are issued by Polar and pasted in Settings → Store.
 
 A key is activated on the machine it is pasted on: Kiro asks Polar for a
