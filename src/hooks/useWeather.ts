@@ -173,45 +173,22 @@ export async function resolveLocation(): Promise<ResolvedLocation | null> {
     // continue to IP geolocation
   }
 
-  // 2. Try IP-based geolocation
-  try {
-    const res = await fetch("https://ipapi.co/json/");
-    if (res.ok) {
-      const data = await res.json();
-      const lat = data.latitude || data.lat;
-      const lon = data.longitude || data.lon;
-      if (lat && lon) {
-        return rememberIpLocation({ lat, lon, city: data.city || undefined });
-      }
-    }
-  } catch {
-    // try fallback
-  }
-
-  // 3. Fallback IP geolocation via HTTPS
-  try {
-    const res = await fetch("https://freeipapi.com/api/json");
-    if (res.ok) {
-      const data = await res.json();
-      if (data.latitude && data.longitude) {
-        return rememberIpLocation({ lat: data.latitude, lon: data.longitude, city: data.cityName || undefined });
-      }
-    }
-  } catch {
-    // fall through to default
-  }
-
-  // 4. More IP geolocation providers
+  // 2. IP-based geolocation. Only providers that send
+  // `Access-Control-Allow-Origin: *` are usable from the webview: the WebView2
+  // fetch runs as http://tauri.localhost, so ipapi.co/freeipapi were rejected
+  // by CORS and logged a red console error on every start (the weather simply
+  // never resolved). geojs answers reliably and ipwho.is is the fallback; both
+  // allow cross-origin reads.
   for (const provider of [
-    { url: "https://ipwho.is/", city: "city" },
     { url: "https://get.geojs.io/v1/ip/geo.json", city: "city" },
+    { url: "https://ipwho.is/", city: "city" },
   ]) {
     try {
       const res = await fetch(provider.url);
       if (!res.ok) continue;
       const data = await res.json();
-      const lat = parseFloat(data.latitude);
-      const lon = parseFloat(data.longitude);
+      const lat = parseFloat(data.latitude ?? data.lat);
+      const lon = parseFloat(data.longitude ?? data.lon);
       if (Number.isFinite(lat) && Number.isFinite(lon)) {
         return rememberIpLocation({ lat, lon, city: data[provider.city] || undefined });
       }

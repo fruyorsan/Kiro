@@ -355,40 +355,32 @@ body {
      padding transition makes it measure the wrong target and snap at the end. */
   overflow: visible;
   /* Re-enable pointer events for the dock itself */
-  max-width: calc(100vw - 16px);
-  box-sizing: border-box;
 }
 
 .dock.dock-impacted {
   padding: 8px 14px;
 }
 
-/* The icon row must never paint outside the pill. The dock is a compact pill
-   whose width framer-motion animates from 34 px up to fit its content; while
-   that spring runs, and whenever the window is narrower than the row (a very
-   wide pin set, a small screen, a big UI scale), the icons used to spill past
-   the rounded background and hang over the desktop because `overflow` was
-   `visible`. Worse, the spill stayed after adding an app: the row was measured
-   once and never re-constrained, so the new icon landed outside the bar.
-   Capping the row and letting it scroll keeps every icon inside the pill and
-   makes adding an app safe no matter how many are pinned. */
+/* Icons must never paint outside the pill. The dock is a compact pill whose
+   width framer-motion animates (and which collapses to 34 px while hiding);
+   during that transition the row still lays out its icons at full width, so
+   they used to hang over the desktop and look like the dock had broken.
+   `overflow-x: clip` cuts that spill without turning the row into a scroll
+   container - and, unlike `auto`/`hidden`, it leaves `overflow-y` alone, so
+   the running-app dots and unread badges below each icon stay visible.
+
+   The row must also keep its intrinsic width (`flex: 0 0 auto`). With the old
+   `min-width: 0` the row could compress below the icons' total width, so the
+   dock's `width: auto` measured the compressed row instead of its content and
+   the last icon was clipped in half even when the pill had room to grow. */
 .dock-reorder-container {
   display: flex;
   flex-direction: row;
   align-items: center;
   gap: 12px;
-  overflow-x: auto;
+  overflow-x: clip;
   overflow-y: visible;
-  max-width: calc(100vw - 64px);
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-  /* Icons are dragged with pointer events; the row must not turn into a
-     scroll gesture surface mid-drag. */
-  overscroll-behavior-x: contain;
-}
-
-.dock-reorder-container::-webkit-scrollbar {
-  display: none;
+  flex: 0 0 auto;
 }
 
 .dock-reorder-group {

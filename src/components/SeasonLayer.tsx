@@ -21,7 +21,6 @@ import {
   isMorning,
   isNight,
   readHappiness,
-  seasonalAccessory,
   usePetAmbient,
   type PetDress,
 } from "../petBehaviour";
@@ -177,8 +176,6 @@ interface CrabSpec {
   hopVy: number;
   mood: PetMood;
   moodTimer: number;
-  emote: string;
-  emoteTimer: number;
   petCooldown: number;
   roamTime: number;
   transferOutTimer: number;
@@ -2012,13 +2009,10 @@ export function SeasonLayer({
       (openBottom ? petSettings.surface === "dock" : petSettings.surface === "notch"));
   const effectivePetSeason: SeasonEffect | null = season;
   const renderedPetSeason: SeasonEffect | null = petPreview ?? effectivePetSeason;
-  // The user's chosen accessory always wins; otherwise the season decides, so a
-  // winter theme gets a scarf and a summer one sunglasses without anyone opening
-  // settings.
-  const accessoryDress: PetDress =
-    petSettings.accessory !== "none"
-      ? (petSettings.accessory as PetDress)
-      : seasonalAccessory(renderedPetSeason);
+  // Only an accessory the user picked in settings is drawn. The pet is theme
+  // artwork; dressing it up on its own read as a sticker pasted onto the sprite,
+  // so the seasonal default stays switched off.
+  const accessoryDress: PetDress = petSettings.accessory as PetDress;
   const petScaleMult =
     petScaleOverride ??
     (petSettings.scale === "small" ? 0.82 : 1);
@@ -2150,7 +2144,6 @@ export function SeasonLayer({
   const clumpPartRefs = useRef<(HTMLSpanElement | null)[]>([]);
   const snowmanRefs = useRef<(HTMLSpanElement | null)[]>([]);
   const petRef = useRef<HTMLSpanElement | null>(null);
-  const petEmoteRef = useRef<HTMLSpanElement | null>(null);
   const perimeterGroupRef = useRef<SVGGElement | null>(null);
   const popRefs = useRef<(HTMLSpanElement | null)[]>([]);
   const simRef = useRef<{
@@ -2272,8 +2265,6 @@ export function SeasonLayer({
       hopVy: 0,
       mood: "roam",
       moodTimer: 0,
-      emote: "",
-      emoteTimer: 0,
       petCooldown: 0,
       roamTime: 0,
       transferOutTimer: 0,
@@ -2343,39 +2334,57 @@ export function SeasonLayer({
   useEffect(() => {
     const el = layerRef.current;
     if (!el) return;
+    // The notch and dock are spring-animated, so their box changes on every
+    // animation frame. Feeding each of those frames into React state rebuilt the
+    // perimeter markup (one <path>/<g> per ornament) and re-ran getComputedStyle
+    // 60 times a second, which is exactly the hitch felt when the notch opens.
+    // The simulation still gets the exact size; only a box that actually
+    // differs from the last painted one is pushed into React state.
+    let paintedW = -1;
+    let paintedH = -1;
     const sync = () => {
       const rect = el.getBoundingClientRect();
       const w = Math.round(rect.width);
       const h = Math.round(rect.height);
-      if (w > 0 && h > 0) {
-        let hostCorners: CornerRadii | undefined;
-        const host = el.parentElement;
-        if (host) {
-          const cs = getComputedStyle(host);
-          const tl = parseFloat(cs.borderTopLeftRadius) || 0;
-          const tr = parseFloat(cs.borderTopRightRadius) || 0;
-          const br = parseFloat(cs.borderBottomRightRadius) || 0;
-          const bl = parseFloat(cs.borderBottomLeftRadius) || 0;
-          if (tl > 0 || tr > 0 || br > 0 || bl > 0) {
-            hostCorners = { tl, tr, br, bl };
-          }
+      if (w <= 0 || h <= 0) return;
+
+      const sim = simRef.current;
+      sim.w = w;
+      sim.h = h;
+
+      // Only repaint when the box really changed. The spring reports the same
+      // box several times a frame, and feeding unchanged sizes into React state
+      // rebuilt the ornament markup for nothing.
+      if (w === paintedW && h === paintedH) return;
+      paintedW = w;
+      paintedH = h;
+
+      let hostCorners: CornerRadii | undefined;
+      const host = el.parentElement;
+      if (host) {
+        const cs = getComputedStyle(host);
+        const tl = parseFloat(cs.borderTopLeftRadius) || 0;
+        const tr = parseFloat(cs.borderTopRightRadius) || 0;
+        const br = parseFloat(cs.borderBottomRightRadius) || 0;
+        const bl = parseFloat(cs.borderBottomLeftRadius) || 0;
+        if (tl > 0 || tr > 0 || br > 0 || bl > 0) {
+          hostCorners = { tl, tr, br, bl };
         }
-        setGeom((prev) => {
-          const sameSize = prev.w === w && prev.h === h;
-          const sameCorners =
-            prev.corners?.tl === hostCorners?.tl &&
-            prev.corners?.tr === hostCorners?.tr &&
-            prev.corners?.br === hostCorners?.br &&
-            prev.corners?.bl === hostCorners?.bl;
-          // A surface that touches the screen edge on one side is a "panel":
-          // it must not be drawn as a closed rounded rectangle. The notch pill
-          // (36-48 px tall) is the only closed shape, everything taller hugs
-          // the attachment edge instead of faking corners in empty space.
-          const isOpen = openBottom || h > 60;
-          if (sameSize && sameCorners && prev.open === isOpen) return prev;
-          return { w, h, open: isOpen, corners: hostCorners };
-        });
       }
+      // A surface that touches the screen edge on one side is a "panel": it
+      // must not be drawn as a closed rounded rectangle. The notch pill
+      // (36-48 px tall) is the only closed shape, everything taller hugs the
+      // attachment edge instead of faking corners in empty space.
+      const isOpen = openBottom || h > 60;
+      setGeom((prev) => {
+        const sameCorners =
+          prev.corners?.tl === hostCorners?.tl &&
+          prev.corners?.tr === hostCorners?.tr &&
+          prev.corners?.br === hostCorners?.br &&
+          prev.corners?.bl === hostCorners?.bl;
+        if (prev.w === w && prev.h === h && sameCorners && prev.open === isOpen) return prev;
+        return { w, h, open: isOpen, corners: hostCorners };
+      });
     };
     sync();
     const ro = new ResizeObserver(sync);
@@ -2440,8 +2449,8 @@ export function SeasonLayer({
 
   useEffect(() => {
     const sim = simRef.current;
-    sim.w = geom.w;
-    sim.h = geom.h;
+    // Width/height are kept exact by the ResizeObserver (the painted `geom`
+    // above is quantised), so do not overwrite them with the rounded value.
     sim.corners = corners;
     sim.ridgeEdge = ridgeEdge;
     sim.season = season;
@@ -2544,8 +2553,6 @@ export function SeasonLayer({
       cr.roamTime = 0;
       cr.mood = "happy";
       cr.moodTimer = 1.4;
-      cr.emote = "✨";
-      cr.emoteTimer = 1.4;
       cr.scaleBoost = 0.18;
       const burstY = sim.ridgeEdge === "bottom" ? sim.h : 0;
       const kind: ScatteredParticle["kind"] =
@@ -2625,8 +2632,6 @@ export function SeasonLayer({
       sleepingPet.awakeFor = 8;
       if (sleepingPet.sleeping) {
         sleepingPet.sleeping = false;
-        sleepingPet.emote = "!";
-        sleepingPet.emoteTimer = 1.1;
       }
 
       // Same band as before: the visible surface plus the small overhang the
@@ -2811,8 +2816,6 @@ export function SeasonLayer({
         if (pDist < 28 && velocity < 220 && cr.petCooldown <= 0) {
           cr.mood = "happy";
           cr.moodTimer = 1.25;
-          cr.emote = "♥";
-          cr.emoteTimer = 1.25;
           cr.petCooldown = 1.8;
           cr.hopVy = -78;
           cr.hopY = -1;
@@ -2822,39 +2825,27 @@ export function SeasonLayer({
             cr.mood = "curled";
             cr.moodTimer = 1.5;
             cr.pauseTimer = 1.5;
-            cr.emote = "!";
-            cr.emoteTimer = 1.0;
           } else if (pSeason === "venom") {
             cr.mood = "webdrop";
             cr.moodTimer = 1.4;
             cr.webDropY = 14;
-            cr.emote = "🕸";
-            cr.emoteTimer = 1.1;
           } else if (pSeason === "wave") {
             cr.mood = "alert";
             cr.moodTimer = 1.0;
             cr.dir = rx > cr.x ? -1 : 1;
-            cr.emote = "!";
-            cr.emoteTimer = 0.9;
           } else if (pSeason === "rain") {
             cr.hopVy = -135;
             cr.hopY = -1;
             cr.dir = rx > cr.x ? -1 : 1;
-            cr.emote = "💧";
-            cr.emoteTimer = 1.0;
           } else if (pSeason === "blossom" || pSeason === "gilded" || pSeason === "helios") {
             cr.hopVy = -110;
             cr.hopY = -2;
             cr.mood = "happy";
             cr.moodTimer = 1.1;
-            cr.emote = "✨";
-            cr.emoteTimer = 1.0;
           } else {
             cr.mood = "alert";
             cr.moodTimer = 1.1;
             cr.dir = rx > cr.x ? 1 : -1;
-            cr.emote = pSeason === "eclipse" ? "🌙" : "✨";
-            cr.emoteTimer = 1.0;
           }
         }
       }
@@ -2914,10 +2905,10 @@ export function SeasonLayer({
       window.removeEventListener("pointerdown", onDown);
       void unlistenPointer?.then((off) => off()).catch(() => {});
     };
-  }, [season, effectivePaused, scatter, geom.w, openBottom]);
+  }, [season, effectivePaused, scatter, openBottom]);
 
   useEffect(() => {
-    if (!season || effectivePaused || geom.w <= 0) return;
+    if (!season || effectivePaused) return;
 
     // The surface may have been hidden and shown again (or the SVG remounted),
     // so repaint the bank from the stored accumulation on the first frame
@@ -2931,6 +2922,14 @@ export function SeasonLayer({
       const dt = Math.min(0.05, (now - lastTs) / 1000);
       lastTs = now;
       const sim = simRef.current;
+
+      // A hidden or not-yet-measured surface has no simulation to advance. Stay
+      // on the frame clock instead of tearing the loop down, so growing the
+      // notch from 0 px does not restart the animation from scratch.
+      if (sim.w <= 0 || sim.h <= 0) {
+        rafId = requestAnimationFrame(step);
+        return;
+      }
 
       if (sim.season === "minecraft" && sim.lanterns.length > 0) {
         for (let i = 0; i < sim.lanterns.length; i++) {
@@ -3082,8 +3081,6 @@ export function SeasonLayer({
             p.y = -20 - Math.random() * 55;
             sim.crab.hopVy = -68;
             sim.crab.hopY = -1;
-            sim.crab.emote = sim.season === "rain" ? "💧" : sim.season === "blossom" ? "🌸" : "✨";
-            sim.crab.emoteTimer = 0.9;
             sim.crab.scaleBoost = 0.12;
           }
         }
@@ -3398,7 +3395,6 @@ export function SeasonLayer({
 
       // ---- Unified Theme Pet System (Dock + Notch, with cross-window travel) ---
       const petEl = petRef.current;
-      const emoteEl = petEmoteRef.current;
       const pSeason = sim.petSeason;
       const hasThemePet =
         sim.petAllowed &&
@@ -3423,8 +3419,6 @@ export function SeasonLayer({
             cr.scaleBoost = 0.24;
             cr.mood = "alert";
             cr.moodTimer = 1.5;
-            cr.emote = "!";
-            cr.emoteTimer = 1.7;
             cr.pauseTimer = 0;
           }
         }
@@ -3442,8 +3436,6 @@ export function SeasonLayer({
           cr.moodTimer = 0;
           cr.hopY = 0;
           cr.hopVy = 0;
-          cr.emote = "💤";
-          cr.emoteTimer = 2.8;
         } else if (!sleepyNow && cr.sleeping) {
           cr.sleeping = false;
         }
@@ -3459,28 +3451,20 @@ export function SeasonLayer({
             brain.lastSweatAt = nowSec;
             cr.mood = "sweat";
             cr.moodTimer = 2.2;
-            cr.emote = "💦";
-            cr.emoteTimer = 2.0;
             cr.pauseTimer = Math.max(cr.pauseTimer, 0.7);
           } else if (lowBattery && nowSec - brain.lastYawnAt > 55) {
             brain.lastYawnAt = nowSec;
             cr.mood = "tired";
             cr.moodTimer = 2.4;
-            cr.emote = "🥱";
-            cr.emoteTimer = 2.0;
             cr.pauseTimer = Math.max(cr.pauseTimer, 1.1);
           } else if (brain.morning && nowSec - brain.lastYawnAt > 95) {
             brain.lastYawnAt = nowSec;
             cr.mood = "tired";
             cr.moodTimer = 1.6;
-            cr.emote = "🥱";
-            cr.emoteTimer = 1.6;
           } else if (cheer > 0.72 && nowSec - brain.lastHappyAt > 70) {
             brain.lastHappyAt = nowSec;
             cr.mood = "happy";
             cr.moodTimer = 1.3;
-            cr.emote = "✨";
-            cr.emoteTimer = 1.3;
             cr.hopVy = -80;
             cr.hopY = -0.5;
             cr.scaleBoost = 0.1;
@@ -3495,9 +3479,6 @@ export function SeasonLayer({
             cr.mood = "roam";
             cr.webDropY = 0;
           }
-        }
-        if (cr.emoteTimer > 0) {
-          cr.emoteTimer = Math.max(0, cr.emoteTimer - dt);
         }
 
         // If pet transferred out to the other window and no ack arrived, bring it back.
@@ -3611,15 +3592,6 @@ export function SeasonLayer({
             petEl.style.opacity = perchedRef.current ? "0" : "1";
             petEl.style.pointerEvents = perchedRef.current ? "none" : "";
             petEl.style.transform = `translate3d(${cr.x.toFixed(1)}px, ${totalY.toFixed(1)}px, 0) scale(${(faceFlip * sc).toFixed(3)}, ${sc.toFixed(3)}) rotate(${tiltDeg.toFixed(1)}deg)`;
-            if (emoteEl) {
-              if (cr.emoteTimer > 0 && cr.emote) {
-                if (emoteEl.textContent !== cr.emote) emoteEl.textContent = cr.emote;
-                emoteEl.style.opacity = clamp(cr.emoteTimer * 2, 0, 1).toFixed(2);
-                emoteEl.style.transform = `translate3d(-50%, ${(-8 - (1.4 - Math.min(1.4, cr.emoteTimer)) * 8).toFixed(1)}px, 0) scaleX(${faceFlip})`;
-              } else if (emoteEl.style.opacity !== "0") {
-                emoteEl.style.opacity = "0";
-              }
-            }
           } else {
             if (petEl.dataset.live !== "0") {
               petEl.dataset.live = "0";
@@ -3711,7 +3683,7 @@ export function SeasonLayer({
 
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [season, effectivePaused, geom.w, geom.h]);
+  }, [season, effectivePaused]);
 
   /**
    * Clicking a finished snowman bursts it apart. The three balls fly out and
@@ -3739,35 +3711,20 @@ export function SeasonLayer({
     if (pSeason === "rain") {
       cr.mood = "tongue";
       cr.moodTimer = 0.65;
-      cr.emote = "💧";
     } else if (pSeason === "venom") {
       cr.mood = "webdrop";
       cr.moodTimer = 1.5;
       cr.webDropY = 16;
-      cr.emote = "🕸";
     } else if (pSeason === "leaves") {
       cr.mood = "curled";
       cr.moodTimer = 1.5;
       cr.pauseTimer = 1.5;
-      cr.emote = "🍂";
     } else if (pSeason === "wave") {
       cr.mood = "alert";
       cr.moodTimer = 1.1;
-      cr.emote = "🫧";
     } else {
       cr.mood = "happy";
       cr.moodTimer = 1.25;
-      cr.emote =
-        pSeason === "bordeaux" ? "🪶"
-        : pSeason === "eclipse" ? "🌙"
-        : pSeason === "blossom" ? "🌸"
-        : pSeason === "tentacle" ? "🫧"
-        : "✨";
-    }
-    cr.emoteTimer = 1.3;
-    // A well-loved pet answers every touch with a heart as well.
-    if (nextHappiness >= 70) {
-      cr.emote = cr.emote ? `${cr.emote} 💗` : "💗";
     }
     const kind: ScatteredParticle["kind"] =
       pSeason === "wave" || pSeason === "rain" ? "droplet"
@@ -4068,11 +4025,6 @@ export function SeasonLayer({
             onClick={(e) => e.stopPropagation()}
           >
             {renderThemePetSvg(renderedPetSeason)}
-            <span
-              ref={petEmoteRef}
-              className="season-pet-emote"
-              aria-hidden="true"
-            />
             {accessoryDress !== "none" && (
               <span
                 className={`season-pet-accessory acc-${accessoryDress}`}

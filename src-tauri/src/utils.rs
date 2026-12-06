@@ -680,27 +680,47 @@ pub fn get_setting_str(_app: &tauri::AppHandle, key: &str) -> Option<String> {
 
 #[cfg(kiro_windows)]
 /// Re-assert HWND_TOPMOST without activating the window.
+///
+/// This used to run unconditionally every time the hit-test flipped the window
+/// between click-through and interactive - i.e. on every notch/dock hover. Each
+/// call issued a `SetWindowPos` plus two `SetWindowLongPtrW` writes on a live
+/// WebView2 window, and WebView2 reacts to an external style change by tearing
+/// down and rebuilding its composition surface. That was the ~70 ms hitch felt
+/// exactly when the notch started to open. Nothing changes now unless the
+/// window has actually lost topmost or one of the two styles, so the common
+/// case is two cheap reads and no window mutation at all.
 pub fn re_assert_topmost(hwnd: HWND) {
     unsafe {
         use windows::Win32::UI::WindowsAndMessaging::{
-            SetWindowPos, GetWindowLongPtrW, SetWindowLongPtrW,
-            HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SWP_NOACTIVATE, SWP_NOSENDCHANGING,
-            GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos,
+            GWL_EXSTYLE, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE,
+            SWP_NOACTIVATE, SWP_NOSENDCHANGING, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST,
         };
-        // Set topmost without activating or notifying the window
-        let _ = SetWindowPos(
-            hwnd,
-            Some(HWND_TOPMOST),
-            0, 0, 0, 0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING,
-        );
-        // Re-stamp NOACTIVATE + TOOLWINDOW — HWND_TOPMOST can cause these to be reset
-        // by the shell on some Windows builds
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as usize;
+
+        // Only touch the z-order when the topmost flag is actually missing. A
+        // window that is already topmost does not need a SetWindowPos: Windows
+        // keeps it in the topmost band, and re-issuing the call just makes
+        // WebView2 rebuild its composition surface (the open hitch).
+        if (ex & WS_EX_TOPMOST.0 as usize) == 0 {
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING,
+            );
+        }
+
+        // Re-stamp NOACTIVATE + TOOLWINDOW only when they are missing: HWND_TOPMOST
+        // can cause these to be reset by the shell on some Windows builds, but
+        // writing them on an unchanged window forces WebView2 to rebuild.
         let keep_focusable = crate::state::KEYBOARD_FOCUS_LABEL.lock().ok().is_some_and(|l| l.is_some());
         let noactivate = if keep_focusable { 0 } else { WS_EX_NOACTIVATE.0 as usize };
-        let new_ex = ex | noactivate | WS_EX_TOOLWINDOW.0 as usize;
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex as isize);
+        let want = ex | noactivate | WS_EX_TOOLWINDOW.0 as usize;
+        if want != ex {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want as isize);
+        }
     }
 }
 

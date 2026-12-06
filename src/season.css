@@ -1182,18 +1182,6 @@ html.perf-lite .season-layer {
   bottom: -15px;
 }
 
-.season-pet-emote {
-  position: absolute;
-  top: -12px;
-  left: 50%;
-  font-size: 11px;
-  line-height: 1;
-  pointer-events: none;
-  opacity: 0;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
-  transition: opacity 0.16s ease;
-}
-
 .season-crab .pet-tongue {
   opacity: 0;
   transform-box: fill-box;

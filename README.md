@@ -124,7 +124,7 @@ adds three more, sold individually or as one lifetime bundle:
 - **Blood** — deep crimson, raven pet
 - **Black Tentacles** — dark violet, octopus pet
 
-Pets are their own pack: **Kiro Pets** (₺75) unlocks every pet on both the dock
+Pets are their own pack: **Kiro Pets** (₺129) unlocks every pet on both the dock
 and the notch — the snowman, rabbit, cat, crab, frog, spider, raven, octopus and
 anything added later, including new pet features and interactions at no extra
 cost. The theme decides which one walks the edge.
@@ -132,8 +132,8 @@ cost. The theme decides which one walks the edge.
 **Kiro Themes Lifetime** — ₺199 unlocks every
 premium theme *and* every pet, including everything released later, plus
 **Kiro Boost+** (the forced GPU profile, Game DVR off and a higher process
-priority while you play). Single themes are ₺49 each and the pets pack is ₺75.
-Prices follow your region: ₺49 / ₺75 / ₺199 in Türkiye, $2.49 / $3.99 / $6.99
+priority while you play). Single themes are ₺99 each and the pets pack is ₺129.
+Prices follow your region: ₺99 / ₺129 / ₺199 in Türkiye, $2.99 / $3.99 / $6.99
 everywhere else. Keys are issued by Polar and pasted in Settings → Store.
 
 A key is activated on the machine it is pasted on: Kiro asks Polar for a

@@ -441,7 +441,11 @@ export function usePetSettings(): PetSettings {
         : "none";
     const scale: PetScalePreset =
       scaleRaw === "normal" ? "normal" : "small";
-    const perch = perchRaw !== "false";
+    // Perching is opt-in. The watcher moves the pet onto the title bar of
+    // whatever window is in front, which is delightful once you have asked for
+    // it and startling when a pet appears out of nowhere on a window that has
+    // nothing to do with Kiro.
+    const perch = perchRaw === "true";
     return { enabled, surface, species, accessory, scale, perch };
   }, [enabledRaw, surfaceRaw, speciesRaw, accessoryRaw, scaleRaw, perchRaw]);
 }

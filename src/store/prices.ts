@@ -26,8 +26,16 @@ import {
  */
 export const PRICES_URL = "https://fruyorsan.github.io/Kiro/prices.json";
 
-const CACHE_KEY = "kiro-store-prices";
+const CACHE_KEY = "kiro-store-prices-v2";
 const REFRESH_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * A price change that ships in the app must not be undone by a cached or
+ * still-old copy of the remote file. Anything stamped before this date is
+ * ignored, so the compiled catalog is what the user sees until the site has
+ * been updated. Bump it together with the price change.
+ */
+const MIN_FILE_DATE = "2026-12-07";
 
 export interface PriceOverride {
   price?: string;
@@ -95,6 +103,10 @@ function withPrice(product: StoreProduct, override?: PriceOverride): StoreProduc
  * price (which would leave a "buy" button with no number next to it).
  */
 export function applyPriceFile(file: PriceFile | null): StorePrices {
+  // Ignore a file that predates this build's prices: a stale site copy (or a
+  // cache written by the previous version) would otherwise put the old label
+  // back after a price change shipped inside the app.
+  if (file?.updated && file.updated < MIN_FILE_DATE) file = null;
   const overrides = file?.products ?? {};
   const product = (p: StoreProduct) => withPrice(p, overrides[p.id]);
   return {

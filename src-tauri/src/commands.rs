@@ -4563,7 +4563,16 @@ pub async fn has_battery() -> Result<bool, String> {
         }
         match manager {
             Ok(status) => Ok(status != BatteryStatus::NotPresent),
-            Err(_) => Ok(true),
+            // PowerManager can fail on older Windows 10 builds and on some
+            // virtual machines. Fall back to the Win32 status instead of
+            // assuming every machine has a battery - that drew a battery icon
+            // on desktops.
+            Err(_) => {
+                let no_battery = power_ok
+                    && (power.BatteryFlag == 128
+                        || (power.BatteryFlag == 255 && power.BatteryLifePercent == 255));
+                Ok(power_ok && !no_battery)
+            }
         }
     }).await.map_err(|e| e.to_string())?
 }
@@ -4734,11 +4743,14 @@ pub fn get_pet_ambient() -> Result<PetAmbient, String> {
     unsafe {
         let mut status = SYSTEM_POWER_STATUS::default();
         if GetSystemPowerStatus(&mut status).is_ok() {
+            // BatteryFlag 128 = "no system battery". Desktops and machines on a
+            // UPS report a bogus percent alongside it, so the flag decides.
+            let no_battery = status.BatteryFlag == 128;
             // 255 means "unknown" - desktops report that instead of 100.
-            if status.BatteryLifePercent != 255 {
+            if !no_battery && status.BatteryLifePercent != 255 {
                 battery = Some(status.BatteryLifePercent);
             }
-            charging = status.ACLineStatus == 1;
+            charging = !no_battery && status.ACLineStatus == 1;
         }
     }
 
