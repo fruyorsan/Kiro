@@ -2070,8 +2070,19 @@ const Dock = memo(function Dock() {
                 <div
                   className="dock-show-desktop"
                   title={t('dockmenu.showDesktop')}
+                  role="button"
+                  aria-label={t('dockmenu.showDesktop')}
                   onClick={toggleDesktop}
-                />
+                >
+                  {/* A bare 7px bar read as an empty grey box sitting at the end
+                      of the row: no icon, no label, just a stray capsule. Draw
+                      the familiar desktop glyph so the affordance is obvious. */}
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="2" y="4" width="20" height="13" rx="2" />
+                    <line x1="8" y1="21" x2="16" y2="21" />
+                    <line x1="12" y1="17" x2="12" y2="21" />
+                  </svg>
+                </div>
               )}
 
               {isAdaptive && !notchAtBottom && <DockClock />}

@@ -1045,20 +1045,46 @@ body {
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
 }
 
+/* Desktop button at the right end of the row. It used to be a bare 7 px bar
+   with no content, which read as an empty grey capsule floating past the last
+   icon rather than a control. It is now a normal icon-sized hit target with
+   the usual "show desktop" glyph, drawn dimmer than the app icons so it stays
+   secondary. */
 .dock-show-desktop {
-  align-self: stretch;
+  align-self: center;
   flex-shrink: 0;
-  width: 7px;
-  margin: 6px 2px 6px 8px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  margin-left: 6px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.72);
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: background 0.15s ease, color 0.15s ease;
   -webkit-app-region: no-drag;
 }
 
+.dock-show-desktop svg {
+  display: block;
+  pointer-events: none;
+}
+
 .dock-show-desktop:hover {
-  background: rgba(255, 255, 255, 0.45);
+  background: rgba(255, 255, 255, 0.22);
+  color: rgba(255, 255, 255, 0.95);
+}
+
+.light-mode .dock-show-desktop {
+  background: rgba(0, 0, 0, 0.08);
+  color: rgba(0, 0, 0, 0.62);
+}
+
+.light-mode .dock-show-desktop:hover {
+  background: rgba(0, 0, 0, 0.16);
+  color: rgba(0, 0, 0, 0.88);
 }
 
 /* Taskbar clock at the right end of the bar. Absolutely positioned so it never
@@ -1237,3 +1263,25 @@ body {
   flex-shrink: 0;
 }
 
+
+/* Floating panels in the dock window have a problem the settings window does
+   not: the dock lives in a transparent, always-on-top layered window, so
+   backdrop-filter has nothing to blur but the desktop - which is a different
+   window, not page content. The blur is therefore a no-op and a translucent
+   panel lets the wallpaper and any window text straight through (the context
+   menu was unreadable over a bright page). Layering the same theme colour
+   twice raises the effective alpha (~0.57 + 0.82 -> ~0.92) while keeping the
+   theme tint, and it works in light and dark mode alike. This block sits at
+   the end of the file so it also wins against the .light-mode variants. */
+.dock-window .context-menu,
+.dock-window .add-app-popup {
+  background-color: var(--kiro-bg-panel, rgba(24, 24, 28, 0.82));
+  background-image: linear-gradient(
+    var(--kiro-bg-panel, rgba(24, 24, 28, 0.82)),
+    var(--kiro-bg-panel, rgba(24, 24, 28, 0.82))
+  );
+}
+
+.dock-window .tooltip {
+  background: rgba(0, 0, 0, 0.88);
+}
