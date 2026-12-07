@@ -423,6 +423,11 @@ Bug fixes only. No feature changes.
 - **The control center reports the real brightness on first open.** It read
   the value once at startup, before the first sensor poll had run, so the
   slider sat at 50% until something changed the level.
+- **The panel background keeps up with the panel.** The glass behind the notch
+  and the dock was clipped to the previous frame's silhouette, so while the
+  panel grew the rows spilled past their own background and the theme's edge
+  decorations looked torn off and floating. The clip and the outline are now
+  written in the same frame as the box that changed.
 
 ## Roadmap
 

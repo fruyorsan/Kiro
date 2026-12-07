@@ -2525,7 +2525,7 @@ export function SeasonLayer({
         p.active = false;
       }
     }
-  }, [season, geom.w, geom.h, corners, edge, ridgeEdge, icicles, density, pile]);
+  }, [season, geom.w, geom.h, corners, edge, ridgeEdge, icicles, density, pile, openBottom]);
 
   const effectivePaused = paused || perfLite;
   const surfaceId = openBottom ? "dock" : "notch";

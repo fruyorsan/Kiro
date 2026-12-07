@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useLayoutEffect, useRef, type CSSProperties } from "react";
 
 export type SurfaceEdge = "top" | "bottom" | "left" | "right";
 
@@ -60,40 +60,66 @@ function silhouette(edge: SurfaceEdge, w: number, h: number, f: number, r: numbe
 
 export function SurfaceShape({ edge, flare, radius, edgeRadius = 0 }: Props) {
   const ref = useRef<SVGSVGElement>(null);
-  const [size, setSize] = useState({ w: 0, h: 0 });
+  const fillRef = useRef<HTMLDivElement>(null);
+  const pathRef = useRef<SVGPathElement>(null);
+
+  const horizontal = edge === "top" || edge === "bottom";
+  const ox = horizontal ? flare : 0;
+  const oy = horizontal ? 0 : flare;
 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const measure = () => setSize((prev) => (prev.w === el.clientWidth && prev.h === el.clientHeight ? prev : { w: el.clientWidth, h: el.clientHeight }));
-    measure();
-    const observer = new ResizeObserver(measure);
+    // The notch and dock are spring-animated, so this box changes on every
+    // animation frame. Routing the clip through React state meant the fill was
+    // always one commit behind the body: while the panel grew, the content laid
+    // out at its final size while the glass behind it was still clipped to the
+    // previous, smaller silhouette. The rows then spilled outside their own
+    // background and the theme's edge decorations looked torn off it.
+    // ResizeObserver runs after layout and before paint, so writing the clip
+    // and the outline here keeps them in lockstep with the box on the same
+    // frame, with no React round-trip in between.
+    let lastW = -1;
+    let lastH = -1;
+    const apply = () => {
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (w === lastW && h === lastH) return;
+      lastW = w;
+      lastH = h;
+      const fill = w > 0 && h > 0 ? silhouette(edge, w, h, flare, radius, edgeRadius, 0, ox, oy) : null;
+      const line = w > 0 && h > 0 ? silhouette(edge, w, h, flare, radius, edgeRadius, INSET, 0, 0) : null;
+      const fillEl = fillRef.current;
+      if (fillEl) {
+        fillEl.style.clipPath = fill ? `path('${fill.d}${fill.closed ? "" : " Z"}')` : "inset(0 0 100% 0)";
+      }
+      const pathEl = pathRef.current;
+      if (pathEl) {
+        if (line) pathEl.setAttribute("d", line.d);
+        else pathEl.removeAttribute("d");
+      }
+    };
+    apply();
+    const observer = new ResizeObserver(apply);
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
-
-  const { w, h } = size;
-  const horizontal = edge === "top" || edge === "bottom";
-  const ox = horizontal ? flare : 0;
-  const oy = horizontal ? 0 : flare;
-  const ready = w > 0 && h > 0;
-
-  const fill = ready ? silhouette(edge, w, h, flare, radius, edgeRadius, 0, ox, oy) : null;
-  const line = ready ? silhouette(edge, w, h, flare, radius, edgeRadius, INSET, 0, 0) : null;
+  }, [edge, flare, radius, edgeRadius, ox, oy]);
 
   const fillStyle: CSSProperties = {
     left: horizontal ? -flare : 0,
     right: horizontal ? -flare : 0,
     top: horizontal ? 0 : -flare,
     bottom: horizontal ? 0 : -flare,
-    clipPath: fill ? `path('${fill.d}${fill.closed ? "" : " Z"}')` : "inset(0 0 100% 0)",
+    // Hidden until the first measurement lands; the layout effect above writes
+    // the real path before the first paint.
+    clipPath: "inset(0 0 100% 0)",
   };
 
   return (
     <>
-      <div className="surface-fill" style={fillStyle} aria-hidden="true" />
+      <div ref={fillRef} className="surface-fill" style={fillStyle} aria-hidden="true" />
       <svg ref={ref} className="edge-outline" aria-hidden>
-        {line && <path d={line.d} />}
+        <path ref={pathRef} />
       </svg>
     </>
   );
