@@ -372,7 +372,12 @@ body {
    The row must also keep its intrinsic width (`flex: 0 0 auto`). With the old
    `min-width: 0` the row could compress below the icons' total width, so the
    dock's `width: auto` measured the compressed row instead of its content and
-   the last icon was clipped in half even when the pill had room to grow. */
+   the last icon was clipped in half even when the pill had room to grow.
+
+   The hover preview baloon is a child of an icon, so clipping here also sliced
+   the right half off the window preview tooltip. The clip is therefore dropped
+   for exactly as long as a preview is on screen (`.dock.has-preview`); every
+   other state, including the collapse/expand transitions, stays clipped. */
 .dock-reorder-container {
   display: flex;
   flex-direction: row;
@@ -381,6 +386,13 @@ body {
   overflow-x: clip;
   overflow-y: visible;
   flex: 0 0 auto;
+}
+
+/* A window preview tooltip is open: the row must not cut it. Sized by the pill,
+   which is always expanded while a preview is up, so nothing spills here. */
+.dock.has-preview .dock-reorder-container {
+  overflow-x: visible;
+  overflow-y: visible;
 }
 
 .dock-reorder-group {

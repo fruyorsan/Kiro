@@ -725,7 +725,7 @@ pub fn re_assert_topmost(hwnd: HWND) {
 }
 
 #[cfg(kiro_windows)]
-fn mostly_painted(pixels: &[u8]) -> bool {
+pub(crate) fn mostly_painted(pixels: &[u8]) -> bool {
     pixels.as_chunks::<4>().0.iter().step_by(7).filter(|c| c[0] != 0 || c[1] != 0 || c[2] != 0).count() * 50 > pixels.len() / 28
 }
 
