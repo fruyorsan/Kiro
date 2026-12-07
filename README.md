@@ -420,7 +420,7 @@ Bug fixes only. No feature changes.
   They now use an opaque panel fill derived from the active theme.
 - **The show-desktop control is a real button.** It was a bare 7 px bar with
   no content, which read as an empty grey capsule at the end of the row.
-- **The control centre reports the real brightness on first open.** It read
+- **The control center reports the real brightness on first open.** It read
   the value once at startup, before the first sensor poll had run, so the
   slider sat at 50% until something changed the level.
 
