@@ -398,6 +398,29 @@ bun run tauri dev
 
 `bun run tauri build` makes a release build. Before a pull request, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## What's new in 1.10.18
+
+Bug fixes only. No feature changes.
+
+- **Notch opening no longer stutters.** Re-asserting topmost ran on every
+  hover and issued a window-style write each time, which made WebView2 rebuild
+  its composition surface. The window is now left alone unless it has actually
+  lost topmost.
+- **Dock window previews work on Windows 10.** The capture path treated a
+  missing border-requirement API as a missing capability and turned off
+  hardware capture on every Windows 10 machine, so previews came up as black
+  boxes. It also took the first frame a capture session delivers, which is
+  blank; it now waits for a painted frame.
+- **The dock no longer clips its own icons or the preview tooltip.** A
+  9-icon row was cut at the last icon, and the preview bubble was sliced in
+  half when it extended past the pill.
+- **Dock popups are readable.** The dock is a transparent layered window, so
+  `backdrop-filter` had nothing to blur but the desktop; the context menu and
+  the add-app panel let the wallpaper and any window text straight through.
+  They now use an opaque panel fill derived from the active theme.
+- **The show-desktop control is a real button.** It was a bare 7 px bar with
+  no content, which read as an empty grey capsule at the end of the row.
+
 ## Roadmap
 
 These are ideas under consideration, not promises.
