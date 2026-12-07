@@ -2237,6 +2237,19 @@ function App() {
     return () => { unlisten.then(fn => fn()); };
   }, []);
 
+  // Re-read the live values whenever the panel opens. The mount-time fetch can
+  // race the backend's own first poll and leave the slider showing its default
+  // (50%) until something actually changes the level, and an external change
+  // (monitor buttons) never emits an event. Reading the cached values on open
+  // keeps the panel honest without polling.
+  useEffect(() => {
+    if (!isExpanded) return;
+    invoke<number>("get_brightness").then(setCurrentBrightness).catch(() => { });
+    invoke<{ volume: number; is_muted: boolean }>("get_volume_state")
+      .then((state) => { setVolume(state.volume); setIsMuted(state.is_muted); })
+      .catch(() => { });
+  }, [isExpanded]);
+
   const [mediaSessions, setMediaSessions] = useState<MediaSession[]>([]);
   useEffect(() => {
     const unlisten = listen<typeof mediaSessions>("media-sessions", (event) => setMediaSessions(event.payload ?? []));
