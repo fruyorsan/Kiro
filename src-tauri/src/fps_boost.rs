@@ -1183,6 +1183,15 @@ pub fn fps_boost_set_system_tweaks(app: AppHandle, enabled: bool) -> Result<bool
                     let _ = std::fs::remove_file(path);
                 }
                 crate::diagnostics::log("fps boost: system gaming tweaks rolled back");
+                // A denied registry write just says "Access is denied". Tell the
+                // user what to do about it instead of showing a raw Win32 error.
+                let elevated = crate::native_uninstall::is_elevated();
+                if !elevated && (error.contains("Access is denied") || error.contains("(os error 5)")) {
+                    return Err(
+                        "System gaming tweaks need administrator rights. Restart Kiro as administrator to enable them."
+                            .into(),
+                    );
+                }
                 return Err(error);
             }
         }

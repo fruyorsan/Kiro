@@ -8,6 +8,7 @@ import { Dropdown } from "./Dropdown";
 import { useT } from "../i18n";
 import { GlassWallpaper } from "./GlassWallpaper";
 import {
+  FROST_SPREAD_SETTING,
   PET_ENABLED_SETTING,
   PET_SURFACE_SETTING,
   SEASON_SETTING,
@@ -106,6 +107,7 @@ export function AppearanceTab({
   };
 
   const [petEnabled, setPetEnabled] = useState(() => localStorage.getItem(PET_ENABLED_SETTING) !== "false");
+  const [frostSpreadEnabled, setFrostSpreadEnabled] = useState(() => localStorage.getItem(FROST_SPREAD_SETTING) !== "false");
   const [petSurface, setPetSurface] = useState<PetSurfaceMode>(() => {
     const v = localStorage.getItem(PET_SURFACE_SETTING);
     return v === "dock" || v === "notch" ? v : "both";
@@ -454,6 +456,28 @@ export function AppearanceTab({
                     <span className="slider"></span>
                   </label>
                 </SettingRow>
+
+                {(seasonTheme === "snow" || seasonTheme === "auto") && (
+                  <SettingRow
+                    icon={Snowflake}
+                    label={t("appearance.frostSpread")}
+                    desc={t("appearance.frostSpread.desc")}
+                    divider={false}
+                  >
+                    <label className="toggle-switch">
+                      <input
+                        type="checkbox"
+                        checked={frostSpreadEnabled}
+                        onChange={(e) => {
+                          const next = e.target.checked;
+                          setFrostSpreadEnabled(next);
+                          savePetSetting(FROST_SPREAD_SETTING, String(next));
+                        }}
+                      />
+                      <span className="slider"></span>
+                    </label>
+                  </SettingRow>
+                )}
 
                 <div className="pet-customizer-block">
                   <SettingRow

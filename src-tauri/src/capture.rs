@@ -25,6 +25,15 @@ pub fn capture_window_bgra(hwnd: HWND) -> Option<(Vec<u8>, u32, u32)> {
     if BORDER_CAPABILITY_MISSING.load(Ordering::Relaxed) {
         return None;
     }
+    // Windows 10 draws the yellow "this window is being captured" frame around
+    // every WGC session and offers no way to switch it off: `IsBorderRequired`
+    // only exists on Windows 11 (22H2+). Skipping WGC here is what actually
+    // stops the flash on alt-tab for Windows 10 users; the PrintWindow path
+    // (PW_RENDERFULLCONTENT) plus the screen-copy fallback still produces a
+    // preview, just without asking DWM to composite the window into our pool.
+    if !crate::utils::is_windows_11() {
+        return None;
+    }
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         if !GraphicsCaptureSession::IsSupported().ok()? {
@@ -59,13 +68,21 @@ pub fn capture_window_bgra(hwnd: HWND) -> Option<(Vec<u8>, u32, u32)> {
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&d3d, DirectXPixelFormat::B8G8R8A8UIntNormalized, 1, size).ok()?;
         let session = pool.CreateCaptureSession(&item).ok()?;
         let _ = session.SetIsCursorCaptureEnabled(false);
-        // Windows draws a bright yellow border around every captured window.
+        // Windows 11 draws a bright yellow border around every captured window.
         // Hiding it needs the graphicsCapture capability; when that is missing
         // the call fails and the border would flash on screen every time a
         // preview is taken (very visible on alt-tab). In that case give up on
         // this API entirely and let the caller fall back to PrintWindow, which
         // never draws anything.
-        if session.SetIsBorderRequired(false).is_err() {
+        //
+        // Windows 10 has no capture border at all and does not implement
+        // `SetIsBorderRequired`, so the call fails there even though nothing
+        // would be drawn. Treating that failure as "capability missing"
+        // disabled WGC on every Windows 10 machine, and the PrintWindow
+        // fallback returns a black frame for GPU-composited windows - which is
+        // why dock previews showed an empty box. Only a failure on Windows 11
+        // means the capability is really absent.
+        if session.SetIsBorderRequired(false).is_err() && crate::utils::is_windows_11() {
             BORDER_CAPABILITY_MISSING.store(true, Ordering::Relaxed);
             let _ = session.Close();
             let _ = pool.Close();
@@ -73,15 +90,11 @@ pub fn capture_window_bgra(hwnd: HWND) -> Option<(Vec<u8>, u32, u32)> {
         }
         session.StartCapture().ok()?;
 
-        let mut frame = None;
-        for _ in 0..25 {
-            if let Ok(f) = pool.TryGetNextFrame() {
-                frame = Some(f);
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let result = frame.and_then(|frame| {
+        // The first frame a capture session delivers is often still blank (the
+        // compositor has not produced content yet). Waiting for a painted frame
+        // instead of grabbing whatever arrives first is what makes the dock
+        // preview show the real window instead of a plain dark rectangle.
+        let read_frame = |frame: windows::Graphics::Capture::Direct3D11CaptureFrame| -> Option<(Vec<u8>, u32, u32)> {
             let content = frame.ContentSize().ok()?;
             let texture: ID3D11Texture2D = frame.Surface().ok()?.cast::<IDirect3DDxgiInterfaceAccess>().ok()?.GetInterface().ok()?;
             let mut desc = D3D11_TEXTURE2D_DESC::default();
@@ -106,7 +119,22 @@ pub fn capture_window_bgra(hwnd: HWND) -> Option<(Vec<u8>, u32, u32)> {
             }
             context.Unmap(&staging, 0);
             Some((out, width, height))
-        });
+        };
+
+        let deadline = std::time::Instant::now() + Duration::from_millis(700);
+        let mut result = None;
+        while std::time::Instant::now() < deadline {
+            if let Ok(frame) = pool.TryGetNextFrame() {
+                if let Some((pixels, w, h)) = read_frame(frame) {
+                    let painted = crate::utils::mostly_painted(&pixels);
+                    result = Some((pixels, w, h));
+                    if painted {
+                        break;
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let _ = session.Close();
         let _ = pool.Close();
         result

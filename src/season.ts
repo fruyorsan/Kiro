@@ -358,6 +358,23 @@ export const PET_SURFACE_SETTING = "kiro-pet-surface";
 export const PET_SPECIES_SETTING = "kiro-pet-species";
 export const PET_ACCESSORY_SETTING = "kiro-pet-accessory";
 export const PET_SCALE_SETTING = "kiro-pet-scale";
+export const FROST_SPREAD_SETTING = "kiro-frost-spread";
+
+export function useFrostSpread(): boolean {
+  const [raw, setRaw] = useState<string | null>(() => localStorage.getItem(FROST_SPREAD_SETTING));
+
+  useEffect(() => {
+    const onStorage = () => setRaw(localStorage.getItem(FROST_SPREAD_SETTING));
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
+  useSettingsSync({
+    [FROST_SPREAD_SETTING]: (v) => setRaw(String(v)),
+  });
+
+  return raw !== "false";
+}
 
 export type PetSurfaceMode = "both" | "dock" | "notch";
 export type PetSpeciesOverride =

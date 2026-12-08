@@ -680,32 +680,52 @@ pub fn get_setting_str(_app: &tauri::AppHandle, key: &str) -> Option<String> {
 
 #[cfg(kiro_windows)]
 /// Re-assert HWND_TOPMOST without activating the window.
+///
+/// This used to run unconditionally every time the hit-test flipped the window
+/// between click-through and interactive - i.e. on every notch/dock hover. Each
+/// call issued a `SetWindowPos` plus two `SetWindowLongPtrW` writes on a live
+/// WebView2 window, and WebView2 reacts to an external style change by tearing
+/// down and rebuilding its composition surface. That was the ~70 ms hitch felt
+/// exactly when the notch started to open. Nothing changes now unless the
+/// window has actually lost topmost or one of the two styles, so the common
+/// case is two cheap reads and no window mutation at all.
 pub fn re_assert_topmost(hwnd: HWND) {
     unsafe {
         use windows::Win32::UI::WindowsAndMessaging::{
-            SetWindowPos, GetWindowLongPtrW, SetWindowLongPtrW,
-            HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SWP_NOACTIVATE, SWP_NOSENDCHANGING,
-            GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos,
+            GWL_EXSTYLE, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE,
+            SWP_NOACTIVATE, SWP_NOSENDCHANGING, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST,
         };
-        // Set topmost without activating or notifying the window
-        let _ = SetWindowPos(
-            hwnd,
-            Some(HWND_TOPMOST),
-            0, 0, 0, 0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING,
-        );
-        // Re-stamp NOACTIVATE + TOOLWINDOW — HWND_TOPMOST can cause these to be reset
-        // by the shell on some Windows builds
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as usize;
+
+        // Only touch the z-order when the topmost flag is actually missing. A
+        // window that is already topmost does not need a SetWindowPos: Windows
+        // keeps it in the topmost band, and re-issuing the call just makes
+        // WebView2 rebuild its composition surface (the open hitch).
+        if (ex & WS_EX_TOPMOST.0 as usize) == 0 {
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING,
+            );
+        }
+
+        // Re-stamp NOACTIVATE + TOOLWINDOW only when they are missing: HWND_TOPMOST
+        // can cause these to be reset by the shell on some Windows builds, but
+        // writing them on an unchanged window forces WebView2 to rebuild.
         let keep_focusable = crate::state::KEYBOARD_FOCUS_LABEL.lock().ok().is_some_and(|l| l.is_some());
         let noactivate = if keep_focusable { 0 } else { WS_EX_NOACTIVATE.0 as usize };
-        let new_ex = ex | noactivate | WS_EX_TOOLWINDOW.0 as usize;
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex as isize);
+        let want = ex | noactivate | WS_EX_TOOLWINDOW.0 as usize;
+        if want != ex {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want as isize);
+        }
     }
 }
 
 #[cfg(kiro_windows)]
-fn mostly_painted(pixels: &[u8]) -> bool {
+pub(crate) fn mostly_painted(pixels: &[u8]) -> bool {
     pixels.as_chunks::<4>().0.iter().step_by(7).filter(|c| c[0] != 0 || c[1] != 0 || c[2] != 0).count() * 50 > pixels.len() / 28
 }
 
@@ -729,6 +749,27 @@ fn encode_thumbnail(mut pixels: Vec<u8>, width: u32, height: u32, max_width: u32
 #[cfg(kiro_windows)]
 /// Captures an HWND to a base64-encoded PNG thumbnail, scaling it down if it exceeds max_width x max_height.
 pub fn capture_hwnd_to_base64(hwnd: HWND, max_width: u32, max_height: u32) -> Option<String> {
+    capture_hwnd_to_base64_inner(hwnd, max_width, max_height, true)
+}
+
+#[cfg(kiro_windows)]
+/// Same as [`capture_hwnd_to_base64`] but never uses Windows Graphics Capture.
+///
+/// WGC asks Windows to composite the window into our frame pool, and on Windows
+/// 11 that draws the bright yellow "this window is being captured" border for
+/// as long as the session lives. `SetIsBorderRequired(false)` suppresses it when
+/// the `graphicsCapture` capability is present, but the border can still flash
+/// on systems where the call is accepted yet the frame is presented a tick
+/// later. Foreground changes (alt-tab) used to warm the thumbnail cache through
+/// WGC, so simply switching windows flashed the border. Warming with the
+/// border-free PrintWindow path keeps previews warm without ever capturing the
+/// window the user is looking at through WGC.
+pub fn capture_hwnd_to_base64_no_wgc(hwnd: HWND, max_width: u32, max_height: u32) -> Option<String> {
+    capture_hwnd_to_base64_inner(hwnd, max_width, max_height, false)
+}
+
+#[cfg(kiro_windows)]
+fn capture_hwnd_to_base64_inner(hwnd: HWND, max_width: u32, max_height: u32, allow_wgc: bool) -> Option<String> {
     unsafe {
         use windows::Win32::Foundation::RECT;
         use windows::Win32::Graphics::Gdi::{
@@ -742,10 +783,12 @@ pub fn capture_hwnd_to_base64(hwnd: HWND, max_width: u32, max_height: u32) -> Op
 
         if !IsWindow(Some(hwnd)).as_bool() { return None; }
 
-        if let Some((pixels, w, h)) = crate::capture::capture_window_bgra(hwnd) {
-            if mostly_painted(&pixels) {
-                if let Some(png) = encode_thumbnail(pixels, w, h, max_width, max_height) {
-                    return Some(png);
+        if allow_wgc {
+            if let Some((pixels, w, h)) = crate::capture::capture_window_bgra(hwnd) {
+                if mostly_painted(&pixels) {
+                    if let Some(png) = encode_thumbnail(pixels, w, h, max_width, max_height) {
+                        return Some(png);
+                    }
                 }
             }
         }

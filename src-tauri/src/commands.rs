@@ -5708,6 +5708,10 @@ async fn polar_post(
     let response = client
         .post(url)
         .header("Accept", "application/json")
+        // Polar makes a new API version the default on 2027-01-11 and retires
+        // 2026-04. An unpinned client silently moves to 2027-01 and can break;
+        // pinning keeps license activate/validate on the documented behaviour.
+        .header("Polar-Version", "2026-10")
         .json(&body)
         .send()
         .await

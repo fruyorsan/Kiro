@@ -133,7 +133,10 @@ async function verifyKey(
   try {
     response = await fetch(POLAR_VALIDATE, {
       method: "POST",
-      headers: { accept: "application/json", "content-type": "application/json" },
+      // Pin the API version: Polar switches the default to 2027-01 on
+      // 2027-01-11 and retires 2026-04, so an unpinned call would silently
+      // change behaviour. 2026-10 is the version this body shape was tested on.
+      headers: { accept: "application/json", "content-type": "application/json", "polar-version": "2026-10" },
       body: JSON.stringify(body),
     });
   } catch {

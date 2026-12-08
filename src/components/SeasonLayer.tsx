@@ -1,6 +1,7 @@
 ﻿import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import {
+  useFrostSpread,
   usePetSettings,
   useSeason,
   usePetPreview,
@@ -15,6 +16,7 @@ import {
 import { DEV_UNLOCK, entitlementHasTheme, useEntitlements } from "../store/entitlements";
 import { isPremiumTheme } from "../store/catalog";
 import { renderThemePetSvg } from "./petArt";
+import { drawFrostSpread } from "./frostSpread";
 import "../season.css";
 
 /** Themes that paint the rolling snow surface (and build snowmen). */
@@ -636,8 +638,8 @@ function naturalVineSpan(W: number, H: number, c: CornerRadii, m: ContourModel):
     // flank, so the growth looks like ivy that came over the edge instead of a
     // garland glued to one line. Asymmetric entry/exit keeps it grown, not drawn.
     const cornerRun = clamp(H * 0.26, 22, 140);
-    const startRun = Math.min(rightLen, cornerRun * (0.7 + seededNoise(W, 3) * 0.9));
-    const endRun = Math.min(leftLen, cornerRun * (0.5 + seededNoise(H, 7) * 0.8));
+    const startRun = Math.min(rightLen, cornerRun * (0.7 + seededNoise(1, 3) * 0.9));
+    const endRun = Math.min(leftLen, cornerRun * (0.5 + seededNoise(2, 7) * 0.8));
     const start = topLen + arcTR + Math.max(0, rightLen - startRun);
     const span = startRun + arcBR + botLen + arcBL + endRun;
     return [start, Math.min(span, total)];
@@ -648,8 +650,8 @@ function naturalVineSpan(W: number, H: number, c: CornerRadii, m: ContourModel):
     // free edge is the TOP one. Mirrored walk: come up the left flank, over the
     // top edge, drop down the right flank.
     const cornerRun = clamp(H * 0.26, 22, 140);
-    const startRun = Math.min(leftLen, cornerRun * (0.6 + seededNoise(W, 5) * 0.9));
-    const endRun = Math.min(rightLen, cornerRun * (0.5 + seededNoise(H, 9) * 0.8));
+    const startRun = Math.min(leftLen, cornerRun * (0.6 + seededNoise(3, 5) * 0.9));
+    const endRun = Math.min(rightLen, cornerRun * (0.5 + seededNoise(4, 9) * 0.8));
     const start = topLen + arcTR + rightLen + arcBR + botLen + arcBL + Math.max(0, leftLen - startRun);
     const span = startRun + arcTL + topLen + arcTR + endRun;
     return [start, Math.min(span, total)];
@@ -686,62 +688,10 @@ function buildPerimeterMarkup(
   const fmt = (n: number) => n.toFixed(1);
 
   if (season === "snow") {
-    const frostId = `kiroFrostRim-${uid}`;
-    const blurId = `kiroFrostBlur-${uid}`;
-    const frostTop =
-      `<stop offset="0%" stop-color="#ffffff" stop-opacity="0.72"/>
-       <stop offset="38%" stop-color="#dcefff" stop-opacity="0.4"/>
-       <stop offset="72%" stop-color="#c3e2ff" stop-opacity="0.12"/>
-       <stop offset="100%" stop-color="#b8dcff" stop-opacity="0"/>`;
-    const frostBottom =
-      `<stop offset="0%" stop-color="#b8dcff" stop-opacity="0"/>
-       <stop offset="42%" stop-color="#c9e5ff" stop-opacity="0.16"/>
-       <stop offset="78%" stop-color="#e6f4ff" stop-opacity="0.44"/>
-       <stop offset="100%" stop-color="#ffffff" stop-opacity="0.74"/>`;
-
-    // The rim fades away from the free edge, so the surface reads as "frosted
-    // glass" instead of having a grey 1px border drawn around it.
-    //  - Dock (ridge on top): strongest at the top, gone before the screen edge.
-    //  - Notch (free edge is the bottom): strongest at the bottom, gone upward.
-    const rimGrad = openBottom
-      ? `<linearGradient id="${frostId}" x1="0" y1="0" x2="0" y2="1">
-           ${frostTop}
-         </linearGradient>`
-      : `<linearGradient id="${frostId}" x1="0" y1="0" x2="0" y2="1">
-           ${frostBottom}
-         </linearGradient>`;
-
-    const defs =
-      `<defs>` +
-      rimGrad +
-      // A real blur makes the frost read as light, not as a stroke.
-      `<filter id="${blurId}" x="-30%" y="-30%" width="160%" height="160%">` +
-      `<feGaussianBlur stdDeviation="2.1"/>` +
-      `</filter>` +
-      `</defs>`;
-
-    const [spanStart, spanLen] = contourSpan(W, H, c, m);
-
-    // Sample the visible contour once and reuse it for every stroke.
-    const step = 3;
-    const count = Math.max(36, Math.round(spanLen / step));
-    const rimPts: string[] = [];
-    for (let i = 0; i <= count; i++) {
-      const p = samplePerimeter(spanStart + (i / count) * spanLen, W, H, c, m);
-      rimPts.push(`${fmt(p.x)},${fmt(p.y)}`);
-    }
-    const rimD = `M ${rimPts.join(" L ")}${closed ? " Z" : ""}`;
-
-    // Soft halo underneath, plus a hairline highlight only where it reads as a
-    // wet edge (the dock's ridge). The notch keeps just the halo so it never
-    // looks like a border drawn around the pill.
-    const rim =
-      `<path d="${rimD}" fill="none" stroke="url(#${frostId})" stroke-width="5.4" stroke-linejoin="round" stroke-linecap="round" filter="url(#${blurId})" opacity="${openBottom ? "0.55" : "0.3"}"/>` +
-      (openBottom
-        ? `<path d="${rimD}" fill="none" stroke="url(#${frostId})" stroke-width="1.15" stroke-linejoin="round" stroke-linecap="round" opacity="0.7"/>`
-        : "");
-
-    return `<g class="season-perim-frost">${defs}${rim}</g>`;
+    // Snow frost rim, dendritic ice crystals, and hoarfrost speckle spread are
+    // rendered on the dedicated high-DPI frost canvas so they track spring
+    // resizes at full frame rate without SVG filter recompilation.
+    return "";
   }
 
   // Organic winding vine stems with uneven, natural botanical clusters (NEVER mechanical equidistant soldiers!).
@@ -1008,6 +958,7 @@ function buildPerimeterMarkup(
   let bordeauxDefsPushed = false;
   const pushOrn = (html: string) => {
     const op = fadeAt(ornT);
+    if (op < 0.72) return;
     ornaments.push(op >= 0.995 ? html : `<g opacity="${op.toFixed(3)}">${html}</g>`);
   };
   const leafShades =
@@ -1039,7 +990,8 @@ function buildPerimeterMarkup(
     : "rgba(255,245,225,0.6)";
 
   // The walker walks the visible contour, not the whole rectangle.
-  let cursorD = spanStart + 8 + seededNoise(1, 5) * 14;
+  const isCompactSpan = spanLen < 240;
+  let cursorD = spanStart + (isCompactSpan ? 6 : 8) + seededNoise(1, 5) * (isCompactSpan ? 6 : 12);
   const walkEnd = spanStart + spanLen - 6;
   let clusterIdx = 0;
 
@@ -1048,17 +1000,18 @@ function buildPerimeterMarkup(
   // off. Position along the stretch, 0 = entry, 1 = exit.
   const growthProfile = isNotch
     ? (t: number) => {
-        // Organic swells in the middle.
-        const swell = 0.55 + 0.45 * Math.sin(t * Math.PI * 2.3 + seededNoise(W, 11) * 2.0);
+        // Organic swells in the middle without collapsing to empty runs.
+        const swell = 0.68 + 0.32 * Math.sin(t * Math.PI * 2.3 + seededNoise(5, 11) * 2.0);
         // Smooth ends: nothing strange happens at the very first or last pixel.
         // `smoothstep` keeps the ramp continuous instead of a visible step.
         const ramp = (v: number) => {
           const c2 = clamp(v, 0, 1);
           return c2 * c2 * (3 - 2 * c2);
         };
-        const head = ramp(t / 0.2);
-        const tail = ramp((1 - t) / 0.28);
-        return swell * head * tail;
+        const head = ramp(t / 0.08);
+        const tail = ramp((1 - t) / 0.1);
+        const base = swell * head * tail;
+        return isCompactSpan ? Math.max(0.62 * head * tail, base) : base;
       }
     : null;
 
@@ -1066,9 +1019,9 @@ function buildPerimeterMarkup(
     if (growthProfile) {
       const t = (cursorD - spanStart) / Math.max(1e-3, spanLen);
       const density = growthProfile(t);
-      // Bare run: skip forward through this patch so long stems stay visible.
+      // Bare run: skip forward through this patch so stems stay visible without emptying the bar.
       if (seededNoise(clusterIdx, 83) > density) {
-        cursorD += 14 + seededNoise(clusterIdx, 89) * 26;
+        cursorD += (isCompactSpan ? 8 : 10) + seededNoise(clusterIdx, 89) * (isCompactSpan ? 10 : 14);
         clusterIdx++;
         continue;
       }
@@ -1310,7 +1263,7 @@ function buildPerimeterMarkup(
           // Dışarı fırlayan dikenler yerine kenara sıvanıp içeriye (-p.nx) ve yanlara
           // doğru sızan, birbirine bağlanan organik siyah simbiyot ağları/damarları.
           const spanOff = swingSign * (12 + seededNoise(idxSeed, 71) * 16);
-          const bp = samplePerimeter(localD + spanOff, W, H, c, m);
+          const bp = samplePerimeter(clamp(localD + spanOff, spanStart, spanStart + spanLen), W, H, c, m);
           const inDepth = 3.2 + seededNoise(idxSeed, 73) * 6.2;
           const midX = (p.x + bp.x) * 0.5 - p.nx * inDepth;
           const midY = (p.y + bp.y) * 0.5 - p.ny * inDepth;
@@ -1326,7 +1279,7 @@ function buildPerimeterMarkup(
           );
           // Yüzeye yapışan ikinci ince çapraz simbiyot lifi (webbing) + kesişim düğümü
           if (seededNoise(idxSeed, 77) > 0.35) {
-            const subBp = samplePerimeter(localD - spanOff * 0.65, W, H, c, m);
+            const subBp = samplePerimeter(clamp(localD - spanOff * 0.65, spanStart, spanStart + spanLen), W, H, c, m);
             const subMidX = (midX + subBp.x) * 0.5 - p.nx * 1.8;
             const subMidY = (midY + subBp.y) * 0.5 - p.ny * 1.8;
             pushOrn(
@@ -1381,7 +1334,13 @@ function buildPerimeterMarkup(
                 `transform="translate(${fmt(sx)},${fmt(sy)})" fill="#f0f5ff" opacity="0.94"/>`
             );
             if (seededNoise(idxSeed, 79) > 0.38) {
-              const bp = samplePerimeter(localD + swingSign * (13 + seededNoise(idxSeed, 81) * 8), W, H, c, m);
+              const bp = samplePerimeter(
+                clamp(localD + swingSign * (13 + seededNoise(idxSeed, 81) * 8), spanStart, spanStart + spanLen),
+                W,
+                H,
+                c,
+                m
+              );
               const bx = bp.x + bp.nx * 1.8;
               const by = bp.y + bp.ny * 1.8;
               pushOrn(
@@ -1968,6 +1927,7 @@ export function SeasonLayer({
 }: Props) {
   const activeSeason = useSeason();
   const season = seasonOverride !== undefined ? seasonOverride : activeSeason;
+  const frostSpreadEnabled = useFrostSpread();
   const petSettings = usePetSettings();
   const entitlements = useEntitlements();
   const petPreview = usePetPreview();
@@ -2004,6 +1964,11 @@ export function SeasonLayer({
   const snowGradId = `kiroSnowFill-${uid}`;
   const iceGradId = `kiroIceFill-${uid}`;
   const layerRef = useRef<HTMLDivElement>(null);
+  const frostCanvasRef = useRef<HTMLCanvasElement>(null);
+  const perimeterSvgRef = useRef<SVGSVGElement>(null);
+  const snowSvgRef = useRef<SVGSVGElement>(null);
+  const icicleGroupRef = useRef<SVGGElement>(null);
+  const sparkleGroupRef = useRef<SVGGElement>(null);
   const driftPathRef = useRef<SVGPathElement>(null);
   const driftShadowRef = useRef<SVGPathElement>(null);
   const driftShineRef = useRef<SVGPathElement>(null);
@@ -2058,6 +2023,10 @@ export function SeasonLayer({
     dirtyDrift: boolean;
     w: number;
     h: number;
+    settledH: number;
+    radius: number;
+    hostCorners?: CornerRadii;
+    frostSpread: boolean;
     corners: CornerRadii;
     ridgeEdge: "top" | "bottom";
     season: SeasonEffect | null;
@@ -2181,6 +2150,10 @@ export function SeasonLayer({
     dirtyDrift: true,
     w: 0,
     h: 0,
+    settledH: 0,
+    radius,
+    hostCorners: undefined,
+    frostSpread: true,
     corners: { tl: radius, tr: radius, br: radius, bl: radius },
     ridgeEdge: edge === "bottom" && !openBottom ? "bottom" : "top",
     season: null,
@@ -2216,26 +2189,58 @@ export function SeasonLayer({
     return () => mo.disconnect();
   }, []);
 
+  const readHostCorners = (el: HTMLElement): CornerRadii | undefined => {
+    const host = el.parentElement;
+    if (!host) return undefined;
+    const cs = getComputedStyle(host);
+    const tl = parseFloat(cs.borderTopLeftRadius) || 0;
+    const tr = parseFloat(cs.borderTopRightRadius) || 0;
+    const br = parseFloat(cs.borderBottomRightRadius) || 0;
+    const bl = parseFloat(cs.borderBottomLeftRadius) || 0;
+    return tl > 0 || tr > 0 || br > 0 || bl > 0 ? { tl, tr, br, bl } : undefined;
+  };
+
+  const syncSnowBinsForWidth = (
+    sim: typeof simRef.current,
+    w: number,
+    seasonVal: SeasonEffect | null,
+    pileVal: number
+  ) => {
+    const binCount = clamp(Math.round(w / DRIFT_BIN_PX), 20, 320);
+    const storeKey = seasonVal ?? "";
+    if (sim.bins.length !== binCount || sim.storeKey !== storeKey) {
+      const saved = isSnowSurface(seasonVal) ? driftStore.get(storeKey) : undefined;
+      const next = new Float32Array(binCount);
+      if (isSnowSurface(seasonVal)) {
+        sim.profile = buildDriftProfile(binCount);
+        if (saved && saved.length > 0) {
+          next.set(resampleBins(saved, binCount));
+        } else {
+          const startDepth = clamp((pileVal ?? 14) / 14, 0.7, 1.3);
+          for (let i = 0; i < binCount; i++) {
+            next[i] = DRIFT_FULL * (0.16 + 0.1 * seededNoise(i, 311)) * startDepth;
+          }
+        }
+      } else {
+        sim.profile = new Float32Array(0);
+      }
+      sim.bins = next;
+      sim.storeKey = storeKey;
+      if (isSnowSurface(seasonVal)) driftStore.set(storeKey, sim.bins);
+    }
+  };
+
   useEffect(() => {
     const el = layerRef.current;
     if (!el) return;
-    const sync = () => {
-      const rect = el.getBoundingClientRect();
-      const w = Math.round(rect.width);
-      const h = Math.round(rect.height);
+    let settleTimer: number | undefined;
+    let hasInitial = false;
+
+    const commitGeom = () => {
+      const w = Math.round(el.clientWidth);
+      const h = Math.round(el.clientHeight);
       if (w > 0 && h > 0) {
-        let hostCorners: CornerRadii | undefined;
-        const host = el.parentElement;
-        if (host) {
-          const cs = getComputedStyle(host);
-          const tl = parseFloat(cs.borderTopLeftRadius) || 0;
-          const tr = parseFloat(cs.borderTopRightRadius) || 0;
-          const br = parseFloat(cs.borderBottomRightRadius) || 0;
-          const bl = parseFloat(cs.borderBottomLeftRadius) || 0;
-          if (tl > 0 || tr > 0 || br > 0 || bl > 0) {
-            hostCorners = { tl, tr, br, bl };
-          }
-        }
+        const hostCorners = readHostCorners(el);
         setGeom((prev) => {
           const sameSize = prev.w === w && prev.h === h;
           const sameCorners =
@@ -2243,20 +2248,33 @@ export function SeasonLayer({
             prev.corners?.tr === hostCorners?.tr &&
             prev.corners?.br === hostCorners?.br &&
             prev.corners?.bl === hostCorners?.bl;
-          // A surface that touches the screen edge on one side is a "panel":
-          // it must not be drawn as a closed rounded rectangle. The notch pill
-          // (36-48 px tall) is the only closed shape, everything taller hugs
-          // the attachment edge instead of faking corners in empty space.
           const isOpen = openBottom || h > 60;
           if (sameSize && sameCorners && prev.open === isOpen) return prev;
           return { w, h, open: isOpen, corners: hostCorners };
         });
       }
     };
+
+    const sync = () => {
+      if (!hasInitial) {
+        hasInitial = true;
+        commitGeom();
+        return;
+      }
+      // During spring open/close animations, `step()` updates SVG/canvas
+      // geometry synchronously every frame; debounce React state so we don't
+      // thrash React/RAF/listeners 60 times a second.
+      if (settleTimer !== undefined) window.clearTimeout(settleTimer);
+      settleTimer = window.setTimeout(commitGeom, 80);
+    };
+
     sync();
     const ro = new ResizeObserver(sync);
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      if (settleTimer !== undefined) window.clearTimeout(settleTimer);
+    };
   }, [season, openBottom]);
 
   const corners = useMemo(
@@ -2318,40 +2336,41 @@ export function SeasonLayer({
     const sim = simRef.current;
     sim.w = geom.w;
     sim.h = geom.h;
+    sim.settledH = geom.h;
+    sim.radius = radius;
+    sim.hostCorners = geom.corners;
+    sim.frostSpread = frostSpreadEnabled;
     sim.corners = corners;
     sim.ridgeEdge = ridgeEdge;
     sim.season = season;
     sim.icicles = icicles;
     sim.heapable = openBottom;
 
+    if (icicleGroupRef.current) icicleGroupRef.current.removeAttribute("transform");
+    if (sparkleGroupRef.current) sparkleGroupRef.current.removeAttribute("transform");
+
     if (!season || geom.w <= 0) return;
 
-    const binCount = clamp(Math.round(geom.w / DRIFT_BIN_PX), 20, 320);
-    const storeKey = season ?? "";
-    if (sim.bins.length !== binCount || sim.storeKey !== storeKey) {
-      const saved = isSnowSurface(season) ? driftStore.get(storeKey) : undefined;
-      const next = new Float32Array(binCount);
-      if (isSnowSurface(season)) {
-        sim.profile = buildDriftProfile(binCount);
-        if (saved && saved.length > 0) {
-          // Resume exactly where the bank was: the surface may have changed
-          // width (collapsed pill ÔåÆ expanded panel), so the accumulation is
-          // resampled instead of being thrown away.
-          next.set(resampleBins(saved, binCount));
-        } else {
-          // A light dusting that slowly thickens while flakes land.
-          const startDepth = clamp((pile ?? 14) / 14, 0.7, 1.3);
-          for (let i = 0; i < binCount; i++) {
-            next[i] = DRIFT_FULL * (0.16 + 0.1 * seededNoise(i, 311)) * startDepth;
-          }
-        }
-      } else {
-        sim.profile = new Float32Array(0);
-      }
-      sim.bins = next;
-      sim.storeKey = storeKey;
-      if (isSnowSurface(season)) driftStore.set(storeKey, sim.bins);
+    const perimSvg = perimeterSvgRef.current;
+    if (perimSvg) {
+      perimSvg.setAttribute("viewBox", `${-PERIM_PAD} ${-PERIM_PAD} ${geom.w + PERIM_PAD * 2} ${geom.h + PERIM_PAD * 2}`);
+      perimSvg.style.width = `${geom.w + PERIM_PAD * 2}px`;
+      perimSvg.style.height = `${geom.h + PERIM_PAD * 2}px`;
     }
+
+    const snowSvg = snowSvgRef.current;
+    if (snowSvg) {
+      snowSvg.setAttribute("viewBox", `0 -24 ${geom.w} ${geom.h + 48}`);
+      snowSvg.style.width = `${geom.w}px`;
+      snowSvg.style.height = `${geom.h + 48}px`;
+    }
+
+    if (isSnowSurface(season) && frostSpreadEnabled) {
+      drawFrostSpread(frostCanvasRef.current, geom.w, geom.h, corners, ridgeEdge, openBottom);
+    }
+
+    syncSnowBinsForWidth(sim, geom.w, season, pile ?? 14);
+    const storeKey = season ?? "";
 
     if (sim.iceHealth.length !== icicles.length) {
       const nextHealth = new Float32Array(icicles.length);
@@ -2392,7 +2411,7 @@ export function SeasonLayer({
         p.active = false;
       }
     }
-  }, [season, geom.w, geom.h, corners, edge, ridgeEdge, icicles, density, pile]);
+  }, [season, geom.w, geom.h, corners, edge, ridgeEdge, icicles, density, pile, frostSpreadEnabled, openBottom, radius]);
 
   const effectivePaused = paused || perfLite;
   const surfaceId = openBottom ? "dock" : "notch";
@@ -2457,7 +2476,7 @@ export function SeasonLayer({
   }, [petAllowedOnSurface, petSettings.surface, effectivePetSeason, surfaceId, effectivePaused]);
 
   useEffect(() => {
-    if (!season || effectivePaused || !scatter || geom.w <= 0) return;
+    if (!season || effectivePaused || !scatter) return;
 
     const emitScattered = (
       kind: ScatteredParticle["kind"],
@@ -2780,10 +2799,10 @@ export function SeasonLayer({
       window.removeEventListener("pointerdown", onDown);
       void unlistenPointer?.then((off) => off()).catch(() => {});
     };
-  }, [season, effectivePaused, scatter, geom.w, openBottom]);
+  }, [season, effectivePaused, scatter, openBottom]);
 
   useEffect(() => {
-    if (!season || effectivePaused || geom.w <= 0) return;
+    if (!season || effectivePaused) return;
 
     // The surface may have been hidden and shown again (or the SVG remounted),
     // so repaint the bank from the stored accumulation on the first frame
@@ -2797,6 +2816,54 @@ export function SeasonLayer({
       const dt = Math.min(0.05, (now - lastTs) / 1000);
       lastTs = now;
       const sim = simRef.current;
+
+      const layerEl = layerRef.current;
+      if (layerEl) {
+        const cw = layerEl.clientWidth;
+        const ch = layerEl.clientHeight;
+        if (cw > 0 && ch > 0 && (cw !== sim.w || ch !== sim.h)) {
+          sim.w = cw;
+          sim.h = ch;
+          sim.corners = resolveCorners(cw, ch, sim.radius, sim.hostCorners);
+
+          const perimSvg = perimeterSvgRef.current;
+          if (perimSvg) {
+            perimSvg.setAttribute("viewBox", `${-PERIM_PAD} ${-PERIM_PAD} ${cw + PERIM_PAD * 2} ${ch + PERIM_PAD * 2}`);
+            perimSvg.style.width = `${cw + PERIM_PAD * 2}px`;
+            perimSvg.style.height = `${ch + PERIM_PAD * 2}px`;
+          }
+
+          const snowSvg = snowSvgRef.current;
+          if (snowSvg) {
+            snowSvg.setAttribute("viewBox", `0 -24 ${cw} ${ch + 48}`);
+            snowSvg.style.width = `${cw}px`;
+            snowSvg.style.height = `${ch + 48}px`;
+          }
+
+          if (isSnowSurface(sim.season)) {
+            syncSnowBinsForWidth(sim, cw, sim.season, pile ?? 14);
+            sim.dirtyDrift = true;
+            if (sim.frostSpread) {
+              drawFrostSpread(frostCanvasRef.current, cw, ch, sim.corners, sim.ridgeEdge, sim.heapable);
+            }
+            if (sim.ridgeEdge === "bottom" && sim.settledH > 0) {
+              const dy = (ch - sim.settledH).toFixed(1);
+              if (icicleGroupRef.current) icicleGroupRef.current.setAttribute("transform", `translate(0 ${dy})`);
+              if (sparkleGroupRef.current) sparkleGroupRef.current.setAttribute("transform", `translate(0 ${dy})`);
+            }
+          } else if (sim.season && perimeterGroupRef.current) {
+            const liveContour: ContourModel = { closed: false, edge, openBottom };
+            perimeterGroupRef.current.innerHTML = buildPerimeterMarkup(
+              sim.season,
+              cw,
+              ch,
+              sim.corners,
+              liveContour,
+              uid
+            );
+          }
+        }
+      }
 
       if (sim.season === "minecraft" && sim.lanterns.length > 0) {
         for (let i = 0; i < sim.lanterns.length; i++) {
@@ -3495,7 +3562,7 @@ export function SeasonLayer({
 
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [season, effectivePaused, geom.w, geom.h]);
+  }, [season, effectivePaused]);
 
   /**
    * Clicking a finished snowman bursts it apart. The three balls fly out and
@@ -3611,15 +3678,16 @@ export function SeasonLayer({
       style={{ "--season-radius": `${radius}px` } as React.CSSProperties}
       aria-hidden="true"
     >
-      {geom.w > 0 && geom.h > 0 && (
+      {isSnowSurface(season) && frostSpreadEnabled && geom.w > 0 && (
+        <canvas ref={frostCanvasRef} className="season-frost-canvas" />
+      )}
+      {geom.w > 0 && geom.h > 0 && !isSnowSurface(season) && (
         <svg
+          ref={perimeterSvgRef}
           className="season-perimeter"
-          viewBox={`${-PERIM_PAD} ${-PERIM_PAD} ${geom.w + PERIM_PAD * 2} ${geom.h + PERIM_PAD * 2}`}
           style={{
             left: -PERIM_PAD,
             top: -PERIM_PAD,
-            width: geom.w + PERIM_PAD * 2,
-            height: geom.h + PERIM_PAD * 2,
           }}
         >
           <g ref={perimeterGroupRef} dangerouslySetInnerHTML={{ __html: perimeterMarkup }} />
@@ -3628,13 +3696,11 @@ export function SeasonLayer({
 
       {isSnowSurface(season) && geom.w > 0 && (
         <svg
+          ref={snowSvgRef}
           className="season-snow-svg"
-          viewBox={`0 -24 ${geom.w} ${geom.h + 48}`}
           style={{
             top: -24,
             left: 0,
-            width: geom.w,
-            height: geom.h + 48,
           }}
         >
           <defs>
@@ -3665,7 +3731,7 @@ export function SeasonLayer({
 
           {/* Ice crystals twinkling inside the bank: the detail that makes snow
               read as snowy rather than as a plain white shape. */}
-          <g className="season-snow-sparkles">
+          <g ref={sparkleGroupRef} className="season-snow-sparkles">
             {sparkles.map((sp) => {
               const cx = sp.x.toFixed(1);
               const cy = sp.y.toFixed(1);
@@ -3687,7 +3753,7 @@ export function SeasonLayer({
             })}
           </g>
 
-          <g className="season-icicle-group">
+          <g ref={icicleGroupRef} className="season-icicle-group">
             {icicles.map((ic, idx) => {
               const half = ic.w * 0.5;
               const x0 = ic.x;
