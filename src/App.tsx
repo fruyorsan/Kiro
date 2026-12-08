@@ -813,6 +813,10 @@ function App() {
 
   const isAnyInteraction = isHovered || isNotchHovered || isEdgeHovered;
   const [notchBottomRight, setNotchBottomRight] = useState(() => localStorage.getItem("kiro-notch-position") === "bottom-right");
+  // True for the one frame between "the window was moved" and "the layout is
+  // right for the new position": the notch is hidden then so it never paints
+  // in the wrong corner of the old window rect.
+  const [notchRepositioning, setNotchRepositioning] = useState(false);
   // The bottom-right layout is a floating pill, not an edge strip: it stays
   // visible and only gets out of the way for a fullscreen app (or a window
   // actually covering that corner, handled by the smart-mode overlap check).
@@ -1733,9 +1737,16 @@ function App() {
       "kiro-time-format-24h": setTimeFormat24h,
       "kiro-legacy-mode": setSettingsLegacyMode,
       "kiro-notch-position": (v) => {
-        setNotchBottomRight(v === "bottom-right");
-        // The window has to be repositioned/resized by the backend.
-        setTimeout(() => invoke("sync_appbar"), 60);
+        const next = v === "bottom-right";
+        setNotchRepositioning(true);
+        // Move/resize the native window before flipping React's layout, so the
+        // notch never flashes in the wrong corner of the old window rect.
+        invoke("sync_appbar")
+          .catch(() => {})
+          .finally(() => {
+            setNotchBottomRight(next);
+            requestAnimationFrame(() => setNotchRepositioning(false));
+          });
       },
       "kiro-ai-provider": (v) => setAiProvider(v || "claude"),
     },
@@ -3000,7 +3011,7 @@ function App() {
           // resting size makes the overlap verdict stable in both states.
           width: !isReady ? 34 : (isExpanded ? getDynamicWidth() : (isImpacted ? 39.1 : 30.6)),
           height: !isReady ? 34 : getDynamicHeight(),
-          opacity: isReady ? 1 : 0,
+          opacity: isReady && !notchRepositioning ? 1 : 0,
           scaleX: 1,
           scaleY: 1,
           borderTopLeftRadius: isImpacted && !notchBottomRight ? 0 : 18,

@@ -466,6 +466,7 @@ pub async fn change_notch_mode(app: AppHandle, mode: String) {
 #[cfg(kiro_windows)]
 pub async fn init_notch_window(app: &AppHandle, main_win: tauri::WebviewWindow, mode: &str) {
     let label = main_win.label().to_string();
+    crate::services::sync_notch_position_flag(app);
     let bottom_right = crate::services::notch_bottom_right(app);
     // The bottom-right pill is a small floating window, so it always needs the
     // appbar treatment (fixed size + anchored to the monitor corner) even when

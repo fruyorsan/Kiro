@@ -2703,17 +2703,17 @@ img {
 
 /* "What's new" after an update: a short card, one screen, closable for good. */
 .whatsnew-content { position: absolute; top: 36px; left: 0; width: 100%; height: calc(100% - 36px); box-sizing: border-box; z-index: 2; padding: 6px 16px 12px; display: flex; flex-direction: column; gap: 7px; color: var(--kiro-text, rgba(255, 255, 255, 0.9)); pointer-events: auto; }
-.whatsnew-head { display: flex; align-items: center; gap: 9px; }
+.whatsnew-head { display: flex; align-items: center; gap: 9px; flex-shrink: 0; }
 .whatsnew-icon { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 9px; flex-shrink: 0; background: color-mix(in srgb, var(--kiro-accent, #007aff) 26%, transparent); color: var(--kiro-accent, #0a84ff); }
 .whatsnew-heading { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .whatsnew-title { font-size: 12.5px; font-weight: 650; letter-spacing: 0.1px; }
 .whatsnew-sub { font-size: 10.5px; opacity: 0.55; }
 .whatsnew-close { display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 7px; background: var(--kiro-group-bg, rgba(255, 255, 255, 0.1)); color: inherit; opacity: 0.75; cursor: pointer; flex-shrink: 0; }
 .whatsnew-close:hover { opacity: 1; }
-.whatsnew-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+.whatsnew-list { list-style: none; margin: 0; padding: 0 4px 0 0; display: flex; flex-direction: column; gap: 6px; flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
 .whatsnew-list li { display: flex; align-items: flex-start; gap: 8px; font-size: 11.5px; line-height: 1.35; opacity: 0.88; white-space: normal; }
 .whatsnew-dot { display: flex; align-items: center; justify-content: center; width: 20px; height: 18px; flex-shrink: 0; opacity: 0.72; }
-.whatsnew-foot { display: flex; align-items: center; gap: 8px; }
+.whatsnew-foot { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .whatsnew-hint { flex: 1; font-size: 10px; opacity: 0.45; white-space: normal; line-height: 1.25; }
 .whatsnew-btn { height: 25px; border: 0; border-radius: 8px; padding: 0 13px; font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; background: var(--kiro-text, rgba(255, 255, 255, 0.92)); color: var(--kiro-bg-expanded, #000); flex-shrink: 0; }
 .whatsnew-btn:hover { filter: brightness(0.9); }

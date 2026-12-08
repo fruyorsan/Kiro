@@ -66,10 +66,15 @@ export function NotchWhatsNew({ version, onClose }: Props) {
     };
   }, []);
 
-  // Nothing yet from the network: show the local line rather than an empty card.
-  const fallback = t("whatsnew.fallback");
+  // Nothing yet from the network: show the local bullets rather than an empty
+  // card. The fallback is a `\n`-separated list so it uses the same layout.
+  const fallback = parseNotes(t("whatsnew.fallback"));
   const items: Note[] =
-    notes && notes.length > 0 ? notes : [{ text: fallback, key: "fallback" }];
+    notes && notes.length > 0
+      ? notes
+      : fallback.length > 0
+        ? fallback
+        : [{ text: t("whatsnew.fallback"), key: "fallback" }];
 
   return (
     <div className="whatsnew-content" onClick={(e) => e.stopPropagation()}>

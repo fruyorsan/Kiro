@@ -1,4 +1,4 @@
-﻿import { useEffect, useId, useMemo, useRef, useState } from "react";
+﻿import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -2352,47 +2352,100 @@ export function SeasonLayer({
     }
   };
 
-  useEffect(() => {
+  // Repaint the ornaments for a box measured right now, synchronously, without
+  // waiting for React. Used when the notch jumps to a new size or edge: the
+  // first paint must never use the previous surface's geometry, otherwise the
+  // rim is drawn across the panel (or detached) for a frame or two.
+  const paintLive = (w: number, h: number, hostCorners?: CornerRadii) => {
+    const sim = simRef.current;
+    sim.w = w;
+    sim.h = h;
+    sim.hostCorners = hostCorners;
+    sim.corners = resolveCorners(w, h, radius, hostCorners);
+    sim.radius = radius;
+    sim.ridgeEdge = edge === "bottom" && !openBottom ? "bottom" : "top";
+    sim.heapable = openBottom;
+
+    const perimSvg = perimeterSvgRef.current;
+    if (perimSvg) {
+      perimSvg.setAttribute("viewBox", `${-PERIM_PAD} ${-PERIM_PAD} ${w + PERIM_PAD * 2} ${h + PERIM_PAD * 2}`);
+      perimSvg.style.width = `${w + PERIM_PAD * 2}px`;
+      perimSvg.style.height = `${h + PERIM_PAD * 2}px`;
+    }
+
+    const snowSvg = snowSvgRef.current;
+    if (snowSvg) {
+      snowSvg.setAttribute("viewBox", `0 -24 ${w} ${h + 48}`);
+      snowSvg.style.width = `${w}px`;
+      snowSvg.style.height = `${h + 48}px`;
+    }
+
+    if (!season) return;
+    if (isSnowSurface(season)) {
+      syncSnowBinsForWidth(sim, w, season, pile ?? 14);
+      sim.dirtyDrift = true;
+      if (frostSpreadEnabled) {
+        drawFrostSpread(frostCanvasRef.current, w, h, sim.corners, sim.ridgeEdge, openBottom);
+      }
+      if (sim.ridgeEdge === "bottom" && sim.settledH > 0) {
+        const dy = (h - sim.settledH).toFixed(1);
+        if (icicleGroupRef.current) icicleGroupRef.current.setAttribute("transform", `translate(0 ${dy})`);
+        if (sparkleGroupRef.current) sparkleGroupRef.current.setAttribute("transform", `translate(0 ${dy})`);
+      }
+    } else if (perimeterGroupRef.current) {
+      perimeterGroupRef.current.innerHTML = buildPerimeterMarkup(
+        season,
+        w,
+        h,
+        sim.corners,
+        { closed: false, edge, openBottom },
+        uid
+      );
+    }
+  };
+
+  // A layout effect so a move/resize is painted correctly in the same frame.
+  // `step()` keeps the size live during the spring; React only needs the
+  // settled size, so continuous animation frames stay debounced.
+  useLayoutEffect(() => {
     const el = layerRef.current;
     if (!el) return;
-    // The notch and dock are spring-animated, so their box changes on every
-    // animation frame. The simulation reads the live size itself in `step()`
-    // and repaints the perimeter/canvas synchronously there; pushing each of
-    // those frames into React state instead rebuilt the perimeter markup (one
-    // <path>/<g> per ornament) and re-ran getComputedStyle 60 times a second,
-    // which is exactly the hitch felt when the notch opened. React only gets
-    // the settled size.
     let settleTimer: number | undefined;
-    let hasInitial = false;
+    let lastCommit = 0;
 
     const commitGeom = () => {
+      lastCommit = performance.now();
       const w = Math.round(el.clientWidth);
       const h = Math.round(el.clientHeight);
-      if (w > 0 && h > 0) {
-        const hostCorners = readHostCorners(el);
-        const isOpen = openBottom || h > 60;
-        simRef.current.w = w;
-        simRef.current.h = h;
-        setGeom((prev) => {
-          const sameSize = prev.w === w && prev.h === h;
-          const sameCorners =
-            prev.corners?.tl === hostCorners?.tl &&
-            prev.corners?.tr === hostCorners?.tr &&
-            prev.corners?.br === hostCorners?.br &&
-            prev.corners?.bl === hostCorners?.bl;
-          // A surface that touches the screen edge on one side is a "panel": it
-          // must not be drawn as a closed rounded rectangle. The notch pill
-          // (36-48 px tall) is the only closed shape, everything taller hugs the
-          // attachment edge instead of faking corners in empty space.
-          if (sameSize && sameCorners && prev.open === isOpen) return prev;
-          return { w, h, open: isOpen, corners: hostCorners };
-        });
-      }
+      if (w <= 0 || h <= 0) return;
+      const hostCorners = readHostCorners(el);
+      const isOpen = openBottom || h > 60;
+      paintLive(w, h, hostCorners);
+      setGeom((prev) => {
+        const sameSize = prev.w === w && prev.h === h;
+        const sameCorners =
+          prev.corners?.tl === hostCorners?.tl &&
+          prev.corners?.tr === hostCorners?.tr &&
+          prev.corners?.br === hostCorners?.br &&
+          prev.corners?.bl === hostCorners?.bl;
+        // A surface that touches the screen edge on one side is a "panel": it
+        // must not be drawn as a closed rounded rectangle. The notch pill
+        // (36-48 px tall) is the only closed shape, everything taller hugs the
+        // attachment edge instead of faking corners in empty space.
+        if (sameSize && sameCorners && prev.open === isOpen) return prev;
+        return { w, h, open: isOpen, corners: hostCorners };
+      });
     };
 
     const sync = () => {
-      if (!hasInitial) {
-        hasInitial = true;
+      // A gap in the callbacks means this is not the spring (which fires every
+      // frame) but a jump: the notch changed edge or was re-laid-out. Commit
+      // right away so the new surface is painted before the browser shows it.
+      if (lastCommit === 0 || performance.now() - lastCommit > 250) {
+        if (settleTimer !== undefined) {
+          window.clearTimeout(settleTimer);
+          settleTimer = undefined;
+        }
         commitGeom();
         return;
       }
@@ -2410,7 +2463,7 @@ export function SeasonLayer({
       ro.disconnect();
       if (settleTimer !== undefined) window.clearTimeout(settleTimer);
     };
-  }, [season, openBottom, revision]);
+  }, [season, openBottom, edge, revision]);
 
   const corners = useMemo(
     () => resolveCorners(geom.w, geom.h, radius, geom.corners),
@@ -3752,7 +3805,7 @@ export function SeasonLayer({
 
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [season, effectivePaused]);
+  }, [season, effectivePaused, edge, openBottom]);
 
   /**
    * Clicking a finished snowman bursts it apart. The three balls fly out and

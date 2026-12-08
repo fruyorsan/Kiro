@@ -82,6 +82,7 @@ Kiro ships four surfaces and twelve seasonal themes that work together. Everythi
 lives in **Settings › Appearance**, behind a live preview of the notch and dock.
 
 <div align="center">
+<img src="docs/screenshots/season-snow-frost.webp" height="104" alt="The notch with the Snow &amp; Ice theme: frost spreading over the rim, hanging icicles and a snowman on the snow bank" />
 <img src="docs/screenshots/season-blossom.webp" height="104" alt="The notch with the Blossom seasonal effect" />
 <img src="docs/screenshots/season-wave.webp" height="104" alt="The notch with the Great Wave seasonal effect and its crab pet" />
 <img src="docs/screenshots/season-tentacle.webp" height="104" alt="The notch with the Black Tentacles seasonal effect and its octopus pet" />

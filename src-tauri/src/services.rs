@@ -2299,6 +2299,13 @@ pub fn notch_bottom_right(app: &AppHandle) -> bool {
     crate::utils::get_setting_str(app, "kiro-notch-position").as_deref() == Some("bottom-right")
 }
 
+/// Keeps the mouse-hook flag in step with the stored position, so the notch is
+/// clickable in its new corner right after it moves instead of after the next
+/// cache refresh.
+pub fn sync_notch_position_flag(app: &AppHandle) {
+    MH_NOTCH_BOTTOM_RIGHT.store(notch_bottom_right(app), Ordering::Relaxed);
+}
+
 fn refresh_mouse_caches(app: &AppHandle) {
     if let Ok(Some(m)) = app.primary_monitor() {
         MH_PRIMARY_SCALE_MILLI.store((m.scale_factor() * 1000.0).round() as i64, Ordering::Relaxed);
