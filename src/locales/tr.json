@@ -873,6 +873,8 @@
   "appearance.season.off": "Kapalı",
   "appearance.fpsBoost": "FPS Tasarrufu & Animasyon Kısıtlama",
   "appearance.fpsBoost.desc": "Mevsim efektlerindeki parçacık animasyonlarını kısıtlar, tam ekranda ve oyunlarda Kiro'nun kaynak tüketimini sıfıra indirir.",
+  "appearance.frostSpread": "Buzlanma Yayılması",
+  "appearance.frostSpread.desc": "Kar temasında köşe ve kenarlardan içeri doğru buz kristali yayılmasını gösterir.",
   "appearance.pet.title": "Pet Özelleştirme",
   "appearance.pet.desc": "Hangi petin dock ve çentikte gezineceğini tema belirler. Nerede görüneceğini ve boyutunu seç.",
   "appearance.pet.locked": "Petler Kiro Pets paketine dahil.",

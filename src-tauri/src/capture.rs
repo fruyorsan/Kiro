@@ -25,6 +25,15 @@ pub fn capture_window_bgra(hwnd: HWND) -> Option<(Vec<u8>, u32, u32)> {
     if BORDER_CAPABILITY_MISSING.load(Ordering::Relaxed) {
         return None;
     }
+    // Windows 10 draws the yellow "this window is being captured" frame around
+    // every WGC session and offers no way to switch it off: `IsBorderRequired`
+    // only exists on Windows 11 (22H2+). Skipping WGC here is what actually
+    // stops the flash on alt-tab for Windows 10 users; the PrintWindow path
+    // (PW_RENDERFULLCONTENT) plus the screen-copy fallback still produces a
+    // preview, just without asking DWM to composite the window into our pool.
+    if !crate::utils::is_windows_11() {
+        return None;
+    }
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         if !GraphicsCaptureSession::IsSupported().ok()? {

@@ -360,6 +360,24 @@ export const PET_ACCESSORY_SETTING = "kiro-pet-accessory";
 export const PET_SCALE_SETTING = "kiro-pet-scale";
 /** Sit on the top edge of the window you are working in. */
 export const PET_PERCH_SETTING = "kiro-pet-perch";
+/** Spreading ice crystals and frost mist on the snow theme. */
+export const FROST_SPREAD_SETTING = "kiro-frost-spread";
+
+export function useFrostSpread(): boolean {
+  const [raw, setRaw] = useState<string | null>(() => localStorage.getItem(FROST_SPREAD_SETTING));
+
+  useEffect(() => {
+    const onStorage = () => setRaw(localStorage.getItem(FROST_SPREAD_SETTING));
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
+  useSettingsSync({
+    [FROST_SPREAD_SETTING]: (v) => setRaw(String(v)),
+  });
+
+  return raw !== "false";
+}
 
 export type PetSurfaceMode = "both" | "dock" | "notch";
 export type PetSpeciesOverride =

@@ -874,6 +874,8 @@
   "appearance.season.off": "Off",
   "appearance.fpsBoost": "FPS Saver & Animation Throttling",
   "appearance.fpsBoost.desc": "Throttles seasonal particle animations, reducing Kiro's resource consumption to zero during games and full-screen apps.",
+  "appearance.frostSpread": "Frost Crystal Spread",
+  "appearance.frostSpread.desc": "Shows spreading ice crystals and frost mist from the corners and edges in the snow theme.",
   "appearance.pet.title": "Pet Customization",
   "appearance.pet.desc": "Your theme decides which pet walks the dock and notch. Choose where it appears and how big it is.",
   "appearance.pet.locked": "Pets are part of the Kiro Pets pack.",

@@ -3682,6 +3682,13 @@ pub fn trigger_app_scan() {
         }
         unsafe { CoUninitialize(); }
 
+        // Games installed through Steam never appear in the Start Menu or
+        // FOLDERID_AppsFolder, so the launcher could not find them at all.
+        #[cfg(kiro_windows)]
+        collect_steam_games(&mut apps);
+        #[cfg(kiro_windows)]
+        collect_epic_games(&mut apps);
+
         if let Some(c) = INSTALLED_APPS_CACHE.get() {
             if let Ok(mut lock) = c.lock() {
                 *lock = apps;
@@ -3756,6 +3763,174 @@ fn collect_shortcuts(dir: &std::path::Path, apps: &mut Vec<AppInfo>, depth: i32)
                 }
             }
         }
+    }
+}
+
+/// Steam install root from `HKCU\Software\Valve\Steam\SteamPath`.
+#[cfg(kiro_windows)]
+fn steam_install_path() -> Option<std::path::PathBuf> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+    let key: Vec<u16> = "Software\\Valve\\Steam".encode_utf16().chain(Some(0)).collect();
+    let name: Vec<u16> = "SteamPath".encode_utf16().chain(Some(0)).collect();
+    let mut buf = [0u16; 520];
+    let mut len = (buf.len() * 2) as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR(key.as_ptr()),
+            PCWSTR(name.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr() as *mut _),
+            Some(&mut len),
+        )
+    };
+    if status != ERROR_SUCCESS { return None; }
+    let n = (len as usize / 2).saturating_sub(1);
+    let raw = String::from_utf16_lossy(&buf[..n]);
+    let cleaned = raw.trim().trim_matches('"');
+    if cleaned.is_empty() { None } else { Some(std::path::PathBuf::from(cleaned.replace('/', "\\"))) }
+}
+
+/// Every Steam library folder: the install root plus whatever
+/// `steamapps/libraryfolders.vdf` lists (extra drives). Games are usually on a
+/// second library, so skipping these hid installs that really existed.
+#[cfg(kiro_windows)]
+fn steam_library_roots() -> Vec<std::path::PathBuf> {
+    let Some(root) = steam_install_path() else { return Vec::new() };
+    let mut libs = vec![root.clone()];
+    let vdf = root.join("steamapps").join("libraryfolders.vdf");
+    if let Ok(text) = std::fs::read_to_string(&vdf) {
+        // The file is Valve KeyValues; the only quoted value we need is each
+        // library's "path". Skip keys like "contentid" that also carry quotes.
+        for line in text.lines() {
+            let lower = line.trim().to_lowercase();
+            if !lower.starts_with("\"path\"") { continue; }
+            if let Some(start) = line.find('"') {
+                let rest = &line[start + 1..];
+                if let Some(k_end) = rest.find('"') {
+                    let after = &rest[k_end + 1..];
+                    if let (Some(v0), Some(v1)) = (after.find('"'), after.rfind('"')) {
+                        if v1 > v0 {
+                            let value = after[v0 + 1..v1].replace("\\\\", "\\");
+                            if !value.is_empty() {
+                                libs.push(std::path::PathBuf::from(value));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    libs
+}
+
+/// Pulls one field like `"name"\t\t"Red Dead Redemption 2"` out of an appmanifest.
+#[cfg(kiro_windows)]
+fn acf_string(text: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{}\"", key);
+    let pos = text.to_lowercase().find(&needle.to_lowercase())?;
+    let rest = &text[pos + needle.len()..];
+    let start = rest.find('"')?;
+    let after = &rest[start + 1..];
+    let end = after.find('"')?;
+    let value = after[..end].trim().to_string();
+    if value.is_empty() { None } else { Some(value) }
+}
+
+/// Steam games are not Start Menu shortcuts and are not in FOLDERID_AppsFolder:
+/// they launch through `steam://rungameid/<appid>`. Without this the launcher
+/// could not find an installed game ("Red Dead Redemption 2") at all, which is
+/// exactly what users reported. Each installed appmanifest becomes one entry
+/// whose path is the steam URL, so search and launch both work.
+#[cfg(kiro_windows)]
+fn collect_steam_games(apps: &mut Vec<AppInfo>) {
+    for lib in steam_library_roots() {
+        let steamapps = lib.join("steamapps");
+        let Ok(entries) = std::fs::read_dir(&steamapps) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_manifest = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.to_ascii_lowercase().starts_with("appmanifest_") && n.to_ascii_lowercase().ends_with(".acf"));
+            if !is_manifest { continue; }
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let Some(appid) = acf_string(&text, "appid") else { continue };
+            let Some(name) = acf_string(&text, "name") else { continue };
+            // Shared runtimes and dedicated servers are not games.
+            if name.to_lowercase().contains("redistributable")
+                || name.to_lowercase().contains("steamworks common")
+                || name.to_lowercase().contains("dedicated server")
+            {
+                continue;
+            }
+            let launch = format!("steam://rungameid/{}", appid);
+            if apps.iter().any(|a| a.path == launch || a.name.eq_ignore_ascii_case(&name)) { continue; }
+            apps.push(AppInfo {
+                name,
+                path: launch,
+                icon: None,
+                is_running: false,
+                hwnd: None,
+                executable: None,
+                all_hwnds: None,
+                args: None,
+            });
+        }
+    }
+}
+
+/// Epic installs are not Start Menu shortcuts either: they live as JSON
+/// manifests under `%ProgramData%\Epic\EpicGamesLauncher\Data\Manifests`. A game
+/// bought on Epic (Red Dead Redemption 2 is the common one) could therefore not
+/// be found or launched from the launcher. The manifest's launch command is the
+/// game's own exe, so pinning and launching behave like any other app.
+#[cfg(kiro_windows)]
+fn collect_epic_games(apps: &mut Vec<AppInfo>) {
+    let Ok(programdata) = std::env::var("PROGRAMDATA") else { return };
+    let dir = std::path::Path::new(&programdata)
+        .join("Epic")
+        .join("EpicGamesLauncher")
+        .join("Data")
+        .join("Manifests");
+    let Ok(entries) = std::fs::read_dir(&dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("item"))
+        {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
+        let name = json.get("DisplayName").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+        let location = json.get("InstallLocation").and_then(|v| v.as_str()).unwrap_or("");
+        let exe = json.get("LaunchExecutable").and_then(|v| v.as_str()).unwrap_or("");
+        let complete = json.get("bIsIncompleteInstall").and_then(|v| v.as_bool()).unwrap_or(false);
+        if name.is_empty() || location.is_empty() || exe.is_empty() || complete {
+            continue;
+        }
+        let full = std::path::Path::new(location).join(exe);
+        if !full.is_file() {
+            continue;
+        }
+        let launch = full.to_string_lossy().into_owned();
+        if apps.iter().any(|a| a.path.eq_ignore_ascii_case(&launch)) { continue; }
+        apps.push(AppInfo {
+            name,
+            path: launch,
+            icon: None,
+            is_running: false,
+            hwnd: None,
+            executable: Some(exe.to_string()),
+            all_hwnds: None,
+            args: None,
+        });
     }
 }
 

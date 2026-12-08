@@ -19,15 +19,23 @@ html.perf-lite .season-layer {
   filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.34));
 }
 
+.season-frost-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  border-radius: inherit;
+}
+
 .season-snow-svg {
   position: absolute;
   pointer-events: none;
   overflow: visible;
 }
 
-/* Vines and blooms sit ON the glass, so they cast a tiny shadow. */
+/* Vines and blooms sit ON the glass; shadow is handled by .season-perimeter. */
 .season-perim-vine {
-  filter: drop-shadow(0 1px 1.4px rgba(0, 0, 0, 0.42));
 }
 
 .season-drift-path {

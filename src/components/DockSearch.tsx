@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+﻿import { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import { useT } from "../i18n";
@@ -173,7 +173,7 @@ function scoreApp(app: SearchApp, query: string): number {
 // process and nothing is ever executed.
 // ---------------------------------------------------------------------------
 function evaluateExpression(raw: string): string | null {
-  const input = raw.trim().replace(/,/g, ".").replace(/x/gi, "*").replace(/÷/g, "/").replace(/×/g, "*");
+  const input = raw.trim().replace(/,/g, ".").replace(/x/gi, "*").replace(/Ã·/g, "/").replace(/Ã—/g, "*");
   if (!/^[\d\s+\-*/%^().]+$/.test(input)) return null;
   if (!/[\d)]\s*[+\-*/%^]\s*[\d(]/.test(input) && !/[*/^%]/.test(input)) return null;
 
@@ -272,25 +272,25 @@ function buildActions(t: (key: string) => string): Action[] {
     {
       id: "settings",
       label: t("dockmenu.openSettings"),
-      hint: "↵",
+      hint: "â†µ",
       run: () => invoke("open_settings_window").catch(() => {}),
     },
     {
       id: "taskmgr",
       label: t("dockmenu.taskManager"),
-      hint: "↵",
+      hint: "â†µ",
       run: () => invoke("open_app", { appName: "taskmgr" }).catch(() => {}),
     },
     {
       id: "desktop",
       label: t("dockmenu.showDesktop"),
-      hint: "↵",
+      hint: "â†µ",
       run: () => invoke("show_desktop").catch(() => {}),
     },
     {
       id: "restart",
       label: t("general.restart"),
-      hint: "↵",
+      hint: "â†µ",
       run: () => invoke("restart_kiro").catch(() => {}),
     },
   ];
@@ -633,8 +633,8 @@ export function DockSearch({ scale, bottom, pinned, running, onClose, onLaunch, 
         </div>
 
         <div className="search-launcher-foot">
-          <span>↑↓ {t("dock.search.navigate")}</span>
-          <span>↵ {t("dock.search.open")}</span>
+          <span>â†‘â†“ {t("dock.search.navigate")}</span>
+          <span>â†µ {t("dock.search.open")}</span>
         </div>
       </motion.div>
     </div>

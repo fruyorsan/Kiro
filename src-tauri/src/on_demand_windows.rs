@@ -116,7 +116,7 @@ fn build(app: &AppHandle, spec: &Spec) -> Option<WebviewWindow> {
         // desktop wallpaper bled through the header as a visible pattern.
         if spec.label != SETTINGS {
             // Acrylic needs Windows 10 1809+ / 11 22H2+. On a build without it
-            // the call returns an error (E_INVALIDARG on old 22H2 previews);
+            // the call returns an error (E_INVALIDARG on some 22H2 previews);
             // the window then simply paints its own opaque background, so the
             // failure is logged and ignored rather than propagated.
             if let Err(err) = window_vibrancy::apply_acrylic(&window, Some((10, 10, 15, 20))) {
