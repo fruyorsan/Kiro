@@ -333,6 +333,12 @@ export function useSettings() {
       apply(getVal("kiro-media-ambience-enabled"), setMediaAmbienceEnabled, readBool);
       apply(getVal("kiro-media-compact-glow-enabled"), setMediaCompactGlowEnabled, readBool);
       apply(getVal("kiro-media-artwork-theme"), setMediaArtworkThemeEnabled, (v) => v === "true");
+      // The media layout also lives in localStorage so the first paint can use
+      // it, but on a fresh profile (empty localStorage, value only in
+      // settings.json) the initial state was captured before
+      // hydrateStorageFromSettings ran, so without this line the saved layout
+      // was ignored until the next launch.
+      apply(getVal("kiro-media-layout"), setMediaLayout, (v) => (v === "compact" ? "compact" : "classic"));
       apply(getVal("kiro-corners-enabled"), setCornersEnabled, readBool);
       apply(getVal("kiro-time-format-24h"), setTimeFormat24h, readBool);
       apply(getVal("kiro-clock-seconds"), setClockSeconds, (v) => v === "true");

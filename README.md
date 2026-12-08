@@ -418,8 +418,10 @@ Bug fixes only. No feature changes.
   `backdrop-filter` had nothing to blur but the desktop; the context menu and
   the add-app panel let the wallpaper and any window text straight through.
   They now use an opaque panel fill derived from the active theme.
-- **The show-desktop control is a real button.** It was a bare 7 px bar with
-  no content, which read as an empty grey capsule at the end of the row.
+- **The show-desktop control is the thin divider bar again.** It briefly became
+  an icon-sized button, which added a second row of glyphs at the end of the
+  dock. The bar is back; only its invisible hit area is wider, so it stays easy
+  to click.
 - **The control center reports the real brightness on first open.** It read
   the value once at startup, before the first sensor poll had run, so the
   slider sat at 50% until something changed the level.
@@ -428,6 +430,22 @@ Bug fixes only. No feature changes.
   panel grew the rows spilled past their own background and the theme's edge
   decorations looked torn off and floating. The clip and the outline are now
   written in the same frame as the box that changed.
+- **Settings opens in front of the app you are using.** The window was created
+  and focused, but Windows refused the foreground switch for a process that did
+  not own it, so it could stay behind a maximized window. It now takes the
+  foreground hint, briefly raises itself, and checks whether it actually made it
+  to the front.
+
+## Linux build fixes
+
+- The Linux build did not compile: the pet follower used a Windows-only
+  static, so `cargo build` failed with `cannot find value PET_FOLLOW_ACTIVE`.
+  The follower is now a Windows-only path with a Linux no-op, matching the
+  perch loop it pairs with.
+- The overlay no longer asks the GTK backend for the monitor from a worker
+  thread. That query is not thread-safe and could fail or corrupt the display
+  connection; it goes through the same main-thread wrapper the rest of the
+  monitor code uses.
 
 ## Roadmap
 

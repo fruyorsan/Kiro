@@ -15,7 +15,7 @@ import { useT } from './i18n';
 import { PlayIcon, PauseIcon, SkipBackIcon, SkipForwardIcon } from './icons';
 import { setVisibleInterval, setRegionInterval } from "./hooks/visibleInterval";
 import { appAttention } from "./attention";
-import { DockSearch, loadInstalledApps } from "./components/DockSearch";
+import { DockSearch, loadInstalledApps, normalizeSearchText } from "./components/DockSearch";
 import { useKiroLogo } from "./kiroLogo";
 import { SeasonLayer } from "./components/SeasonLayer";
 import { Zap } from "lucide-react";
@@ -1612,6 +1612,7 @@ const Dock = memo(function Dock() {
           pile={14}
           paused={isHidden}
           openBottom
+          revision={dockItems.length}
           radius={(isImpacted || isExpanded) && !isHidden ? 18 : 17}
         />
         <AnimatePresence>
@@ -2074,14 +2075,10 @@ const Dock = memo(function Dock() {
                   aria-label={t('dockmenu.showDesktop')}
                   onClick={toggleDesktop}
                 >
-                  {/* A bare 7px bar read as an empty grey box sitting at the end
-                      of the row: no icon, no label, just a stray capsule. Draw
-                      the familiar desktop glyph so the affordance is obvious. */}
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <rect x="2" y="4" width="20" height="13" rx="2" />
-                    <line x1="8" y1="21" x2="16" y2="21" />
-                    <line x1="12" y1="17" x2="12" y2="21" />
-                  </svg>
+                  {/* The control is the thin divider bar it always was. The box
+                      around it is only a hit target, so the bar stays easy to
+                      click without turning into a second row of icons. */}
+                  <span className="dock-show-desktop-bar" aria-hidden="true" />
                 </div>
               )}
 
@@ -2388,7 +2385,7 @@ function AddAppPopup({
   );
 
   const sections = useMemo(() => {
-    const s = debouncedSearch.trim().toLowerCase();
+    const s = normalizeSearchText(debouncedSearch.trim());
     // No query: running apps, then everything installed, minus what's pinned.
     // The backend already drops helper entries.
     if (!s) {
@@ -2412,7 +2409,7 @@ function AddAppPopup({
     for (const a of apps) {
       // Search covers pinned apps too.
       if (a.path === "start") continue;
-      const n = a.name.toLowerCase();
+      const n = normalizeSearchText(a.name);
       if (n.startsWith(s)) starts.push(a);
       else if (n.includes(s)) contains.push(a);
     }

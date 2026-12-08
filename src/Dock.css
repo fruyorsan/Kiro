@@ -1045,46 +1045,42 @@ body {
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
 }
 
-/* Desktop button at the right end of the row. It used to be a bare 7 px bar
-   with no content, which read as an empty grey capsule floating past the last
-   icon rather than a control. It is now a normal icon-sized hit target with
-   the usual "show desktop" glyph, drawn dimmer than the app icons so it stays
-   secondary. */
+/* Show-desktop control at the right end of the row: the thin 7 px divider bar
+   it has always been. The box around it carries no paint and exists only as a
+   hit target, so the bar is still easy to click without reading as another
+   app icon. */
 .dock-show-desktop {
-  align-self: center;
+  align-self: stretch;
   flex-shrink: 0;
   display: flex;
-  align-items: center;
+  align-items: stretch;
   justify-content: center;
-  width: 30px;
-  height: 30px;
-  margin-left: 6px;
-  border-radius: 9px;
-  background: rgba(255, 255, 255, 0.1);
-  color: rgba(255, 255, 255, 0.72);
+  width: 21px;
+  margin-left: 2px;
+  padding: 6px 7px;
+  box-sizing: border-box;
   cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
   -webkit-app-region: no-drag;
 }
 
-.dock-show-desktop svg {
-  display: block;
+.dock-show-desktop-bar {
+  width: 7px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.16);
+  transition: background 0.15s ease;
   pointer-events: none;
 }
 
-.dock-show-desktop:hover {
-  background: rgba(255, 255, 255, 0.22);
-  color: rgba(255, 255, 255, 0.95);
+.dock-show-desktop:hover .dock-show-desktop-bar {
+  background: rgba(255, 255, 255, 0.45);
 }
 
-.light-mode .dock-show-desktop {
-  background: rgba(0, 0, 0, 0.08);
-  color: rgba(0, 0, 0, 0.62);
+.light-mode .dock-show-desktop-bar {
+  background: rgba(0, 0, 0, 0.18);
 }
 
-.light-mode .dock-show-desktop:hover {
-  background: rgba(0, 0, 0, 0.16);
-  color: rgba(0, 0, 0, 0.88);
+.light-mode .dock-show-desktop:hover .dock-show-desktop-bar {
+  background: rgba(0, 0, 0, 0.34);
 }
 
 /* Taskbar clock at the right end of the bar. Absolutely positioned so it never

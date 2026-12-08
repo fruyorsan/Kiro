@@ -6,7 +6,11 @@ use windows::core::Interface;
 use windows::Win32::Foundation::{HWND, LPARAM};
 #[cfg(kiro_windows)]
 use windows::Win32::UI::WindowsAndMessaging::EnumWindows;
-use std::sync::atomic::{AtomicBool, Ordering};
+// `AtomicBool` is only needed by the Windows-only pet statics; importing it
+// unconditionally made the Linux build warn about an unused import.
+#[cfg(kiro_windows)]
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 
 use crate::types::{MediaInfo, IntRect, AppInfo, BrightnessChangeEvent};
 #[cfg(kiro_windows)]
@@ -174,7 +178,22 @@ pub fn set_window_height(window: Window, height: f64) {
 #[tauri::command]
 pub fn resize_settings_window(app: AppHandle, width: f64, height: f64) {
     if let Some(win) = app.get_webview_window("settings") {
-        let _ = win.set_size(tauri::LogicalSize::new(width, height));
+        // The window is sized in logical pixels but the request scales with the
+        // UI scale, so at 150%/175% on a 1080p panel "860 x 660 x scale" is
+        // taller than the screen and the bottom of every tab (and its controls)
+        // ends up off-screen with no way to scroll to it. Clamp to the monitor
+        // work area, then re-centre so the smaller window is not left hanging
+        // off an edge.
+        let mut w = width;
+        let mut h = height;
+        if let Ok(Some(monitor)) = win.current_monitor() {
+            let logical = monitor.size().to_logical::<f64>(monitor.scale_factor());
+            // ~48 px keeps the title bar and the taskbar/panel clear.
+            w = w.min((logical.width - 16.0).max(480.0));
+            h = h.min((logical.height - 48.0).max(360.0));
+        }
+        let _ = win.set_size(tauri::LogicalSize::new(w, h));
+        let _ = win.center();
     }
 }
 
@@ -3015,6 +3034,19 @@ pub fn hide_overlay(app: AppHandle) {
 /// the moment it turns click-through, so a follower drawn inside it could never
 /// leave the taskbar. This window is moved by a cheap physical-pixel loop, so
 /// the pet keeps up with the pointer across the whole desktop.
+///
+/// The whole trick rests on a client being allowed to place its own window at
+/// absolute screen coordinates, which is a Windows (and X11) capability. The
+/// perch loop is already `kiro_windows`-only, so the follower is too: on Linux
+/// the pet stays in the dock instead of the command being compiled out and the
+/// frontend getting "command not found" when the pet is double-clicked.
+#[cfg(not(kiro_windows))]
+#[tauri::command]
+pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
+    let _ = (app, duration_ms);
+}
+
+#[cfg(kiro_windows)]
 #[tauri::command]
 pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -3026,7 +3058,6 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
     }
     let dur = duration_ms.unwrap_or(10_000).clamp(1_500, 30_000);
 
-    #[cfg(kiro_windows)]
     let _ = win.set_ignore_cursor_events(true);
 
     // Hide the dock/notch pet while the desktop follower is active so there is

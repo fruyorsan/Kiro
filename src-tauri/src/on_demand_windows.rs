@@ -195,36 +195,66 @@ fn present(win: &WebviewWindow) {
     // looks like "Settings never opens" even though the window exists, is
     // visible and has focus - it is simply painted behind the other window.
     //
-    // Attaching to the foreground thread's input queue lifts the restriction,
-    // and the brief TOPMOST flip raises the window above a normal one. The
-    // topmost flag is dropped again right after, so the window keeps behaving
-    // like an ordinary app (it must not float over games).
+    // Three things lift that restriction, in this order: an ALT tap (the
+    // documented "the user is interacting" signal), the foreground lock
+    // timeout held at zero for the duration of the call, and attaching to the
+    // foreground thread's input queue. The topmost flip then raises the window
+    // over a maximised foreground app; it is dropped again right after (and
+    // once more from a timer, in case the app re-raised itself), so the window
+    // keeps behaving like an ordinary app and must not float over games.
     #[cfg(kiro_windows)]
     if let Ok(hwnd) = win.hwnd() {
         unsafe {
+            use windows::Win32::UI::Input::KeyboardAndMouse::{
+                keybd_event, KEYEVENTF_KEYUP, VK_MENU,
+            };
             use windows::Win32::UI::WindowsAndMessaging::{
-                BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId,
-                SetForegroundWindow, SetWindowPos, ShowWindow, HWND_NOTOPMOST, HWND_TOPMOST,
-                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_RESTORE, SW_SHOW,
+                BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
+                SetForegroundWindow, SetWindowPos, ShowWindow, SystemParametersInfoW,
+                HWND_NOTOPMOST, HWND_TOPMOST, SPI_GETFOREGROUNDLOCKTIMEOUT,
+                SPI_SETFOREGROUNDLOCKTIMEOUT, SPIF_SENDCHANGE, SWP_NOMOVE, SWP_NOSIZE,
+                SWP_NOACTIVATE, SW_RESTORE, SW_SHOW,
             };
             // `AttachThreadInput` lives in the Threading module in this
             // windows-rs version, not in WindowsAndMessaging.
             use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
-            let _ = ShowWindow(hwnd, SW_SHOW);
-            let _ = ShowWindow(hwnd, SW_RESTORE);
+
+            let _ = ShowWindow(hwnd, if IsIconic(hwnd).as_bool() { SW_RESTORE } else { SW_SHOW });
+
+            keybd_event(VK_MENU.0 as u8, 0, Default::default(), 0);
+            keybd_event(VK_MENU.0 as u8, 0, KEYEVENTF_KEYUP, 0);
+
+            let mut lock_timeout = 0usize;
+            let lock_ptr = &mut lock_timeout as *mut usize as *mut core::ffi::c_void;
+            let had_lock_value = SystemParametersInfoW(
+                SPI_GETFOREGROUNDLOCKTIMEOUT,
+                0,
+                Some(lock_ptr),
+                Default::default(),
+            )
+            .is_ok();
+            // The value is the pointer itself for this action, so zero means
+            // "no foreground lock"; it is put back below.
+            let _ = SystemParametersInfoW(
+                SPI_SETFOREGROUNDLOCKTIMEOUT,
+                0,
+                None,
+                SPIF_SENDCHANGE,
+            );
 
             let foreground = GetForegroundWindow();
-            let mut fg_pid = 0u32;
             let fg_thread = if foreground.0.is_null() {
                 0
             } else {
-                GetWindowThreadProcessId(foreground, Some(&mut fg_pid))
+                GetWindowThreadProcessId(foreground, None)
             };
             let this_thread = GetCurrentThreadId();
             let attached = fg_thread != 0
                 && fg_thread != this_thread
                 && AttachThreadInput(this_thread, fg_thread, true).as_bool();
 
+            // Activate on the way up (no SWP_NOACTIVATE here) so the window owns
+            // the foreground when the topmost band is left again.
             let _ = SetWindowPos(
                 hwnd,
                 Some(HWND_TOPMOST),
@@ -232,10 +262,23 @@ fn present(win: &WebviewWindow) {
                 0,
                 0,
                 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                SWP_NOMOVE | SWP_NOSIZE,
             );
             let _ = BringWindowToTop(hwnd);
             let _ = SetForegroundWindow(hwnd);
+
+            if attached {
+                let _ = AttachThreadInput(this_thread, fg_thread, false);
+            }
+
+            if had_lock_value {
+                let _ = SystemParametersInfoW(
+                    SPI_SETFOREGROUNDLOCKTIMEOUT,
+                    0,
+                    Some(lock_timeout as *mut core::ffi::c_void),
+                    SPIF_SENDCHANGE,
+                );
+            }
             let _ = SetWindowPos(
                 hwnd,
                 Some(HWND_NOTOPMOST),
@@ -245,11 +288,25 @@ fn present(win: &WebviewWindow) {
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
-
-            if attached {
-                let _ = AttachThreadInput(this_thread, fg_thread, false);
-            }
         }
+
+        // A foreground app can re-raise itself in the same tick, which would put
+        // the window straight back behind it. If the activation above did not
+        // actually take, hold the window on top just long enough to be noticed
+        // and then hand the z-order back (a window keeps its raised position
+        // after the topmost flag is dropped).
+        let held = win.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            if held.is_focused().unwrap_or(true) {
+                return;
+            }
+            debug_log(&format!("re-raise {}: still not focused", held.label()));
+            let _ = held.set_always_on_top(true);
+            let _ = held.set_focus();
+            tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+            let _ = held.set_always_on_top(false);
+        });
     }
 }
 

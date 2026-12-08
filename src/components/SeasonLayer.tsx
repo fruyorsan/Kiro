@@ -55,6 +55,12 @@ type Props = {
   petOverride?: boolean;
   /** Store preview only: pet size multiplier. */
   petScaleOverride?: number;
+  /**
+   * Bump this when the host's contents changed in a way the ResizeObserver may
+   * miss (dock icons added or removed while the pill animates). It forces one
+   * exact re-measure so the theme never keeps the previous row's silhouette.
+   */
+  revision?: number;
 };
 
 type EdgeZone = "top" | "bottom" | "left" | "right" | "corner";
@@ -1977,6 +1983,7 @@ export function SeasonLayer({
   seasonOverride,
   petOverride,
   petScaleOverride,
+  revision = 0,
 }: Props) {
   const activeSeason = useSeason();
   const season = seasonOverride !== undefined ? seasonOverride : activeSeason;
@@ -2342,6 +2349,31 @@ export function SeasonLayer({
     // differs from the last painted one is pushed into React state.
     let paintedW = -1;
     let paintedH = -1;
+    let paintedCorners: CornerRadii | undefined;
+    let settleTimer: number | undefined;
+    // The perimeter markup is a single HTML string: pushing a new size into
+    // React state replaces the whole ornament subtree (hundreds of nodes) and
+    // restarts every CSS animation on it. Doing that on each of the ~30 frames
+    // of the notch/dock spring is what made a themed notch stutter open and
+    // close. Only push a new size once the box has moved a few pixels, then
+    // snap to the exact size when the motion settles.
+    const QUANTUM = 4;
+
+    const pushGeom = (w: number, h: number, hostCorners: CornerRadii | undefined, isOpen: boolean) => {
+      paintedW = w;
+      paintedH = h;
+      paintedCorners = hostCorners;
+      setGeom((prev) => {
+        const sameCorners =
+          prev.corners?.tl === hostCorners?.tl &&
+          prev.corners?.tr === hostCorners?.tr &&
+          prev.corners?.br === hostCorners?.br &&
+          prev.corners?.bl === hostCorners?.bl;
+        if (prev.w === w && prev.h === h && sameCorners && prev.open === isOpen) return prev;
+        return { w, h, open: isOpen, corners: hostCorners };
+      });
+    };
+
     const sync = () => {
       const rect = el.getBoundingClientRect();
       const w = Math.round(rect.width);
@@ -2351,13 +2383,6 @@ export function SeasonLayer({
       const sim = simRef.current;
       sim.w = w;
       sim.h = h;
-
-      // Only repaint when the box really changed. The spring reports the same
-      // box several times a frame, and feeding unchanged sizes into React state
-      // rebuilt the ornament markup for nothing.
-      if (w === paintedW && h === paintedH) return;
-      paintedW = w;
-      paintedH = h;
 
       let hostCorners: CornerRadii | undefined;
       const host = el.parentElement;
@@ -2376,21 +2401,47 @@ export function SeasonLayer({
       // (36-48 px tall) is the only closed shape, everything taller hugs the
       // attachment edge instead of faking corners in empty space.
       const isOpen = openBottom || h > 60;
-      setGeom((prev) => {
-        const sameCorners =
-          prev.corners?.tl === hostCorners?.tl &&
-          prev.corners?.tr === hostCorners?.tr &&
-          prev.corners?.br === hostCorners?.br &&
-          prev.corners?.bl === hostCorners?.bl;
-        if (prev.w === w && prev.h === h && sameCorners && prev.open === isOpen) return prev;
-        return { w, h, open: isOpen, corners: hostCorners };
-      });
+
+      const moved = Math.abs(w - paintedW) >= QUANTUM || Math.abs(h - paintedH) >= QUANTUM;
+      const radiusMoved =
+        Math.abs((hostCorners?.tl ?? 0) - (paintedCorners?.tl ?? 0)) >= QUANTUM ||
+        Math.abs((hostCorners?.tr ?? 0) - (paintedCorners?.tr ?? 0)) >= QUANTUM;
+      if (paintedW > 0 && !moved && !radiusMoved) {
+        // Same box to the eye: leave the painted decorations alone, but make
+        // sure the exact size lands once the spring has stopped.
+        if (settleTimer !== undefined) window.clearTimeout(settleTimer);
+        settleTimer = window.setTimeout(() => {
+          settleTimer = undefined;
+          if (w !== paintedW || h !== paintedH) pushGeom(w, h, hostCorners, isOpen);
+        }, 140);
+        return;
+      }
+
+      if (settleTimer !== undefined) {
+        window.clearTimeout(settleTimer);
+        settleTimer = undefined;
+      }
+      pushGeom(w, h, hostCorners, isOpen);
+      // Even after a quantised push, land on the exact size once the spring
+      // stops, so the ornaments are never left a few pixels short.
+      settleTimer = window.setTimeout(() => {
+        settleTimer = undefined;
+        const r = el.getBoundingClientRect();
+        const ew = Math.round(r.width);
+        const eh = Math.round(r.height);
+        if (ew > 0 && eh > 0 && (ew !== paintedW || eh !== paintedH)) {
+          pushGeom(ew, eh, hostCorners, openBottom || eh > 60);
+        }
+      }, 140);
     };
     sync();
     const ro = new ResizeObserver(sync);
     ro.observe(el);
-    return () => ro.disconnect();
-  }, [season, openBottom]);
+    return () => {
+      if (settleTimer !== undefined) window.clearTimeout(settleTimer);
+      ro.disconnect();
+    };
+  }, [season, openBottom, revision]);
 
   const corners = useMemo(
     () => resolveCorners(geom.w, geom.h, radius, geom.corners),

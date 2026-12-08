@@ -749,6 +749,27 @@ fn encode_thumbnail(mut pixels: Vec<u8>, width: u32, height: u32, max_width: u32
 #[cfg(kiro_windows)]
 /// Captures an HWND to a base64-encoded PNG thumbnail, scaling it down if it exceeds max_width x max_height.
 pub fn capture_hwnd_to_base64(hwnd: HWND, max_width: u32, max_height: u32) -> Option<String> {
+    capture_hwnd_to_base64_inner(hwnd, max_width, max_height, true)
+}
+
+#[cfg(kiro_windows)]
+/// Same as [`capture_hwnd_to_base64`] but never uses Windows Graphics Capture.
+///
+/// WGC asks Windows to composite the window into our frame pool, and on Windows
+/// 11 that draws the bright yellow "this window is being captured" border for
+/// as long as the session lives. `SetIsBorderRequired(false)` suppresses it when
+/// the `graphicsCapture` capability is present, but the border can still flash
+/// on systems where the call is accepted yet the frame is presented a tick
+/// later. Foreground changes (alt-tab) used to warm the thumbnail cache through
+/// WGC, so simply switching windows flashed the border. Warming with the
+/// border-free PrintWindow path keeps previews warm without ever capturing the
+/// window the user is looking at through WGC.
+pub fn capture_hwnd_to_base64_no_wgc(hwnd: HWND, max_width: u32, max_height: u32) -> Option<String> {
+    capture_hwnd_to_base64_inner(hwnd, max_width, max_height, false)
+}
+
+#[cfg(kiro_windows)]
+fn capture_hwnd_to_base64_inner(hwnd: HWND, max_width: u32, max_height: u32, allow_wgc: bool) -> Option<String> {
     unsafe {
         use windows::Win32::Foundation::RECT;
         use windows::Win32::Graphics::Gdi::{
@@ -762,10 +783,12 @@ pub fn capture_hwnd_to_base64(hwnd: HWND, max_width: u32, max_height: u32) -> Op
 
         if !IsWindow(Some(hwnd)).as_bool() { return None; }
 
-        if let Some((pixels, w, h)) = crate::capture::capture_window_bgra(hwnd) {
-            if mostly_painted(&pixels) {
-                if let Some(png) = encode_thumbnail(pixels, w, h, max_width, max_height) {
-                    return Some(png);
+        if allow_wgc {
+            if let Some((pixels, w, h)) = crate::capture::capture_window_bgra(hwnd) {
+                if mostly_painted(&pixels) {
+                    if let Some(png) = encode_thumbnail(pixels, w, h, max_width, max_height) {
+                        return Some(png);
+                    }
                 }
             }
         }

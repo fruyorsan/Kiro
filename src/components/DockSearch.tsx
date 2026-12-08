@@ -38,6 +38,21 @@ const MAX_RESULTS = 10;
 let appsCache: SearchApp[] | null = null;
 let appsPromise: Promise<SearchApp[]> | null = null;
 
+/**
+ * Lower-cases and strips accents so a Turkish keyboard can find an English app
+ * name and vice versa. `"İ".toLowerCase()` yields "i" plus a combining dot
+ * (U+0307), which made "İndir" impossible to match with "indir". NFKD plus a
+ * combining-mark strip folds that back to a plain "i", and the explicit
+ * Turkish dotless i keeps "ışık" matching "isik".
+ */
+export function normalizeSearchText(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/ı/g, "i")
+    .toLowerCase();
+}
+
 function readMirror(): SearchApp[] {
   try {
     const raw = localStorage.getItem(APPS_CACHE_KEY);
@@ -61,6 +76,15 @@ export function loadInstalledApps(): { cached: SearchApp[]; ready: Promise<Searc
   if (!appsPromise) {
     appsPromise = invoke<SearchApp[]>("get_installed_apps")
       .then((list) => {
+        // `get_installed_apps` answers after at most five seconds, and a slow
+        // first scan (or a scan skipped because a game was fullscreen) can
+        // still come back empty. Caching that empty answer left the launcher
+        // permanently unable to find anything until the app restarted, so an
+        // empty result is never cached and the next open retries the scan.
+        if (!Array.isArray(list) || list.length === 0) {
+          appsPromise = null;
+          return mirror;
+        }
         const sorted = [...list].filter((a) => a.path !== "start").sort((a, b) => a.name.localeCompare(b.name));
         appsCache = sorted;
         try {
@@ -68,14 +92,19 @@ export function loadInstalledApps(): { cached: SearchApp[]; ready: Promise<Searc
           // the first paint instant, icons are fetched per visible row anyway.
           localStorage.setItem(
             APPS_CACHE_KEY,
-            JSON.stringify(sorted.map((a) => ({ name: a.name, path: a.path, icon: null, is_running: false, args: a.args })))
+            JSON.stringify(
+              sorted.map((a) => ({ name: a.name, path: a.path, icon: null, is_running: false, args: a.args, executable: a.executable }))
+            )
           );
         } catch {
           /* quota is not worth failing the launcher over */
         }
         return sorted;
       })
-      .catch(() => mirror);
+      .catch(() => {
+        appsPromise = null;
+        return mirror;
+      });
   }
   return { cached: mirror, ready: appsPromise };
 }
@@ -102,24 +131,40 @@ function recordRecent(app: SearchApp) {
 
 const recentKey = (app: SearchApp) => `${app.path}\u0000${app.name}`;
 
-/** Cheap relevance score; -1 means "no match". */
+/** Cheap relevance score; -1 means "no match". Inputs must be normalized. */
 function score(name: string, query: string): number {
   const n = name;
   if (n === query) return 1200;
-  if (n.startsWith(query)) return 1000 - n.length;
+  if (n.startsWith(query)) return 1000 - Math.min(n.length, 200);
   // Word starts ("visual studio" finds "Visual Studio Code", "code" finds it too).
   const words = n.split(/[\s\-_.()[\]]+/);
   for (let i = 0; i < words.length; i++) {
-    if (words[i].startsWith(query)) return 850 - i * 12 - n.length;
+    if (words[i].startsWith(query)) return 850 - i * 12 - Math.min(n.length, 200);
   }
   const at = n.indexOf(query);
-  if (at >= 0) return 650 - at;
+  if (at >= 0) return 650 - Math.min(at, 600);
   // Subsequence fallback: "vsc" -> "visual studio code".
   let qi = 0;
   for (let i = 0; i < n.length && qi < query.length; i++) {
     if (n[i] === query[qi]) qi++;
   }
-  return qi === query.length ? 320 - n.length : -1;
+  // Clamped to 1: a long name used to score below zero and a real match was
+  // then dropped by the `s > 0` filter, so long-named apps and games could
+  // never be found at all.
+  return qi === query.length ? Math.max(1, 320 - n.length) : -1;
+}
+
+/** Best score across the display name, the exe name and the shortcut path. */
+function scoreApp(app: SearchApp, query: string): number {
+  const file = app.path.split(/[\\/]/).pop() ?? "";
+  const targets = [app.name, app.executable ?? "", file];
+  let best = -1;
+  for (const target of targets) {
+    if (!target) continue;
+    const s = score(normalizeSearchText(target), query);
+    if (s > best) best = s;
+  }
+  return best;
 }
 
 // ---------------------------------------------------------------------------
@@ -296,7 +341,7 @@ export function DockSearch({ scale, bottom, pinned, running, onClose, onLaunch, 
   const math = useMemo(() => evaluateExpression(query), [query]);
 
   const results = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = normalizeSearchText(query.trim());
     if (!q) {
       // Empty box: recents first, then running apps, then a short list of
       // everything else. All of it comes from memory.
@@ -327,12 +372,12 @@ export function DockSearch({ scale, bottom, pinned, running, onClose, onLaunch, 
 
     const scored: { app: SearchApp; s: number }[] = [];
     for (const app of apps) {
-      const s = score(app.name.toLowerCase(), q);
+      const s = scoreApp(app, q);
       if (s > 0) scored.push({ app, s });
     }
     for (const app of [...running, ...pinned]) {
       if (scored.some((entry) => entry.app.path === app.path && entry.app.name === app.name)) continue;
-      const s = score(app.name.toLowerCase(), q);
+      const s = scoreApp(app, q);
       if (s > 0) scored.push({ app, s: s + 5 });
     }
     scored.sort((a, b) => b.s - a.s || a.app.name.localeCompare(b.app.name));

@@ -470,7 +470,10 @@ unsafe extern "system" fn focus_event_proc(
         }
         LAST_THUMB_CAPTURE_MS.store(now, Ordering::Relaxed);
 
-        if let Some(img) = crate::utils::capture_hwnd_to_base64(hwnd, 480, 300) {
+        // Warm the cache with the border-free path only: the focused window is
+        // on screen, so PrintWindow succeeds, and this is the exact capture that
+        // used to flash the Windows 11 yellow capture border on every alt-tab.
+        if let Some(img) = crate::utils::capture_hwnd_to_base64_no_wgc(hwnd, 480, 300) {
             if let Some(cache) = crate::state::THUMBNAIL_CACHE.get() {
                 if let Ok(mut guard) = cache.lock() {
                     guard.insert(hwnd_raw, (img, crate::utils::get_now_ms()));

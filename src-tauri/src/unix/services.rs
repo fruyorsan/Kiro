@@ -146,7 +146,11 @@ pub fn sync_overlays(app: &AppHandle) {
         return;
     }
     if let Some(ov_win) = app.get_webview_window("overlay") {
-        if let Ok(Some(monitor)) = ov_win.primary_monitor() {
+        // Goes through the monitor wrapper, not `ov_win.primary_monitor()`:
+        // this runs on an async command thread, and a direct monitor query there
+        // touches GDK off its thread (see `monitors.rs`, which bounces every
+        // query to the main thread for exactly that reason).
+        if let Some(monitor) = crate::monitors::primary_monitor(app) {
             let size = monitor.size();
             let pos = monitor.position();
             let _ = ov_win.set_position(tauri::PhysicalPosition::new(pos.x, pos.y));
