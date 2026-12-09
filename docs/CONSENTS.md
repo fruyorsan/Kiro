@@ -76,14 +76,29 @@ contributor was asked to accept:
 **Consequence:** the Bloom → Nectar → Kiro lineage cannot be relicensed without
 this consent, so a closed-source build that still contains that code is not
 possible. Kiro stays GPLv3; revenue stays in the separately licensed theme and
-pet packages (`THEME-LICENSE.md`) and the commercial/OEM licence
-(`COMMERCIAL.md`).
+pet packages (`THEME-LICENSE.md`). No commercial, OEM or white-label licence is
+offered (`COMMERCIAL.md`), and none ever was.
+
+---
+
+## kua8 (Nectar author) — no licence granted
+
+kua8: no licence granted.
+
+No personal details or correspondence are recorded here, at the author's
+request. The Nectar-derived code therefore stays under the GPLv3.
 
 ---
 
 ## Pending
 
-Asked on 5 December 2026, no answer yet: kua8 (the Nectar author), Chirayu
-Patel, Kağan Güngör, Hüseyin Özcan, Armone. A "yes" from them does not remove the
-Bloom blocker above; it only matters if the Bloom-derived code is ever replaced
-by an independent rewrite.
+Asked on 5 December 2026, no answer yet: Chirayu Patel, Kağan Güngör, Hüseyin
+Özcan, Armone. A "yes" from them does not remove the Bloom blocker above; it only
+matters if the Bloom-derived code is ever replaced by an independent rewrite.
+
+## Commercial licences sold
+
+None. As of 8 December 2026 Kiro has not sold a commercial, OEM, white-label or
+managed-deployment licence to any individual or organisation. Revenue so far is
+limited to the separately licensed theme and pet packs
+([THEME-LICENSE.md](../THEME-LICENSE.md)).

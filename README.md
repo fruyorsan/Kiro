@@ -497,9 +497,11 @@ much as to ones that are free.
 
 Kiro's core is free and open source under GPLv3. Premium themes and pets are
 optional one-time purchases sold through the in-app store; they are not a
-different product or a paywall on the core. The [commercial licence](COMMERCIAL.md)
-exists for the cases the GPLv3 cannot serve, such as embedding Kiro's code in
-something closed source, or shipping it under a venue's own brand.
+different product or a paywall on the core. A closed-source or OEM licence is
+**not currently offered** — the codebase still contains Bloom-derived work whose
+author declined proprietary licensing, and the Nectar code needs a signed
+agreement that does not exist yet. [COMMERCIAL.md](COMMERCIAL.md) explains this
+in full.
 
 A fork may carry the GPLv3 code, but not the theme packs released separately from
 it: those are licensed under [THEME-LICENSE.md](THEME-LICENSE.md) and are not part
@@ -513,8 +515,9 @@ worth linking from here.
 Kiro is open source under the [GPLv3](LICENSE). Third-party notices are listed in
 [NOTICE.md](NOTICE.md).
 
-Using Kiro in a closed-source product, or shipping it under your own brand, needs
-a [commercial or OEM licence](COMMERCIAL.md).
+Using Kiro in a closed-source product, or shipping it under your own brand, would
+need a commercial or OEM licence. None is available right now — see
+[COMMERCIAL.md](COMMERCIAL.md) for why and for what is possible.
 
 <div align="center">
 <br />

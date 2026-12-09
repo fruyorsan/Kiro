@@ -48,10 +48,10 @@ that. What this policy rules out is selling something **as Kiro**. A paid build
 that carries the Kiro name, logo or mascot needs written permission first.
 
 If you want to ship Kiro inside a commercial product, or want the official
-branding on a commercial build, get in touch rather than guess:
-
-- <https://github.com/fruyorsan/Kiro/issues>
-- <https://buymeacoffee.com/fruyorsan>
+branding on a commercial build, get in touch rather than guess — but expect the
+answer "not yet": no commercial or OEM licence is available today
+([COMMERCIAL.md](COMMERCIAL.md) explains why). Reach us at
+<https://github.com/fruyorsan/Kiro/issues>.
 
 ## Reporting misuse
 

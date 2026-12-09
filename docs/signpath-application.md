@@ -82,10 +82,12 @@ can be sent again once winget and a few thousand installs exist.
 
 ## If they ask about the commercial licence in `COMMERCIAL.md`
 
-> The commercial licence exists only for cases the GPLv3 cannot serve — bundling
-> Kiro's code inside a closed-source product, OEM/white-label builds and managed
-> deployment. It is not a paid edition of the app: there is one build, it is the
-> GPLv3 one, and it is what we ask to have signed.
+> A commercial licence is **not** available. `COMMERCIAL.md` says so plainly: the
+> codebase still contains Bloom-derived work whose author declined proprietary
+> licensing, and the Nectar code needs a signed agreement that does not exist.
+> No commercial, OEM or white-label licence has ever been sold. The only paid
+> items are the separately licensed theme and pet packs, which are not part of the
+> GPLv3 build.
 
 ## Before submitting
 

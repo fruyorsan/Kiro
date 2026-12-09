@@ -1,8 +1,10 @@
 # Contributor License Agreement
 
-Kiro is released under the GPLv3, and it is also offered under a separate
-commercial licence. Keeping both possible requires that the project owner holds
-enough rights over every contribution to relicense it.
+Kiro is released under the GPLv3. The project keeps the option of offering it
+under a separate commercial licence later, and that is only possible if the owner
+holds enough rights over every contribution to relicense it. Keeping that option
+open is why this agreement exists — not a promise that a commercial licence is
+available today (see [COMMERCIAL.md](../COMMERCIAL.md): it is not).
 
 By submitting a pull request, patch or any other contribution to this repository,
 you agree to the following. This is the whole agreement; there is nothing to sign

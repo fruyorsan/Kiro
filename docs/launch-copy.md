@@ -179,29 +179,35 @@ Description:
 
 Hashtags: `#windows11 #desksetup #windowsdesktop #opensource #rust #techtok`
 
-## First OEM email
+## First OEM email — on hold
 
-The first real money is here, not on social. Send to gaming cafés, kiosk and
-digital-signage integrators, and esports venues. Ten a day, personalised, with a
-30-second clip attached.
+The OEM/white-label outreach that used to live here is paused. Kiro cannot be
+shipped as a closed-source or white-label build: the Bloom-derived code stays
+GPLv3, and the Nectar code has no signed agreement ([COMMERCIAL.md](../COMMERCIAL.md)).
+Do not send a venue mail that offers a white-label build or quotes a price — there
+is nothing to sell, and quoting one would misrepresent what the project can do.
 
-Subject: `Your PCs, your logo, no Windows taskbar`
+What can still be pitched is the GPLv3 app itself: gaming cafés, kiosk and
+digital-signage integrators and esports venues can deploy it for free as long as
+they keep the name and logo rules in [TRADEMARK.md](../TRADEMARK.md) and, if they
+modify it, publish their source under the GPLv3.
+
+Subject: `A free open-source shell for your venue PCs`
 
 > Hi [name],
 >
 > I make Kiro, an open-source Windows shell that replaces the taskbar with a notch
-> and a dock (30-second clip attached).
+> and a dock (30-second clip attached). It is GPLv3, so it is free to use and
+> deploy on as many machines as you like.
 >
 > For venues it solves a specific problem: the taskbar is the one piece of Windows
-> your customers can rearrange, and it is the one piece you cannot brand. Kiro can
-> ship as a white-label build — your name, your logo, your accent colour, a fixed
-> layout, guests unable to reconfigure it, silent install across the room.
+> your customers can rearrange, and Kiro keeps the screen clean and consistent.
+> It also steps out of the way when a game is launched.
 >
-> It is €800 one-off for a white-label build, or €500 a year for a commercial
-> licence if you are bundling it into your own product. Managed deployment with a
-> central configuration is €300.
->
-> Happy to send a build for one machine so you can see it before deciding.
+> There is no white-label or closed-source build available — the project's
+> licensing does not allow one — so a deployment keeps the Kiro name and icon.
+> Happy to answer questions, and there is a downloadable installer for one machine
+> so you can see it before deciding.
 >
 > Furkan
 > github.com/fruyorsan/Kiro

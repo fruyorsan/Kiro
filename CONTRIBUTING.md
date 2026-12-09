@@ -49,7 +49,8 @@ the variable.
 
 By opening a pull request you agree to the [contributor licence agreement](docs/CLA.md):
 you keep your copyright, and you allow the project to license your contribution
-under the GPLv3 as well as under a commercial licence.
+under the GPLv3 as well as, where the rest of the codebase permits it, under other
+terms.
 
 - Keep one change per pull request. A small, focused change is reviewed much faster.
 - Say what changed and why, and which Windows version and monitor setup you tested on.
