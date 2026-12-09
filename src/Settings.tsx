@@ -80,9 +80,17 @@ function SettingsApp() {
       }
     });
     // A window opened on demand mounts its listener after the opener already
-    // emitted the navigation, so tell anyone waiting that it is safe to send.
-    void emit("settings-ready");
+    // emitted the navigation, so tell anyone waiting that it is safe to send
+    // only after the first frame has actually painted.
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        void emit("settings-ready");
+      });
+    });
     return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
       unlisten.then((fn) => fn());
     };
   }, []);

@@ -2401,6 +2401,22 @@ export function SeasonLayer({
         { closed: false, edge, openBottom },
         uid
       );
+      if (season === "minecraft") {
+        const nodes = Array.from(perimeterGroupRef.current.querySelectorAll<SVGGElement>(".mc-lantern"));
+        sim.lanterns = nodes
+          .map((node) => {
+            const swing = node.querySelector<SVGGElement>(".mc-lantern-swing");
+            if (!swing) return null;
+            return {
+              el: swing,
+              x: parseFloat(node.dataset.x || "0"),
+              y: parseFloat(node.dataset.y || "0"),
+              angle: 0,
+              vel: 0,
+            };
+          })
+          .filter((item): item is { el: SVGGElement; x: number; y: number; angle: number; vel: number } => item !== null);
+      }
     }
   };
 
@@ -2414,10 +2430,10 @@ export function SeasonLayer({
     let lastCommit = 0;
 
     const commitGeom = () => {
-      lastCommit = performance.now();
       const w = Math.round(el.clientWidth);
       const h = Math.round(el.clientHeight);
       if (w <= 0 || h <= 0) return;
+      lastCommit = performance.now();
       const hostCorners = readHostCorners(el);
       const isOpen = openBottom || h > 60;
       paintLive(w, h, hostCorners);
@@ -2449,9 +2465,12 @@ export function SeasonLayer({
         commitGeom();
         return;
       }
-      // During spring open/close animations, `step()` updates SVG/canvas
-      // geometry synchronously every frame; debounce React state so we don't
-      // thrash React/RAF/listeners 60 times a second.
+      // Paint live in ResizeObserver (same phase as SurfaceShape, after layout
+      // and before paint) so the theme contour never lags behind the glass.
+      // Debounce React state so we don't thrash React/RAF/listeners at 60fps.
+      const w = Math.round(el.clientWidth);
+      const h = Math.round(el.clientHeight);
+      if (w > 0 && h > 0) paintLive(w, h, readHostCorners(el));
       if (settleTimer !== undefined) window.clearTimeout(settleTimer);
       settleTimer = window.setTimeout(commitGeom, 80);
     };
@@ -2463,7 +2482,7 @@ export function SeasonLayer({
       ro.disconnect();
       if (settleTimer !== undefined) window.clearTimeout(settleTimer);
     };
-  }, [season, openBottom, edge, revision]);
+  }, [season, openBottom, edge, revision, paused]);
 
   const corners = useMemo(
     () => resolveCorners(geom.w, geom.h, radius, geom.corners),
@@ -3006,13 +3025,6 @@ export function SeasonLayer({
           sim.h = ch;
           sim.corners = resolveCorners(cw, ch, sim.radius, sim.hostCorners);
 
-          const perimSvg = perimeterSvgRef.current;
-          if (perimSvg) {
-            perimSvg.setAttribute("viewBox", `${-PERIM_PAD} ${-PERIM_PAD} ${cw + PERIM_PAD * 2} ${ch + PERIM_PAD * 2}`);
-            perimSvg.style.width = `${cw + PERIM_PAD * 2}px`;
-            perimSvg.style.height = `${ch + PERIM_PAD * 2}px`;
-          }
-
           const snowSvg = snowSvgRef.current;
           if (snowSvg) {
             snowSvg.setAttribute("viewBox", `0 -24 ${cw} ${ch + 48}`);
@@ -3032,6 +3044,12 @@ export function SeasonLayer({
               if (sparkleGroupRef.current) sparkleGroupRef.current.setAttribute("transform", `translate(0 ${dy})`);
             }
           } else if (sim.season && perimeterGroupRef.current) {
+            const perimSvg = perimeterSvgRef.current;
+            if (perimSvg) {
+              perimSvg.setAttribute("viewBox", `${-PERIM_PAD} ${-PERIM_PAD} ${cw + PERIM_PAD * 2} ${ch + PERIM_PAD * 2}`);
+              perimSvg.style.width = `${cw + PERIM_PAD * 2}px`;
+              perimSvg.style.height = `${ch + PERIM_PAD * 2}px`;
+            }
             const liveContour: ContourModel = { closed: false, edge, openBottom };
             perimeterGroupRef.current.innerHTML = buildPerimeterMarkup(
               sim.season,
@@ -3041,6 +3059,22 @@ export function SeasonLayer({
               liveContour,
               uid
             );
+            if (sim.season === "minecraft") {
+              const nodes = Array.from(perimeterGroupRef.current.querySelectorAll<SVGGElement>(".mc-lantern"));
+              sim.lanterns = nodes
+                .map((node) => {
+                  const swing = node.querySelector<SVGGElement>(".mc-lantern-swing");
+                  if (!swing) return null;
+                  return {
+                    el: swing,
+                    x: parseFloat(node.dataset.x || "0"),
+                    y: parseFloat(node.dataset.y || "0"),
+                    angle: 0,
+                    vel: 0,
+                  };
+                })
+                .filter((item): item is { el: SVGGElement; x: number; y: number; angle: number; vel: number } => item !== null);
+            }
           }
         }
       }
@@ -3522,7 +3556,7 @@ export function SeasonLayer({
         sim.petAllowed &&
         pSeason !== null &&
         (sim.petPreview || (pSeason !== "snow" && pSeason !== "marble")) &&
-        sim.w > 60;
+        sim.w > 120;
       if (hasThemePet && petEl) {
         const cr = sim.crab;
         const brain = brainRef.current;
@@ -3632,9 +3666,12 @@ export function SeasonLayer({
 
           if (cr.sleeping) {
             // Asleep: stays exactly where it stopped, breathing only.
+            cr.x = clamp(cr.x, 22, Math.max(22, sim.w - 22));
           } else if (cr.mood === "curled") {
             // Curled hedgehog stays put until timer finishes
+            cr.x = clamp(cr.x, 22, Math.max(22, sim.w - 22));
           } else if (cr.pauseTimer > 0) {
+            cr.x = clamp(cr.x, 22, Math.max(22, sim.w - 22));
             cr.pauseTimer = Math.max(0, cr.pauseTimer - dt);
           } else {
             cr.x += cr.dir * baseSpeed * dt;
@@ -3923,9 +3960,12 @@ export function SeasonLayer({
         <svg
           ref={perimeterSvgRef}
           className="season-perimeter"
+          viewBox={`${-PERIM_PAD} ${-PERIM_PAD} ${geom.w + PERIM_PAD * 2} ${geom.h + PERIM_PAD * 2}`}
           style={{
             left: -PERIM_PAD,
             top: -PERIM_PAD,
+            width: geom.w + PERIM_PAD * 2,
+            height: geom.h + PERIM_PAD * 2,
           }}
         >
           <g ref={perimeterGroupRef} dangerouslySetInnerHTML={{ __html: perimeterMarkup }} />
@@ -3936,9 +3976,12 @@ export function SeasonLayer({
         <svg
           ref={snowSvgRef}
           className="season-snow-svg"
+          viewBox={`0 -24 ${geom.w} ${geom.h + 48}`}
           style={{
             top: -24,
             left: 0,
+            width: geom.w,
+            height: geom.h + 48,
           }}
         >
           <defs>
