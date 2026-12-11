@@ -1,7 +1,5 @@
-import { StrictMode, useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { StrictMode, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { createRoot } from "react-dom/client";
-import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { Effect, EffectState } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import { FilePlus2, ImagePlus, Save, Trash2, X } from "lucide-react";
@@ -31,7 +29,6 @@ interface Notebook {
   active: string;
 }
 
-const appWindow = getCurrentWebviewWindow();
 const SAVE_DELAY_MS = 400;
 
 const newNote = (): Note => ({ id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, text: "", updated: Date.now() });
@@ -74,49 +71,6 @@ function NotepadWindow() {
   const fileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => initTheme(), []);
-
-  // The window is transparent and acrylic-blurred. Windows recomputes the blur
-  // for every frame while a window moves, which is what made dragging trail the
-  // cursor. Lift the effect for the duration of the move and bring it back once
-  // the window settles, so a still window still looks blurred.
-  const applyAcrylic = useCallback(() => {
-    appWindow
-      .setEffects({ effects: [Effect.Acrylic], state: EffectState.Active, color: [10, 10, 15, 20] })
-      .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    applyAcrylic();
-
-    let settle = 0;
-    let lifted = false;
-    const unlisten = appWindow.onMoved(() => {
-      if (!lifted) {
-        lifted = true;
-        appWindow.clearEffects().catch(() => {});
-      }
-      window.clearTimeout(settle);
-      settle = window.setTimeout(() => {
-        lifted = false;
-        applyAcrylic();
-      }, 200);
-    });
-    return () => {
-      window.clearTimeout(settle);
-      void unlisten.then((fn) => fn());
-    };
-  }, [applyAcrylic]);
-
-  // Start the drag ourselves instead of relying on `data-tauri-drag-region`.
-  // The built-in handler fires on mousedown for every nested drag region, so a
-  // single press could start (and restart) the native move loop. One explicit
-  // call per press keeps the drag steady.
-  const onTitleBarPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
-    if ((event.target as HTMLElement).closest("button, input, textarea, a")) return;
-    event.preventDefault();
-    appWindow.startDragging().catch(() => {});
-  }, []);
 
   const flash = useCallback((message: string) => {
     setStatus(message);
@@ -318,7 +272,7 @@ function NotepadWindow() {
     <div className={`np${noteColor ? " has-color" : ""}`} style={pageStyle}>
       {noteColor && <span className="np-glow" key={noteColor} aria-hidden />}
 
-      <div className="np-titlebar" onPointerDown={onTitleBarPointerDown}>
+      <div className="np-titlebar" data-tauri-drag-region>
         <span className="np-title-text">
           {t("notepad.title")}
         </span>

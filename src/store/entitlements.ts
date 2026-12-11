@@ -4,10 +4,13 @@ import { emit, listen } from "@tauri-apps/api/event";
 import type { SeasonEffect } from "../season";
 import {
   POLAR_ORG_ID,
+  PREMIUM_THEMES,
+  getPackServerUrl,
   isPremiumTheme,
   productForBenefit,
   type StoreProduct,
 } from "./catalog";
+import { syncPacksForKey } from "../packs/packStore";
 
 /**
  * Where the build before licence activation kept its records. It is only read
@@ -114,6 +117,7 @@ function compute(list: StoredLicense[]): Entitlements {
 
 let rawLicenses: StoredLicense[] = [];
 let snapshot: Entitlements = EMPTY;
+let loadStarted = false;
 let loaded = false;
 const listeners = new Set<() => void>();
 
@@ -145,25 +149,29 @@ async function persist(list: StoredLicense[]) {
  * a real key survives the upgrade and a hand-written one does not.
  */
 export async function loadLicenses(): Promise<void> {
-  if (loaded) return;
-  loaded = true;
+  if (loadStarted) return;
+  loadStarted = true;
   let list: StoredLicense[] = [];
   try {
-    list = parseList(await invoke<string | null>("licenses_load"));
-  } catch {
-    list = [];
-  }
-  if (list.length === 0) {
     try {
-      const legacy = parseList(localStorage.getItem(LEGACY_LICENSES_KEY));
-      if (legacy.length > 0) list = legacy;
+      list = parseList(await invoke<string | null>("licenses_load"));
     } catch {
-      /* ignore */
+      list = [];
     }
+    if (list.length === 0) {
+      try {
+        const legacy = parseList(localStorage.getItem(LEGACY_LICENSES_KEY));
+        if (legacy.length > 0) list = legacy;
+      } catch {
+        /* ignore */
+      }
+    }
+    rawLicenses = list;
+    notify();
+    if (list.length > 0) void refreshLicenses();
+  } finally {
+    loaded = true;
   }
-  rawLicenses = list;
-  notify();
-  if (list.length > 0) void refreshLicenses();
 }
 
 void loadLicenses();
@@ -199,6 +207,21 @@ export function useEntitlements(): Entitlements {
 
 export function getEntitlements(): Entitlements {
   return snapshot;
+}
+
+function packIdsForProduct(product: StoreProduct): string[] {
+  if (product.allAccess) return [...PREMIUM_THEMES, "pets"];
+  const ids: string[] = [...product.themes];
+  if (product.includesPets) ids.push("pets");
+  return ids;
+}
+
+function triggerPackSync(license: StoredLicense, product: StoreProduct): void {
+  const serverUrl = getPackServerUrl();
+  if (!serverUrl || !license.activationId) return;
+  const packIds = packIdsForProduct(product);
+  if (packIds.length === 0) return;
+  void syncPacksForKey(serverUrl, license.key, license.activationId, packIds);
 }
 
 export function areLicensesLoaded(): boolean {
@@ -339,15 +362,35 @@ export async function activateLicense(rawKey: string): Promise<ActivationResult>
     const list = rawLicenses.filter((item) => item.key !== key);
     list.push(license);
     await persist(list);
+    triggerPackSync(license, product);
     return { product, license };
   } finally {
     activationLock = false;
   }
 }
 
+async function pruneUnentitledPacks(ent: Entitlements): Promise<void> {
+  if (DEV_UNLOCK || ent.allAccess) return;
+  try {
+    const installed = await invoke<string[]>("pack_list_installed");
+    for (const id of installed) {
+      if (id === "pets") {
+        if (!ent.pets) {
+          await invoke("pack_remove", { id }).catch(() => {});
+        }
+      } else if ((PREMIUM_THEMES as string[]).includes(id) && !ent.themes.includes(id as SeasonEffect)) {
+        await invoke("pack_remove", { id }).catch(() => {});
+      }
+    }
+  } catch {
+    /* ignore in browser preview */
+  }
+}
+
 export async function removeLicense(key: string): Promise<{ slotFreed: boolean }> {
   const license = rawLicenses.find((item) => item.key === key);
   await persist(rawLicenses.filter((item) => item.key !== key));
+  void pruneUnentitledPacks(getEntitlements());
   // Free the device slot so the key can be moved to another machine. This is
   // not fire-and-forget: the row is already gone, so this result is the only
   // chance to tell the user the slot is still taken and needs a retry.
@@ -400,9 +443,18 @@ export async function refreshLicenses(): Promise<RefreshResult> {
   }
   if (dropped > 0 || reactivated > 0 || next.length !== rawLicenses.length) {
     await persist(next);
+    if (dropped > 0) {
+      void pruneUnentitledPacks(getEntitlements());
+    }
   } else {
     rawLicenses = next;
     notify();
+  }
+  if (!offline) {
+    for (const lic of next) {
+      const prod = productForBenefit(lic.benefitId);
+      if (prod) triggerPackSync(lic, prod);
+    }
   }
   return { offline, dropped, reactivated };
 }

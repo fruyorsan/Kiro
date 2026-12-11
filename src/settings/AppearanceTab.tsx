@@ -1,7 +1,7 @@
 import { Palette, Droplet, Contrast, Droplets, Sun, Square, Maximize2, Layers, SwatchBook, Highlighter, ImagePlus, Snowflake, Zap, Sparkles, Lock } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { emit } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { SettingRow } from "./SettingRow";
 import { SettingSection } from "./SettingSection";
 import { Dropdown } from "./Dropdown";
@@ -10,11 +10,27 @@ import { GlassWallpaper } from "./GlassWallpaper";
 import {
   FROST_SPREAD_SETTING,
   PET_ENABLED_SETTING,
+  PET_NAME_SETTING,
+  PET_PERCH_SETTING,
   PET_SURFACE_SETTING,
   SEASON_SETTING,
   setSeasonTheme,
   type PetSurfaceMode,
 } from "../season";
+import {
+  addHappiness,
+  broadcastPetState,
+  PET_HAPPINESS_EVENT,
+  PET_PLAY_EVENT,
+  PET_TREAT_EVENT,
+  petBondTier,
+  petMoodTier,
+  readFriendship,
+  readHappiness,
+  recordPetLove,
+  syncPetStateFromPayload,
+  type PetSyncPayload,
+} from "../petBehaviour";
 import { THEME_PRESETS, hexToHsl, hslToHex, type ThemePreset } from "../theme";
 import { prepareKiroLogo, resetKiroLogo, setKiroLogoSrc, useKiroLogo } from "../kiroLogo";
 import { isPremiumTheme } from "../store/catalog";
@@ -112,6 +128,42 @@ export function AppearanceTab({
     const v = localStorage.getItem(PET_SURFACE_SETTING);
     return v === "dock" || v === "notch" ? v : "both";
   });
+  const [petName, setPetName] = useState(() => localStorage.getItem(PET_NAME_SETTING) ?? "");
+  const [petPerch, setPetPerch] = useState(() => localStorage.getItem(PET_PERCH_SETTING) !== "false");
+  const [petHappiness, setPetHappiness] = useState(() => readHappiness());
+  const [petFriendship, setPetFriendship] = useState(() => readFriendship());
+
+  // Happiness decays with time, so a bar read once on mount looks frozen while
+  // the panel is open. Re-read it every half minute: the pet visibly drifts.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setPetHappiness(readHappiness());
+      setPetFriendship(readFriendship());
+    }, 30_000);
+    let alive = true;
+    let offSync: (() => void) | undefined;
+    listen<PetSyncPayload>(PET_HAPPINESS_EVENT, (event) => {
+      if (!alive || !event.payload) return;
+      syncPetStateFromPayload(event.payload);
+      if (typeof event.payload.happiness === "number") {
+        setPetHappiness(event.payload.happiness);
+      }
+      if (typeof event.payload.loves === "number") {
+        setPetFriendship((prev) => ({
+          days: event.payload.days || prev.days,
+          loves: event.payload.loves,
+        }));
+      }
+    }).then((fn) => {
+      if (!alive) fn();
+      else offSync = fn;
+    }).catch(() => {});
+    return () => {
+      alive = false;
+      offSync?.();
+      window.clearInterval(timer);
+    };
+  }, []);
 
   const savePetSetting = (key: string, value: string) => {
     localStorage.setItem(key, value);
@@ -145,6 +197,7 @@ export function AppearanceTab({
   const seasonOptions = [
     { value: "auto", label: t("appearance.season.auto"), tone: "auto" },
     { value: "snow", label: t("appearance.season.snow"), tone: "snow" },
+    { value: "aurora", label: t("appearance.season.aurora"), tone: "aurora" },
     { value: "rain", label: t("appearance.season.rain"), tone: "rain" },
     { value: "leaves", label: t("appearance.season.leaves"), tone: "leaves" },
     { value: "blossom", label: t("appearance.season.blossom"), tone: "blossom" },
@@ -158,6 +211,8 @@ export function AppearanceTab({
     { value: "wave", label: t("appearance.season.wave"), tone: "wave" },
     { value: "minecraft", label: t("appearance.season.minecraft"), tone: "minecraft" },
     { value: "rdr", label: t("appearance.season.rdr"), tone: "rdr" },
+    { value: "christmas", label: t("appearance.season.christmas"), tone: "christmas" },
+    { value: "arcane", label: t("appearance.season.arcane"), tone: "arcane" },
     { value: "off", label: t("appearance.season.off"), tone: "off" },
   ] as const;
 
@@ -412,6 +467,29 @@ export function AppearanceTab({
                           <path d="M8 9c2.5 1.5 5.5-1.5 8 1M7 13c3.5-2 6.5 2 10-1M9 16.5c2-3 4-7 6-9.5M14.5 16.5c-2-2.5-3.5-6-5-9" />
                         </svg>
                       )}
+                      {opt.value === "aurora" && (
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M4 17c3-6 5-10 8-10s4 5 8-2" />
+                          <path d="M4 13c2.5-4 4.5-7 7-7s3.5 3.5 7-2" opacity="0.55" />
+                          <circle cx="17.5" cy="14.5" r="1.2" fill="currentColor" stroke="none" />
+                        </svg>
+                      )}
+                      {opt.value === "christmas" && (
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M12 3l4.5 6.5h-2.3L18 15h-3l2.2 3.5H6.8L9 15H6l3.8-5.5H7.5L12 3z" fill="currentColor" fillOpacity="0.22" />
+                          <path d="M12 18.5V21" />
+                        </svg>
+                      )}
+                      {opt.value === "arcane" && (
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                          {/* A laurel wreath, half open, with a gold star in the gap. */}
+                          <path d="M7.4 5.6C5.2 7 4.1 9.4 4.1 12c0 4.4 3.5 8 7.9 8s7.9-3.6 7.9-8c0-2.6-1.1-5-3.3-6.4" opacity="0.75" />
+                          <path d="M7.4 8.2c-1.7.8-2.8 2.3-3.1 4.1" opacity="0.45" />
+                          <path d="M16.6 8.2c1.7.8 2.8 2.3 3.1 4.1" opacity="0.45" />
+                          <path d="M6.5 6.4c1.6-.5 2.9.3 3.4 1.6M17.5 6.4c-1.6-.5-2.9.3-3.4 1.6" opacity="0.6" />
+                          <path d="M12 9.6l.85 2.15 2.15.85-2.15.85L12 15.6l-.85-2.15L9 12.6l2.15-.85z" fill="currentColor" fillOpacity="0.35" />
+                        </svg>
+                      )}
                       {opt.value === "off" && (
                         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
                           <circle cx="12" cy="12" r="8" />
@@ -532,6 +610,130 @@ export function AppearanceTab({
                             </button>
                           ))}
                         </div>
+                      </div>
+
+                      <div className="pet-control-group">
+                        <span className="pet-control-label">{t("appearance.pet.name")}</span>
+                        <input
+                          type="text"
+                          className="pet-name-input"
+                          maxLength={24}
+                          placeholder={t("appearance.pet.namePlaceholder")}
+                          value={petName}
+                          onChange={(e) => {
+                            const next = e.target.value;
+                            setPetName(next);
+                            savePetSetting(PET_NAME_SETTING, next.trim());
+                          }}
+                          style={{
+                            width: "100%",
+                            maxWidth: 240,
+                            padding: "6px 10px",
+                            borderRadius: 8,
+                            border: "1px solid var(--border-subtle, rgba(255,255,255,0.12))",
+                            background: "rgba(255,255,255,0.05)",
+                            color: "inherit",
+                            fontSize: 12.5,
+                            outline: "none",
+                          }}
+                        />
+                      </div>
+
+                      <div className="pet-control-group">
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                          <span className="pet-control-label">
+                            {t("appearance.pet.happiness")}: %{petHappiness}
+                          </span>
+                          <span style={{ fontSize: 11, fontWeight: 600, opacity: 0.85 }}>
+                            {t(`appearance.pet.mood.${petMoodTier(petHappiness)}`)} · {t(`appearance.pet.bondTier.${petBondTier(petFriendship.loves)}`)}
+                          </span>
+                        </div>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                          <div
+                            style={{
+                              flex: 1,
+                              minWidth: 110,
+                              maxWidth: 160,
+                              height: 6,
+                              borderRadius: 999,
+                              background: "rgba(255,255,255,0.1)",
+                              overflow: "hidden",
+                            }}
+                          >
+                            <div
+                              style={{
+                                width: `${petHappiness}%`,
+                                height: "100%",
+                                borderRadius: 999,
+                                background: petHappiness >= 80
+                                  ? "linear-gradient(90deg, #ff5d8f, #ffd166)"
+                                  : petHappiness >= 45
+                                  ? "linear-gradient(90deg, #ff6b9d, #ffb3c6)"
+                                  : "linear-gradient(90deg, #8b9bb4, #b8c4d8)",
+                                transition: "width 0.25s ease",
+                              }}
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            className="pet-pill active"
+                            onClick={() => {
+                              const nextH = addHappiness(6);
+                              const nextF = recordPetLove();
+                              setPetHappiness(nextH);
+                              setPetFriendship(nextF);
+                              broadcastPetState(nextH, nextF);
+                              void emit(PET_TREAT_EVENT, true).catch(() => {});
+                            }}
+                          >
+                            {t("appearance.pet.treat")}
+                          </button>
+                          <button
+                            type="button"
+                            className="pet-pill"
+                            onClick={() => {
+                              const nextH = addHappiness(4);
+                              const nextF = recordPetLove();
+                              setPetHappiness(nextH);
+                              setPetFriendship(nextF);
+                              broadcastPetState(nextH, nextF);
+                              void emit(PET_PLAY_EVENT, true).catch(() => {});
+                            }}
+                          >
+                            {t("appearance.pet.play")}
+                          </button>
+                          <button
+                            type="button"
+                            className="pet-pill"
+                            onClick={() => {
+                              void emit("kiro-pet-sleep-now", true);
+                            }}
+                          >
+                            {t("appearance.pet.nap")}
+                          </button>
+                        </div>
+                        <span style={{ fontSize: 11, opacity: 0.65, marginTop: 4 }}>
+                          {t("appearance.pet.bond", { days: petFriendship.days, loves: petFriendship.loves })}
+                        </span>
+                      </div>
+
+                      <div className="pet-control-group" style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                        <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                          <span className="pet-control-label">{t("appearance.pet.perch")}</span>
+                          <span style={{ fontSize: 11, opacity: 0.65 }}>{t("appearance.pet.perchDesc")}</span>
+                        </div>
+                        <label className="toggle-switch">
+                          <input
+                            type="checkbox"
+                            checked={petPerch}
+                            onChange={(e) => {
+                              const next = e.target.checked;
+                              setPetPerch(next);
+                              savePetSetting(PET_PERCH_SETTING, String(next));
+                            }}
+                          />
+                          <span className="slider"></span>
+                        </label>
                       </div>
                     </div>
                   )}

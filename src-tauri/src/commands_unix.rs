@@ -71,7 +71,7 @@ fn active_wifi_ssid() -> Option<String> {
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
-pub fn set_window_keyboard_focus(window: Window, enabled: bool) {
+pub fn set_window_keyboard_focus(window: Window, enabled: bool, _restore_previous: Option<bool>) {
     if let Ok(mut label) = crate::state::KEYBOARD_FOCUS_LABEL.lock() {
         if enabled {
             *label = Some(window.label().to_string());

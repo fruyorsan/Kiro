@@ -342,7 +342,7 @@ body {
   align-items: center;
   justify-content: center;
   gap: 12px;
-  padding: 8px 8px;
+  padding: 8px 10px;
   border-radius: 18px 18px 0 0;
   background: var(--kiro-bg, rgba(0, 0, 0, 0.8));
   border: none;
@@ -358,7 +358,7 @@ body {
 }
 
 .dock.dock-impacted {
-  padding: 8px 14px;
+  padding: 8px 10px;
 }
 
 /* Icons must never paint outside the pill. The dock is a compact pill whose

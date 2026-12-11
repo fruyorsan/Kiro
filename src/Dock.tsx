@@ -468,6 +468,30 @@ const Dock = memo(function Dock() {
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
   const pinnedItemsRef = useRef<AppInfo[]>([]);
   const handleAppClickRef = useRef<(app: AppInfo) => void>(() => {});
+  const initialDataReadyRef = useRef<{ done: boolean; resolvers: Array<() => void> }>({ done: false, resolvers: [] });
+  const initialPinnedLoadedRef = useRef(false);
+  const initialActiveLoadedRef = useRef(false);
+  const markInitialDataPart = (part: "pinned" | "active") => {
+    if (part === "pinned") initialPinnedLoadedRef.current = true;
+    if (part === "active") initialActiveLoadedRef.current = true;
+    if (initialPinnedLoadedRef.current && initialActiveLoadedRef.current && !initialDataReadyRef.current.done) {
+      initialDataReadyRef.current.done = true;
+      initialDataReadyRef.current.resolvers.splice(0).forEach((fn) => fn());
+    }
+  };
+  const waitInitialData = (maxWaitMs = 450) =>
+    initialDataReadyRef.current.done
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => {
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            resolve();
+          };
+          initialDataReadyRef.current.resolvers.push(finish);
+          window.setTimeout(finish, maxWaitMs);
+        });
 
   useEffect(() => {
     const onResize = () => setViewportWidth(window.innerWidth);
@@ -524,32 +548,70 @@ const Dock = memo(function Dock() {
 
   useEffect(() => {
     let cleared = false;
+    let disposed = false;
+    let started = false;
     const startupTimers: ReturnType<typeof setTimeout>[] = [];
+    let unlistenPositioned: (() => void) | undefined;
+
+    const triggerStartup = () => {
+      if (started || disposed) return;
+      started = true;
+      cleared = true;
+      clearInterval(interval);
+      setStartupAnimating(true);
+      setIsReady(true);
+      const t0 = performance.now();
+      startupTimers.push(
+        setTimeout(() => setIsImpacted(true), 240),
+        setTimeout(() => {
+          waitInitialData(380).then(() => {
+            if (disposed) return;
+            const elapsed = performance.now() - t0;
+            const remain = Math.max(0, 320 - elapsed);
+            startupTimers.push(
+              setTimeout(() => {
+                if (disposed) return;
+                setIsExpanded(true);
+                startupTimers.push(
+                  setTimeout(() => {
+                    if (!disposed) setStartupAnimating(false);
+                  }, 950)
+                );
+              }, remain)
+            );
+          });
+        }, 0),
+      );
+    };
 
     const checkVisibility = async (): Promise<boolean> => {
       try {
         const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
         const visible = await getCurrentWebviewWindow().isVisible();
-        if (visible) {
-          setStartupAnimating(true);
-          setIsReady(true);
-          startupTimers.push(
-            setTimeout(() => setIsImpacted(true), 280),
-            setTimeout(() => setIsExpanded(true), 350),
-            setTimeout(() => setStartupAnimating(false), 1500),
-          );
+        if (visible && !disposed) {
+          triggerStartup();
           return true;
         }
       } catch {}
       return false;
     };
 
+    getCurrentWebviewWindow()
+      .listen<boolean>("dock-positioned", () => {
+        triggerStartup();
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlistenPositioned = fn;
+      })
+      .catch(() => {});
+
     // Poll until visible. There is no hard cap because the dock can be turned
     // on later, but the cadence backs off hard: one IPC check every 5s after
     // the first few seconds instead of an uncapped 1s wakeup for the session.
     let attempts = 0;
     const interval = setVisibleInterval(async () => {
-      if (cleared) return;
+      if (cleared || disposed) return;
       attempts++;
       if (attempts > 25 && attempts % 25 !== 0) return;
       if (await checkVisibility()) {
@@ -562,7 +624,9 @@ const Dock = memo(function Dock() {
     checkVisibility().then(ok => { if (ok) { clearInterval(interval); cleared = true; } });
 
     return () => {
+      disposed = true;
       clearInterval(interval);
+      unlistenPositioned?.();
       startupTimers.forEach(clearTimeout);
       cleared = true;
     };
@@ -574,10 +638,6 @@ const Dock = memo(function Dock() {
       if (dockRef.current) {
         const rect = dockRef.current.getBoundingClientRect();
         const hasPreview = !!previewData;
-        // A built snowman stands above the bar. The window ignores the cursor
-        // outside the reported rect, so without this it could not be clicked
-        // anywhere but its very bottom. `offsetHeight` is the snowman's own
-        // local height, so a scaled dock does not inflate it.
         const snowmen = Array.from(
           dockRef.current.querySelectorAll<HTMLElement>('.season-snowman[data-live="1"], .season-crab[data-live="1"]')
         );
@@ -603,21 +663,26 @@ const Dock = memo(function Dock() {
     const observer = new ResizeObserver(updateRect);
     if (dockRef.current) observer.observe(dockRef.current);
 
-    // The pill slides during the reveal/hide animation, which ResizeObserver
-    // cannot see (it only reports size). Poll often enough that the backend's
-    // click-through hit box follows the motion; at 500 ms the cursor could sit
-    // on the visible pill but outside the last reported rect, so the click went
-    // through to the desktop. The invoke only fires when the rect actually
-    // changes, so this is cheap.
-    const poll = setRegionInterval(updateRect, 120);
+    // Track slide animations with a bounded 600ms window on transition instead
+    // of waking at 8.3 Hz forever while the dock is completely idle.
+    let transitionTimer: ReturnType<typeof setInterval> | undefined;
+    let ticks = 0;
+    transitionTimer = setRegionInterval(() => {
+      updateRect();
+      ticks += 1;
+      if (ticks >= 5 && transitionTimer !== undefined) {
+        clearInterval(transitionTimer);
+        transitionTimer = undefined;
+      }
+    }, 120);
 
     return () => {
       window.removeEventListener('resize', updateRect);
       window.removeEventListener('kiro-snowman-change', updateRect);
       observer.disconnect();
-      clearInterval(poll);
+      if (transitionTimer !== undefined) clearInterval(transitionTimer);
     };
-  }, [isHidden, previewData, scale]);
+  }, [isHidden, previewData, scale, isAdaptive, pinnedApps.length, activeApps.length]);
 
   const refreshDockMode = () => {
     invoke<string>('get_dock_mode_for_window').then(setDockMode).catch(() => {});
@@ -695,6 +760,7 @@ const Dock = memo(function Dock() {
 
       const pinned = await invoke<AppInfo[]>('load_pinned_apps');
       setPinnedApps(pinned.map(a => ({ ...a, is_pinned: true })));
+      markInitialDataPart("pinned");
       pinned.forEach(app => fetchIcon(app.path));
 
 
@@ -806,6 +872,7 @@ const Dock = memo(function Dock() {
       });
 
       running.forEach(app => fetchIcon(app.path, app.name, app.hwnd));
+      markInitialDataPart("active");
     };
 
     poll();
@@ -841,24 +908,57 @@ const Dock = memo(function Dock() {
     };
   }, []);
 
+  const iconFlushRafRef = useRef<number>(0);
+  const iconRetryTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const dockAliveRef = useRef(true);
+
+  useEffect(() => {
+    dockAliveRef.current = true;
+    const retryTimers = iconRetryTimersRef.current;
+    return () => {
+      dockAliveRef.current = false;
+      if (iconFlushRafRef.current) cancelAnimationFrame(iconFlushRafRef.current);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      for (const timer of retryTimers) clearTimeout(timer);
+      retryTimers.clear();
+    };
+  }, []);
+
+  const scheduleIconsTick = () => {
+    if (iconFlushRafRef.current) return;
+    iconFlushRafRef.current = requestAnimationFrame(() => {
+      iconFlushRafRef.current = 0;
+      if (dockAliveRef.current) setIconsTick(t => t + 1);
+    });
+  };
+
   const fetchIcon = async (path: string, name?: string, hwnd?: number, retryCount = 0) => {
     const isHost = isBrowserHost(path);
     const cacheKey = isHost && name ? `${path}:${name.toLowerCase()}` : (hwnd ? `${path}-${hwnd}` : path);
-    
-    if (iconsRef.current[cacheKey]) return;
+
+    if (iconsRef.current[cacheKey] || !dockAliveRef.current) return;
     try {
       const icon = await invoke<string | null>('get_app_icon', { path, name: name || null, hwnd: hwnd || null });
+      if (!dockAliveRef.current) return;
       if (icon) {
         iconsRef.current[cacheKey] = icon;
         if (!isHost) iconsRef.current[path] = icon;
-        setIconsTick(t => t + 1);
+        scheduleIconsTick();
       } else if (retryCount < 3 && !hwnd) {
-        setTimeout(() => fetchIcon(path, name, undefined, retryCount + 1), 3000 * (retryCount + 1));
+        const timer = setTimeout(() => {
+          iconRetryTimersRef.current.delete(timer);
+          if (dockAliveRef.current) void fetchIcon(path, name, undefined, retryCount + 1);
+        }, 3000 * (retryCount + 1));
+        iconRetryTimersRef.current.add(timer);
       }
     } catch (e) {
       console.error(`Failed to fetch icon for ${path}:`, e);
-      if (retryCount < 3 && !hwnd) {
-        setTimeout(() => fetchIcon(path, name, undefined, retryCount + 1), 3000 * (retryCount + 1));
+      if (retryCount < 3 && !hwnd && dockAliveRef.current) {
+        const timer = setTimeout(() => {
+          iconRetryTimersRef.current.delete(timer);
+          if (dockAliveRef.current) void fetchIcon(path, name, undefined, retryCount + 1);
+        }, 3000 * (retryCount + 1));
+        iconRetryTimersRef.current.add(timer);
       }
     }
   };
@@ -1069,6 +1169,8 @@ const Dock = memo(function Dock() {
   }, [contextMenu, contextMenuHeight, contextMenuWidth]);
 
   const menuStateRef = useRef<{ open: boolean; rect: { x: number; y: number; width: number; height: number } | null }>({ open: false, rect: null });
+  const lastMenuSentKeyRef = useRef<string>("false:");
+  const anyMenuOpen = Boolean(contextMenu || showAddPopup || showSearch);
 
   useEffect(() => {
     let open = false;
@@ -1085,18 +1187,14 @@ const Dock = memo(function Dock() {
       open = true;
     } else if (showAddPopup && popupRef.current) {
       const r = popupRef.current.getBoundingClientRect();
-      rect = { 
-        x: Math.round(r.x), 
-        y: Math.round(r.y), 
-        width: Math.round(r.width), 
-        height: Math.round(r.height) 
+      rect = {
+        x: Math.round(r.x),
+        y: Math.round(r.y),
+        width: Math.round(r.width),
+        height: Math.round(r.height)
       };
       open = true;
     } else if (showSearch && searchRef.current) {
-      // Without this the launcher is rendered over a click-through area: the
-      // native mouse hook only makes the dock bar and this rect interactive, so
-      // clicks inside the panel used to fall through to the window behind it and
-      // the panel could not be closed (nor could a result be picked).
       const r = searchRef.current.getBoundingClientRect();
       rect = {
         x: Math.round(r.x),
@@ -1108,22 +1206,23 @@ const Dock = memo(function Dock() {
     }
 
     menuStateRef.current = { open, rect };
-    invoke('set_menu_open', { open, rect }).catch(() => {});
+    const key = rect ? `${open}:${rect.x},${rect.y},${rect.width},${rect.height}` : `${open}:`;
+    if (key === lastMenuSentKeyRef.current) return;
+    lastMenuSentKeyRef.current = key;
+    invoke('set_menu_open', { open, rect }).catch(() => { lastMenuSentKeyRef.current = ""; });
 
   }, [contextMenu, showAddPopup, showSearch, pinnedApps, activeApps, scale]);
 
-  // The native side drops a stale "menu open" flag when it stops hearing from
-  // this window (a reload or a dead renderer never sends the close, and while
-  // the flag is set the dock window stops being click-through over its whole
-  // rectangle). Confirm it while a menu is really on screen.
+  // Confirm menu rect every 4s ONLY while a menu/popup/search panel is open.
   useEffect(() => {
+    if (!anyMenuOpen) return;
     const id = setInterval(() => {
       if (menuStateRef.current.open) {
         invoke('set_menu_open', menuStateRef.current).catch(() => {});
       }
     }, 4000);
     return () => clearInterval(id);
-  }, []);
+  }, [anyMenuOpen]);
 
   const menuWidth = contextMenuWidth || 160 * scale;
   const menuLeft = contextMenu
@@ -1364,6 +1463,20 @@ const Dock = memo(function Dock() {
   }, [isDragging]);
 
   useEffect(() => {
+    if (!isDragging) return;
+    const resetDrag = () => {
+      setIsDragging(false);
+      setPressedApp(null);
+    };
+    window.addEventListener('blur', resetDrag);
+    window.addEventListener('pointerup', resetDrag);
+    return () => {
+      window.removeEventListener('blur', resetDrag);
+      window.removeEventListener('pointerup', resetDrag);
+    };
+  }, [isDragging]);
+
+  useEffect(() => {
     let blurTimer = 0;
     const handleBlur = () => {
       window.clearTimeout(blurTimer);
@@ -1377,8 +1490,8 @@ const Dock = memo(function Dock() {
         closeMenu();
         closePopup();
         setShowSearch(false);
-        // Never leave the keyboard borrowed by an always-on-top surface.
-        invoke('set_window_keyboard_focus', { enabled: false }).catch(() => {});
+        // Never leave the keyboard borrowed by an always-on-top surface on blur/Alt-Tab.
+        invoke('set_window_keyboard_focus', { enabled: false, restorePrevious: false }).catch(() => {});
       }, 350);
     };
     const handleFocus = () => window.clearTimeout(blurTimer);
@@ -1569,7 +1682,6 @@ const Dock = memo(function Dock() {
       <div style={{ width: '100%', height: '100%', display: 'flex', justifyContent: 'center', alignItems: 'flex-end' }}>
         <motion.div
           ref={dockRef}
-          layout
           className={`dock ${isExpanded && !isHidden ? 'dock-expanded' : ''} ${isImpacted && !isExpanded && !isHidden ? 'dock-impacted' : ''} ${dockIconOnly ? 'dock-icon-only' : ''} ${isAdaptive ? 'dock-adaptive' : ''} ${isAdaptive && !notchAtBottom ? 'has-clock' : ''} ${isAdaptive && notchAtBottom ? 'notch-bottom' : ''} ${previewData ? 'has-preview' : ''}`}
           onMouseEnter={() => setIsDockHovered(true)}
           onMouseLeave={() => { setIsDockHovered(false); setHoveredApp(null); setPressedApp(null); }}
@@ -1590,7 +1702,6 @@ const Dock = memo(function Dock() {
           // Critically damped so the dock grows and settles without wobbling
           width: DOCK_SPRING,
           height: DOCK_SPRING,
-          layout: isDragging ? { duration: 0 } : { type: "spring", stiffness: 300, damping: 35 },
           borderTopLeftRadius: DOCK_SPRING,
           borderTopRightRadius: DOCK_SPRING,
           borderBottomLeftRadius: DOCK_SPRING,
@@ -1610,7 +1721,7 @@ const Dock = memo(function Dock() {
         <SeasonLayer
           density={12}
           pile={14}
-          paused={isHidden}
+          paused={isHidden || !isExpanded}
           openBottom
           revision={dockItems.length}
           radius={(isImpacted || isExpanded) && !isHidden ? 18 : 17}
@@ -1620,9 +1731,9 @@ const Dock = memo(function Dock() {
             <motion.div
               key="dock-content"
               initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
+              animate={{ opacity: isHidden ? 0 : 1 }}
               exit={{ opacity: 0 }}
-              transition={{ duration: 0.15 }}
+              transition={{ duration: isHidden ? 0.11 : 0.16 }}
               className="dock-reorder-container"
             >
               {startItem && (
@@ -2368,7 +2479,7 @@ function AddAppPopup({
       .catch(() => {})
       .finally(() => inputRef.current?.focus());
     return () => {
-      invoke('set_window_keyboard_focus', { enabled: false }).catch(() => {});
+      invoke('set_window_keyboard_focus', { enabled: false, restorePrevious: false }).catch(() => {});
     };
   }, []);
 

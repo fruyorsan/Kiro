@@ -1,5 +1,5 @@
 :root {
-  --np-bg: rgba(10, 10, 15, 0.75);
+  --np-bg: rgba(14, 14, 20, 0.94);
   --np-bar: rgba(255, 255, 255, 0.02);
   --np-line: rgba(255, 255, 255, 0.08);
   --np-text: var(--kiro-text, #f5f5f5);
@@ -9,7 +9,7 @@
 }
 
 .light-mode {
-  --np-bg: rgba(246, 246, 248, 0.72);
+  --np-bg: rgba(246, 246, 248, 0.94);
   --np-bar: rgba(0, 0, 0, 0.02);
   --np-line: rgba(0, 0, 0, 0.1);
   --np-hover: rgba(0, 0, 0, 0.06);
@@ -84,18 +84,21 @@ button {
   padding: 0 14px;
   background: var(--np-bar);
   border-bottom: 1px solid var(--np-line);
+  -webkit-app-region: drag;
 }
 
 .np-title-text {
   font-size: 12px;
   font-weight: 600;
   opacity: 0.7;
+  pointer-events: none;
 }
 
 .np-status {
   flex: 1;
   font-size: 11px;
   color: var(--np-muted);
+  pointer-events: none;
 }
 
 .np-body {

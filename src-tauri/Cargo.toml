@@ -1,6 +1,6 @@
 [package]
 name = "kiro"
-version = "1.10.19"
+version = "1.10.20"
 description = ""
 authors = ["fruyorsan"]
 edition = "2021"
@@ -32,7 +32,7 @@ base64 = "0.22"
 tauri-plugin-autostart = "2.5.1"
 tauri-plugin-updater = "2"
 tokio = { version = "1", features = ["time", "sync"] }
-image = "0.25"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "ico", "bmp"] }
 tauri-plugin-drag = "2.1.1"
 tauri-plugin-dialog = "2"
 rustfft = "6"
@@ -132,7 +132,6 @@ x11-dl = "2"
 # a user's machine at install time. Already in the tree through
 # tauri-plugin-updater, so this adds no new code to the release binary.
 minisign-verify = "0.2"
-base64 = "0.22"
 
 [profile.release]
 strip = true
@@ -141,6 +140,6 @@ strip = true
 # was most of the deploy time).
 lto = "thin"
 codegen-units = 16
-opt-level = "s"
+opt-level = 3
 panic = "abort"
 

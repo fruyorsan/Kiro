@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useSettingsSync } from "./hooks/useSettingsSync";
 import { areLicensesLoaded, entitlementHasTheme, getEntitlements, useEntitlements } from "./store/entitlements";
+import { arePacksLoaded, hasLoadedPack } from "./packs/packStore";
 import { PREMIUM_THEMES } from "./store/catalog";
+import { SETTINGS_HYDRATED_EVENT } from "./storage";
 
 /**
  * Seasonal decoration for the notch and the dock.
@@ -27,12 +29,16 @@ export type SeasonEffect =
   | "helios"
   | "wave"
   | "minecraft"
-  | "rdr";
+  | "rdr"
+  | "aurora"
+  | "christmas"
+  | "arcane";
 
 export const SEASON_SETTING = "kiro-season-theme";
 
 export const SEASON_EFFECTS: SeasonEffect[] = [
   "snow",
+  "aurora",
   "rain",
   "leaves",
   "blossom",
@@ -46,6 +52,8 @@ export const SEASON_EFFECTS: SeasonEffect[] = [
   "wave",
   "minecraft",
   "rdr",
+  "christmas",
+  "arcane",
 ];
 
 /** Themes that grow the ivy-style vine on the perimeter. */
@@ -54,7 +62,8 @@ export function isVineSeason(season: string | null | undefined): boolean {
     season === "marble" || season === "venom" || season === "gilded" ||
     season === "tentacle" || season === "bordeaux" ||
     season === "eclipse" || season === "helios" || season === "wave" ||
-    season === "minecraft" || season === "rdr";
+    season === "minecraft" || season === "rdr" ||
+    season === "aurora" || season === "christmas" || season === "arcane";
 }
 
 /** The calendar pick, for `auto`. Northern hemisphere, month-based. */
@@ -77,7 +86,10 @@ export function resolveSeason(raw: string | null | undefined, now = new Date()):
   if (value === "marble" || value === "venom" || value === "gilded") return value;
   if (value === "tentacle" || value === "octopus" || value === "octo") return "tentacle";
   if (value === "bordeaux" || value === "wine" || value === "noir") return "bordeaux";
-  if (value === "eclipse" || value === "helios" || value === "wave" || value === "minecraft" || value === "rdr") return value;
+  if (value === "eclipse" || value === "helios" || value === "wave" || value === "minecraft" || value === "rdr" || value === "aurora" || value === "christmas") return value;
+  // The wizarding theme ships under a few names so old settings and shortcuts
+  // keep resolving to it.
+  if (value === "arcane" || value === "hogwarts" || value === "wizard" || value === "wizarding") return "arcane";
   // Legacy names from the first release of the effect.
   if (value === "winter") return "snow";
   if (value === "spring") return "blossom";
@@ -121,9 +133,15 @@ export interface SeasonPreview {
  * the same preview), which means it can be edited by hand; capping from
  * `startedAt` here means such an edit cannot turn it into free access.
  */
-function previewEnd(until: number, startedAt: number | undefined, capMs: number): number {
-  if (typeof startedAt !== "number" || !Number.isFinite(startedAt)) return until;
-  return Math.min(until, startedAt + capMs);
+function previewEnd(
+  until: number,
+  startedAt: number | undefined,
+  capMs: number,
+  now: number
+): number {
+  if (typeof startedAt !== "number" || !Number.isFinite(startedAt)) return 0;
+  if (startedAt > now + 5_000) return 0;
+  return Math.min(until, startedAt + capMs, now + capMs);
 }
 
 export function readSeasonPreview(now = Date.now()): SeasonPreview | null {
@@ -133,7 +151,7 @@ export function readSeasonPreview(now = Date.now()): SeasonPreview | null {
     const parsed = JSON.parse(raw) as Partial<SeasonPreview> | null;
     if (!parsed || typeof parsed.theme !== "string") return null;
     if (typeof parsed.until !== "number") return null;
-    const until = previewEnd(parsed.until, parsed.startedAt, SEASON_PREVIEW_MAX_MS);
+    const until = previewEnd(parsed.until, parsed.startedAt, SEASON_PREVIEW_MAX_MS, now);
     if (now >= until) return null;
     return { theme: parsed.theme as SeasonEffect, until, startedAt: parsed.startedAt };
   } catch {
@@ -192,7 +210,7 @@ export function readPetPreview(now = Date.now()): PetPreview | null {
       localStorage.removeItem(PET_PREVIEW_SETTING);
       return null;
     }
-    const until = previewEnd(parsed.until, parsed.startedAt, SEASON_PREVIEW_MAX_MS);
+    const until = previewEnd(parsed.until, parsed.startedAt, SEASON_PREVIEW_MAX_MS, now);
     if (now >= until) {
       localStorage.removeItem(PET_PREVIEW_SETTING);
       return null;
@@ -232,9 +250,9 @@ export function startLaunchPreview(attempt = 0) {
   } catch {
     return;
   }
-  // The keychain load is async; without it an owner looks unlicensed and would
-  // be shown the shop's own goods. Give it a couple of short retries.
-  if (!areLicensesLoaded() && attempt < 4) {
+  // The keychain and pack loads are async; without waiting an owner can look
+  // unlicensed or installed packs can look missing on a cold boot.
+  if ((!areLicensesLoaded() || !arePacksLoaded()) && attempt < 6) {
     window.setTimeout(() => startLaunchPreview(attempt + 1), 1500);
     return;
   }
@@ -245,7 +263,9 @@ export function startLaunchPreview(attempt = 0) {
   }
   const entitlements = getEntitlements();
   if (entitlements.allAccess) return;
-  const pool = PREMIUM_THEMES.filter((theme) => !entitlementHasTheme(entitlements, theme));
+  const pool = PREMIUM_THEMES.filter(
+    (theme) => !entitlementHasTheme(entitlements, theme) && hasLoadedPack(theme)
+  );
   if (pool.length === 0) return;
   const at = new Date();
   // Rotate with the date so consecutive launches do not repeat the same theme.
@@ -312,11 +332,20 @@ export function useSeason(): SeasonEffect | null {
     // A preview started in this same window: `storage` does not fire for a
     // document's own writes, so it announces itself.
     const onPreview = () => setPreviewRaw(localStorage.getItem(SEASON_PREVIEW_SETTING));
+    // The first `load_settings` snapshot lands after this hook mounted; without
+    // this the window keeps the value it read before the snapshot (usually
+    // "auto") until some unrelated settings event arrives.
+    const onHydrated = () => {
+      setRaw(localStorage.getItem(SEASON_SETTING));
+      setPreviewRaw(localStorage.getItem(SEASON_PREVIEW_SETTING));
+    };
     window.addEventListener("storage", onStorage);
     window.addEventListener("kiro-season-preview", onPreview);
+    window.addEventListener(SETTINGS_HYDRATED_EVENT, onHydrated);
     return () => {
       window.removeEventListener("storage", onStorage);
       window.removeEventListener("kiro-season-preview", onPreview);
+      window.removeEventListener(SETTINGS_HYDRATED_EVENT, onHydrated);
     };
   }, []);
 
@@ -360,6 +389,8 @@ export const PET_ACCESSORY_SETTING = "kiro-pet-accessory";
 export const PET_SCALE_SETTING = "kiro-pet-scale";
 /** Sit on the top edge of the window you are working in. */
 export const PET_PERCH_SETTING = "kiro-pet-perch";
+/** User-chosen companion name shown on hover or when petted. */
+export const PET_NAME_SETTING = "kiro-pet-name";
 /** Spreading ice crystals and frost mist on the snow theme. */
 export const FROST_SPREAD_SETTING = "kiro-frost-spread";
 
@@ -391,7 +422,7 @@ export type PetSpeciesOverride =
   | "octopus"
   | "owl"
   | "bee";
-export type PetAccessory = "none" | "crown" | "glasses" | "scarf" | "halo";
+export type PetAccessory = "auto" | "none" | "crown" | "glasses" | "scarf" | "halo";
 export type PetScalePreset = "small" | "normal";
 
 export interface PetSettings {
@@ -401,6 +432,7 @@ export interface PetSettings {
   accessory: PetAccessory;
   scale: PetScalePreset;
   perch: boolean;
+  name: string;
 }
 
 export const PET_SPECIES_TO_SEASON: Record<Exclude<PetSpeciesOverride, "auto">, SeasonEffect> = {
@@ -422,6 +454,7 @@ export function usePetSettings(): PetSettings {
   const [accessoryRaw, setAccessoryRaw] = useState<string | null>(() => localStorage.getItem(PET_ACCESSORY_SETTING));
   const [scaleRaw, setScaleRaw] = useState<string | null>(() => localStorage.getItem(PET_SCALE_SETTING));
   const [perchRaw, setPerchRaw] = useState<string | null>(() => localStorage.getItem(PET_PERCH_SETTING));
+  const [nameRaw, setNameRaw] = useState<string | null>(() => localStorage.getItem(PET_NAME_SETTING));
 
   useEffect(() => {
     const onStorage = () => {
@@ -431,6 +464,7 @@ export function usePetSettings(): PetSettings {
       setAccessoryRaw(localStorage.getItem(PET_ACCESSORY_SETTING));
       setScaleRaw(localStorage.getItem(PET_SCALE_SETTING));
       setPerchRaw(localStorage.getItem(PET_PERCH_SETTING));
+      setNameRaw(localStorage.getItem(PET_NAME_SETTING));
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
@@ -443,6 +477,7 @@ export function usePetSettings(): PetSettings {
     [PET_ACCESSORY_SETTING]: (v) => setAccessoryRaw(String(v)),
     [PET_SCALE_SETTING]: (v) => setScaleRaw(String(v)),
     [PET_PERCH_SETTING]: (v) => setPerchRaw(String(v)),
+    [PET_NAME_SETTING]: (v) => setNameRaw(String(v)),
   });
 
   return useMemo(() => {
@@ -454,16 +489,16 @@ export function usePetSettings(): PetSettings {
         ? (speciesRaw as PetSpeciesOverride)
         : "auto";
     const accessory: PetAccessory =
-      accessoryRaw === "crown" || accessoryRaw === "glasses" || accessoryRaw === "scarf" || accessoryRaw === "halo"
+      accessoryRaw === "crown" ||
+      accessoryRaw === "glasses" ||
+      accessoryRaw === "scarf" ||
+      accessoryRaw === "halo"
         ? accessoryRaw
         : "none";
     const scale: PetScalePreset =
       scaleRaw === "normal" ? "normal" : "small";
-    // Perching is opt-in. The watcher moves the pet onto the title bar of
-    // whatever window is in front, which is delightful once you have asked for
-    // it and startling when a pet appears out of nowhere on a window that has
-    // nothing to do with Kiro.
-    const perch = perchRaw === "true";
-    return { enabled, surface, species, accessory, scale, perch };
-  }, [enabledRaw, surfaceRaw, speciesRaw, accessoryRaw, scaleRaw, perchRaw]);
+    const perch = perchRaw !== "false";
+    const name = (nameRaw ?? "").trim().slice(0, 24);
+    return { enabled, surface, species, accessory, scale, perch, name };
+  }, [enabledRaw, surfaceRaw, speciesRaw, accessoryRaw, scaleRaw, perchRaw, nameRaw]);
 }

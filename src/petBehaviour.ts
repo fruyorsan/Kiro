@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { emit } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import type { SeasonEffect } from "./season";
 
@@ -42,10 +43,11 @@ export function usePetAmbient(enabled: boolean): PetAmbient {
     let timer = 0;
 
     const read = () => {
+      if (document.hidden || document.documentElement.classList.contains("perf-lite")) return;
       invoke<PetAmbient>("get_pet_ambient")
         .then((next) => {
           if (!alive.current || !next) return;
-          setAmbient({
+          const mapped: PetAmbient = {
             cpu: Number(next.cpu) || 0,
             ram: Number(next.ram) || 0,
             battery:
@@ -54,7 +56,18 @@ export function usePetAmbient(enabled: boolean): PetAmbient {
             idleSecs: Number(next.idleSecs) || 0,
             game: !!next.game,
             fullscreen: !!next.fullscreen,
-          });
+          };
+          setAmbient((prev) =>
+            prev.cpu === mapped.cpu &&
+            prev.ram === mapped.ram &&
+            prev.battery === mapped.battery &&
+            prev.charging === mapped.charging &&
+            prev.idleSecs === mapped.idleSecs &&
+            prev.game === mapped.game &&
+            prev.fullscreen === mapped.fullscreen
+              ? prev
+              : mapped
+          );
         })
         .catch(() => {
           /* no host: leave the calm defaults in place */
@@ -79,6 +92,34 @@ export function usePetAmbient(enabled: boolean): PetAmbient {
 export const HAPPINESS_SETTING = "kiro-pet-happiness";
 const HAPPINESS_AT_SETTING = "kiro-pet-happiness-at";
 
+export const PET_HAPPINESS_EVENT = "kiro-pet-happiness-sync";
+export const PET_TREAT_EVENT = "kiro-pet-treat";
+export const PET_PLAY_EVENT = "kiro-pet-play";
+
+export interface PetSyncPayload {
+  happiness: number;
+  loves: number;
+  days: number;
+  updatedAt: number;
+}
+
+export type PetMoodTier = "ecstatic" | "happy" | "calm" | "shy";
+export type PetBondTier = "new" | "friend" | "bestie" | "soulmate";
+
+export function petMoodTier(happiness: number): PetMoodTier {
+  if (happiness >= 90) return "ecstatic";
+  if (happiness >= 70) return "happy";
+  if (happiness >= 45) return "calm";
+  return "shy";
+}
+
+export function petBondTier(loves: number): PetBondTier {
+  if (loves >= 80) return "soulmate";
+  if (loves >= 30) return "bestie";
+  if (loves >= 10) return "friend";
+  return "new";
+}
+
 /**
  * The pet's mood, 0-100. It is deliberately forgiving: petting is the only way
  * up, and time the only way down, with a floor so a week away never comes back
@@ -88,9 +129,10 @@ const HAPPINESS_AT_SETTING = "kiro-pet-happiness-at";
 function decayedHappiness(value: number, since: number, now: number): number {
   if (!since) return value;
   const hours = Math.max(0, now - since) / 3_600_000;
-  // About half a point an hour: a day away costs a little, a week costs a lot
-  // but never below the content floor.
-  return Math.max(45, Math.min(100, value - hours * 0.6));
+  // About 2.5 points an hour, with a floor of 20 so it can visibly drop during a
+  // normal day instead of looking frozen, but a long trip never leaves a
+  // miserable animal. The pet still recovers with a couple of pets.
+  return Math.max(20, Math.min(100, value - hours * 2.5));
 }
 
 export function readHappiness(now = Date.now()): number {
@@ -157,5 +199,72 @@ export function seasonalAccessory(season: SeasonEffect | null): PetDress {
       return "scarf";
     default:
       return "none";
+  }
+}
+
+/* ── friendship memory (zero-stress bond) ───────────────────────────────── */
+
+const FIRST_SEEN_KEY = "kiro-pet-first-day";
+const LOVE_COUNT_KEY = "kiro-pet-loves";
+
+export interface PetFriendship {
+  days: number;
+  loves: number;
+}
+
+export function readFriendship(now = Date.now()): PetFriendship {
+  try {
+    let first = Number(localStorage.getItem(FIRST_SEEN_KEY));
+    if (!Number.isFinite(first) || first <= 0) {
+      first = now;
+      localStorage.setItem(FIRST_SEEN_KEY, String(first));
+    }
+    const loves = Math.max(0, Math.floor(Number(localStorage.getItem(LOVE_COUNT_KEY)) || 0));
+    const days = Math.max(1, Math.floor((now - first) / 86_400_000) + 1);
+    return { days, loves };
+  } catch {
+    return { days: 1, loves: 0 };
+  }
+}
+
+export function recordPetLove(now = Date.now()): PetFriendship {
+  const cur = readFriendship(now);
+  const loves = cur.loves + 1;
+  try {
+    localStorage.setItem(LOVE_COUNT_KEY, String(loves));
+  } catch {
+    /* storage is best effort */
+  }
+  return { days: cur.days, loves };
+}
+
+/** Broadcasts updated happiness & love count across WebView2 windows (Dock/Notch/Settings). */
+export function broadcastPetState(happiness: number, friendship: PetFriendship, now = Date.now()): void {
+  const payload: PetSyncPayload = {
+    happiness,
+    loves: friendship.loves,
+    days: friendship.days,
+    updatedAt: now,
+  };
+  try {
+    void emit(PET_HAPPINESS_EVENT, payload).catch(() => {});
+  } catch {
+    /* non-Tauri browser preview harness */
+  }
+}
+
+/** Mirrors a sync event into this window's localStorage without re-broadcasting. */
+export function syncPetStateFromPayload(payload: Partial<PetSyncPayload> | null | undefined): void {
+  if (!payload) return;
+  try {
+    if (typeof payload.happiness === "number" && Number.isFinite(payload.happiness)) {
+      localStorage.setItem(HAPPINESS_SETTING, String(Math.max(0, Math.min(100, Math.round(payload.happiness)))));
+      localStorage.setItem(HAPPINESS_AT_SETTING, String(payload.updatedAt || Date.now()));
+    }
+    if (typeof payload.loves === "number" && Number.isFinite(payload.loves)) {
+      localStorage.setItem(LOVE_COUNT_KEY, String(Math.max(0, Math.floor(payload.loves))));
+    }
+  } catch {
+    /* storage is best effort */
   }
 }

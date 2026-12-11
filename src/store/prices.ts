@@ -35,7 +35,7 @@ const REFRESH_MS = 24 * 60 * 60 * 1000;
  * ignored, so the compiled catalog is what the user sees until the site has
  * been updated. Bump it together with the price change.
  */
-const MIN_FILE_DATE = "2026-12-07";
+const MIN_FILE_DATE = "2026-12-11";
 
 export interface PriceOverride {
   price?: string;

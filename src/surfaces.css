@@ -40,6 +40,12 @@
     stroke-linejoin: round;
 }
 
+.edge-outline-rect {
+    border: 1px solid var(--surface-outline, rgba(255, 255, 255, 0.22));
+    border-radius: inherit;
+    box-sizing: border-box;
+}
+
 :root.light-mode {
     --surface-outline: rgba(0, 0, 0, 0.14);
 }

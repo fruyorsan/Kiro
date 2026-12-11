@@ -4066,3 +4066,284 @@ html.kiro-low-fx .kiro > .surface-fill {
 html.kiro-low-fx .bar-horizontal {
   transition: none !important;
 }
+
+.cc-breath-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: 16px;
+  background: radial-gradient(circle at 20% 20%, rgba(110, 195, 255, 0.1), rgba(255, 255, 255, 0.03) 65%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  transition: background 0.6s ease, border-color 0.6s ease;
+}
+
+.cc-breath-card.is-hold {
+  background: radial-gradient(circle at 20% 20%, rgba(110, 235, 195, 0.12), rgba(255, 255, 255, 0.03) 65%);
+}
+
+.cc-breath-card.is-exhale {
+  background: radial-gradient(circle at 20% 20%, rgba(130, 150, 255, 0.11), rgba(255, 255, 255, 0.03) 65%);
+}
+
+.cc-breath-card.is-rest {
+  background: radial-gradient(circle at 20% 20%, rgba(185, 155, 255, 0.1), rgba(255, 255, 255, 0.03) 65%);
+}
+
+.cc-breath-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.cc-breath-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.92);
+  white-space: nowrap;
+}
+
+.cc-breath-presets {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.cc-breath-preset-btn {
+  border: none;
+  border-radius: 999px;
+  padding: 2px 7px;
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.68);
+  background: transparent;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.cc-breath-preset-btn.active {
+  background: rgba(145, 218, 255, 0.24);
+  color: #ffffff;
+}
+
+.cc-breath-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cc-breath-icon-btn,
+.cc-breath-close,
+.cc-breath-ctrl-btn {
+  border: none;
+  border-radius: 999px;
+  padding: 3px 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.09);
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.cc-breath-icon-btn:hover,
+.cc-breath-close:hover,
+.cc-breath-ctrl-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.cc-breath-icon-btn.active {
+  background: rgba(120, 215, 255, 0.28);
+  color: #ffffff;
+}
+
+.cc-breath-body {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 4px 2px;
+}
+
+.cc-breath-ring-wrap {
+  position: relative;
+  width: 80px;
+  height: 80px;
+  flex: 0 0 80px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cc-breath-aura {
+  position: absolute;
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(120, 210, 255, 0.28), transparent 72%);
+  pointer-events: none;
+  transition: transform 0.15s linear;
+}
+
+.cc-breath-aura.is-hold {
+  background: radial-gradient(circle, rgba(115, 240, 195, 0.3), transparent 72%);
+}
+
+.cc-breath-aura.is-exhale {
+  background: radial-gradient(circle, rgba(135, 165, 255, 0.26), transparent 72%);
+}
+
+.cc-breath-aura.is-rest {
+  background: radial-gradient(circle, rgba(190, 165, 255, 0.24), transparent 72%);
+}
+
+.cc-breath-ring-svg {
+  position: absolute;
+  inset: 0;
+  width: 80px;
+  height: 80px;
+  transform: rotate(-90deg);
+  pointer-events: none;
+}
+
+.cc-breath-ring-track {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.1);
+  stroke-width: 2.5;
+}
+
+.cc-breath-ring-prog {
+  fill: none;
+  stroke: #7dd3fc;
+  stroke-width: 2.8;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.12s linear, stroke 0.4s ease;
+}
+
+.cc-breath-ring-prog.is-hold {
+  stroke: #6ee7b7;
+}
+
+.cc-breath-ring-prog.is-exhale {
+  stroke: #93c5fd;
+}
+
+.cc-breath-ring-prog.is-rest {
+  stroke: #c4b5fd;
+}
+
+.cc-breath-orb {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 35% 30%, rgba(185, 235, 255, 0.68), rgba(86, 165, 255, 0.24));
+  border: 1px solid rgba(165, 228, 255, 0.55);
+  box-shadow: 0 0 18px rgba(120, 200, 255, 0.32);
+  transition: transform 0.14s linear, box-shadow 0.45s ease, background 0.45s ease;
+}
+
+.cc-breath-orb.is-inhale {
+  box-shadow: 0 0 24px rgba(120, 220, 255, 0.48);
+}
+
+.cc-breath-orb.is-hold {
+  background: radial-gradient(circle at 35% 30%, rgba(190, 255, 230, 0.68), rgba(75, 200, 155, 0.26));
+  border-color: rgba(155, 245, 210, 0.58);
+  box-shadow: 0 0 26px rgba(130, 240, 198, 0.48);
+}
+
+.cc-breath-orb.is-exhale {
+  background: radial-gradient(circle at 35% 30%, rgba(185, 205, 255, 0.58), rgba(95, 130, 245, 0.22));
+  border-color: rgba(155, 185, 255, 0.48);
+  box-shadow: 0 0 14px rgba(120, 160, 255, 0.28);
+}
+
+.cc-breath-orb.is-rest {
+  background: radial-gradient(circle at 35% 30%, rgba(220, 205, 255, 0.58), rgba(145, 120, 235, 0.22));
+  border-color: rgba(196, 181, 253, 0.5);
+  box-shadow: 0 0 14px rgba(175, 155, 250, 0.26);
+}
+
+.cc-breath-count {
+  font-size: 16px;
+  font-weight: 700;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.cc-breath-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+
+.cc-breath-phase {
+  font-size: 14px;
+  font-weight: 600;
+  color: #f3f7ff;
+}
+
+.cc-breath-steps {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cc-breath-step-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.52);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.cc-breath-step-pill.done {
+  color: rgba(255, 255, 255, 0.78);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.cc-breath-step-pill.active {
+  color: #ffffff;
+  background: rgba(125, 211, 252, 0.25);
+  border-color: rgba(125, 211, 252, 0.45);
+}
+
+.cc-breath-cycles {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.72);
+  font-variant-numeric: tabular-nums;
+}
+
+.cc-breath-tip {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.56);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cc-breath-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cc-breath-orb,
+  .cc-breath-aura,
+  .cc-breath-ring-prog {
+    transition: none;
+  }
+}

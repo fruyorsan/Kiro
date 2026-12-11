@@ -1,6 +1,7 @@
 ﻿import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
+import { dateLocale } from "../i18n";
 import {
   useFrostSpread,
   usePetSettings,
@@ -16,17 +17,29 @@ import {
 } from "./clumpSim";
 import { DEV_UNLOCK, entitlementHasTheme, useEntitlements } from "../store/entitlements";
 import { isPremiumTheme } from "../store/catalog";
+import { sanitizeSvgMarkup } from "../packs/sanitize";
 import {
   addHappiness,
+  broadcastPetState,
   happinessLevel,
   isMorning,
   isNight,
+  PET_HAPPINESS_EVENT,
+  PET_PLAY_EVENT,
+  PET_TREAT_EVENT,
+  petMoodTier,
   readHappiness,
+  recordPetLove,
+  syncPetStateFromPayload,
   usePetAmbient,
   type PetDress,
+  type PetSyncPayload,
 } from "../petBehaviour";
 import { renderThemePetSvg } from "./petArt";
 import { drawFrostSpread } from "./frostSpread";
+import { activatePackStyle, getLoadedPack, useInstalledPacks } from "../packs/packStore";
+import { renderPerimeterFromBlueprint } from "../packs/perimeterEngine";
+import { AURORA_BLUEPRINT } from "../packs/auroraBlueprint";
 import "../season.css";
 
 /** Themes that paint the rolling snow surface (and build snowmen). */
@@ -193,6 +206,18 @@ interface CrabSpec {
   sleeping: boolean;
   /** While > 0 the pet was just woken and stays up regardless of idleness. */
   awakeFor: number;
+  /** Floating heart timer triggered when the pet is loved/clicked. */
+  heartTimer: number;
+  /** Multi-heart burst timer for celebratory affection combos. */
+  heartBurstTimer: number;
+  /** Cozy glow/squish timer after petting or rubbing. */
+  pettedTimer: number;
+  /** Consecutive pets within 3.5s for combo reactions. */
+  petStreak: number;
+  lastPetAt: number;
+  /** Short speech bubble text & timer for warm user bonding. */
+  speechText: string;
+  speechTimer: number;
 }
 
 interface SnowmanSpec {
@@ -233,6 +258,19 @@ const MAX_FALLING = 20;
 const MAX_SCATTERED = 38;
 const MAX_RIPPLES = 8;
 const MAX_CLUMP_PARTS = 8;
+const MAX_TUMBLEWEEDS = 2;
+
+interface TumbleweedSpec {
+  active: boolean;
+  x: number;
+  dir: 1 | -1;
+  speed: number;
+  rot: number;
+  hopY: number;
+  hopVy: number;
+  scale: number;
+  cooldown: number;
+}
 /** Short pause between one ball being set down and the next being rolled. */
 const CLUMP_COOLDOWN = 0.7;
 const MAX_PILE = 140;
@@ -680,8 +718,8 @@ function naturalVineSpan(W: number, H: number, c: CornerRadii, m: ContourModel):
 }
 
 /**
- * Generates an organic open or closed border path with smooth Catmull-Rom-like quadratic curves
- * and natural botanical clusters (varied cluster spacing + buds + leaves) rather than uniform stickers.
+ * Generates perimeter decoration for free themes directly and delegates any
+ * paid/external theme pack to the pure-data blueprint engine.
  */
 function buildPerimeterMarkup(
   season: SeasonEffect,
@@ -694,137 +732,40 @@ function buildPerimeterMarkup(
   if (W < 24 || H < 18) return "";
   const total = perimeterLength(W, H, c, m);
   if (total < 40) return "";
+  if (season === "snow") return "";
+
+  if (isPremiumTheme(season)) {
+    const pack = getLoadedPack(season);
+    if (!pack?.perimeter) return "";
+    return renderPerimeterFromBlueprint(pack.perimeter, W, H, c, m, uid, {
+      samplePerimeter,
+      perimeterLength,
+      contourSpan,
+      vineSpan,
+      naturalVineSpan,
+      seededNoise,
+      clamp,
+    });
+  }
+
+  if (season === "aurora") {
+    return renderPerimeterFromBlueprint(AURORA_BLUEPRINT, W, H, c, m, uid, {
+      samplePerimeter,
+      perimeterLength,
+      contourSpan,
+      vineSpan,
+      naturalVineSpan,
+      seededNoise,
+      clamp,
+    });
+  }
 
   const { closed, edge, openBottom } = m;
-  // `topFlush` = the surface hangs from the top of the screen (notch). Its top
-  // edge is against the monitor bezel, so nothing may stick out above it.
   const topFlush = edge === "bottom" && !closed;
-  // `isNotch` = any panel glued to a screen edge but NOT the dock: the notch,
-  // whichever corner it is docked to. Both variants get the same natural,
-  // end-dissolving vine.
   const isNotch = !closed && !openBottom;
   const fmt = (n: number) => n.toFixed(1);
-
-  if (season === "snow") {
-    // Snow frost rim, dendritic ice crystals, and hoarfrost speckle spread are
-    // rendered on the dedicated high-DPI frost canvas so they track spring
-    // resizes at full frame rate without SVG filter recompilation.
-    return "";
-  }
-
-  // Organic winding vine stems with uneven, natural botanical clusters (NEVER mechanical equidistant soldiers!).
-  // The notch gets an asymmetric, naturally-grown stretch instead of a full frame.
   const [spanStart, spanLen] = isNotch ? naturalVineSpan(W, H, c, m) : vineSpan(W, H, c, m);
 
-  if (season === "tentacle") {
-    // Distinct, muscular, curling octopus arms emerging from corners/edges with
-    // spiral tips and graduated double-row suckers — never a uniform ribbon.
-    const arms: { start: number; len: number; dir: 1 | -1; baseW: number; curl: number }[] = isNotch
-      ? [
-          { start: spanStart + spanLen * 0.04, len: Math.min(spanLen * 0.46, 135), dir: 1, baseW: 8.2, curl: 1 },
-          { start: spanStart + spanLen * 0.96, len: Math.min(spanLen * 0.42, 125), dir: -1, baseW: 7.4, curl: -1 },
-        ]
-      : [
-          { start: spanStart + 6, len: Math.min(spanLen * 0.28, 175), dir: 1, baseW: 8.6, curl: 1 },
-          { start: spanStart + spanLen * 0.48, len: Math.min(spanLen * 0.24, 155), dir: -1, baseW: 7.6, curl: -1 },
-          { start: spanStart + spanLen * 0.56, len: Math.min(spanLen * 0.22, 145), dir: 1, baseW: 7.2, curl: 1 },
-          { start: spanStart + spanLen - 6, len: Math.min(spanLen * 0.28, 175), dir: -1, baseW: 8.6, curl: -1 },
-        ];
-
-    const armSvgs: string[] = [];
-    const suckerSvgs: string[] = [];
-
-    for (let ai = 0; ai < arms.length; ai++) {
-      const arm = arms[ai];
-      const segs = Math.max(28, Math.round(arm.len / 4));
-      const leftEdge: string[] = [];
-      const rightEdge: string[] = [];
-      const ridgePts: string[] = [];
-      let tipX = 0;
-      let tipY = 0;
-      let tipNx = 0;
-      let tipNy = 1;
-      let tipTx = arm.dir;
-      let tipTy = 0;
-
-      for (let i = 0; i <= segs; i++) {
-        const u = i / segs;
-        const d = arm.start + arm.dir * u * arm.len;
-        const p = samplePerimeter(d, W, H, c, m);
-        // Smooth muscular taper from thick base to fine whip tip.
-        const taper = Math.pow(1 - u, 0.78);
-        const swell = 1 + 0.14 * Math.sin(u * Math.PI * 3.5 + ai);
-        const halfW = Math.max(0.55, arm.baseW * taper * swell);
-        // Gentle organic weave along the rim, curling inward near the tip.
-        const curlLift = u > 0.72 ? Math.pow((u - 0.72) / 0.28, 1.7) * 7.5 * (topFlush && p.zone === "top" ? -1 : 1) : 0;
-        const wave = Math.sin(u * Math.PI * 3 + ai * 1.4) * (1.8 * (1 - u * 0.5)) + curlLift;
-        const cx = p.x + p.nx * wave;
-        const cy = p.y + p.ny * wave;
-        leftEdge.push(`${fmt(cx + p.nx * halfW)},${fmt(cy + p.ny * halfW)}`);
-        rightEdge.unshift(`${fmt(cx - p.nx * halfW)},${fmt(cy - p.ny * halfW)}`);
-        ridgePts.push(`${fmt(cx + p.nx * halfW * 0.48)},${fmt(cy + p.ny * halfW * 0.48)}`);
-
-        if (i === segs) {
-          tipX = cx;
-          tipY = cy;
-          tipNx = p.nx;
-          tipNy = p.ny;
-          tipTx = p.tx * arm.dir;
-          tipTy = p.ty * arm.dir;
-        }
-
-        // Graduated double-row suckers along the inner belly of the arm.
-        if (i >= 2 && i <= segs - 3 && i % 2 === 0) {
-          const sScale = 0.32 + 0.78 * taper;
-          const rowShift = (i % 4 === 0 ? 1 : -1) * halfW * 0.22;
-          const sx = cx - p.nx * (halfW * 0.54) + p.tx * rowShift;
-          const sy = cy - p.ny * (halfW * 0.54) + p.ty * rowShift;
-          const outAng = (Math.atan2(p.ny, p.nx) * 180) / Math.PI + 180;
-          suckerSvgs.push(
-            `<g transform="translate(${fmt(sx)},${fmt(sy)}) rotate(${fmt(outAng)}) scale(${fmt(sScale)})">` +
-              `<ellipse cx="0" cy="0" rx="2.1" ry="1.45" fill="#181028" stroke="rgba(218,198,238,0.62)" stroke-width="0.45"/>` +
-              `<ellipse cx="0" cy="0.12" rx="0.85" ry="0.56" fill="#07040d"/>` +
-              `<ellipse cx="-0.55" cy="-0.4" rx="0.38" ry="0.2" fill="rgba(242,230,255,0.5)"/>` +
-              `</g>`
-          );
-        }
-      }
-
-      // Spiral whip tip extending gracefully from the end of the arm.
-      const sp1x = tipX + tipTx * 7 + tipNx * 3.5 * arm.curl;
-      const sp1y = tipY + tipTy * 7 + tipNy * 3.5 * arm.curl;
-      const sp2x = tipX + tipTx * 11 - tipNx * 4.5 * arm.curl;
-      const sp2y = tipY + tipTy * 11 - tipNy * 4.5 * arm.curl;
-      const spEndx = tipX + tipTx * 6.5 - tipNx * 2.2 * arm.curl;
-      const spEndy = tipY + tipTy * 6.5 - tipNy * 2.2 * arm.curl;
-      const spiralD = `M ${fmt(tipX)},${fmt(tipY)} C ${fmt(sp1x)},${fmt(sp1y)} ${fmt(sp2x)},${fmt(sp2y)} ${fmt(spEndx)},${fmt(spEndy)}`;
-
-      const bodyD = `M ${leftEdge.join(" L ")} L ${rightEdge.join(" L ")} Z`;
-      const ridgeD = `M ${ridgePts.join(" L ")}`;
-      armSvgs.push(
-        `<g>` +
-          `<path d="${bodyD}" fill="rgba(0,0,0,0.6)" transform="translate(0,2)"/>` +
-          `<path d="${bodyD}" fill="url(#tentGrad${uid})" stroke="#050308" stroke-width="0.6"/>` +
-          `<path d="${ridgeD}" fill="none" stroke="rgba(186,148,224,0.56)" stroke-width="1.35" stroke-linecap="round"/>` +
-          `<path d="${spiralD}" fill="none" stroke="#0c0714" stroke-width="1.9" stroke-linecap="round"/>` +
-          `<path d="${spiralD}" fill="none" stroke="rgba(186,148,224,0.45)" stroke-width="0.65" stroke-linecap="round"/>` +
-          `</g>`
-      );
-    }
-
-    const tentDefs =
-      `<defs><linearGradient id="tentGrad${uid}" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="${fmt(H)}">` +
-      `<stop offset="0%" stop-color="#221433"/>` +
-      `<stop offset="35%" stop-color="#11091b"/>` +
-      `<stop offset="75%" stop-color="#07040d"/>` +
-      `<stop offset="100%" stop-color="#030106"/>` +
-      `</linearGradient></defs>`;
-
-    return `<g class="season-perim-vine">${tentDefs}${armSvgs.join("")}${suckerSvgs.join("")}</g>`;
-  }
-
-  // A span that reaches the end of the walk is a closed ring: close the stem
-  // path so the two ends join instead of meeting in a butt cap.
   const vineClosed = spanLen >= total - 0.5;
   const step = 2.5;
   const segCount = Math.max(48, Math.round(spanLen / step));
@@ -846,42 +787,23 @@ function buildPerimeterMarkup(
     bPts.push({ x: p.x + p.nx * clampInward(wB), y: p.y + p.ny * clampInward(wB) });
   }
 
-  // Saturated stem colours: the previous palette read as grey-brown wire next to
-  // the dark glass, so each theme now gets a richer primary plus a real highlight.
   const stemPrimary =
     season === "rain" ? "#1f6b31"
     : season === "blossom" ? "#5a3a2c"
-    : season === "marble" ? "#cfd3db"
-    : season === "venom" ? "#040605"
     : season === "gilded" ? "#8a5a12"
-    : season === "bordeaux" ? "#2a030a"
-    : season === "minecraft" ? "#2b313d"
-    : season === "rdr" ? "#4f2e18"
     : "#6b3d1c";
   const stemSecondary =
     season === "rain" ? "#43a556"
     : season === "blossom" ? "#8a5c47"
-    : season === "marble" ? "#f4f2eb"
-    : season === "venom" ? "#151c17"
     : season === "gilded" ? "#d9a52e"
-    : season === "bordeaux" ? "#7a0c20"
-    : season === "minecraft" ? "#6e4c2b"
-    : season === "rdr" ? "#9b6b3e"
     : "#a2682f";
   const stemHighlight =
     season === "rain" ? "#b6f5c2"
     : season === "blossom" ? "#d9b8a2"
-    : season === "marble" ? "#ffffff"
-    : season === "venom" ? "#dceee4"
     : season === "gilded" ? "#ffe8a3"
-    : season === "bordeaux" ? "#ef5c7a"
-    : season === "minecraft" ? "#ffd56b"
-    : season === "rdr" ? "#f2dfc4"
     : "#f0bd7a";
 
   const stemClose = vineClosed ? " Z" : "";
-  // Absolute fade distance: a tall panel walks a much longer contour, so a
-  // percentage ramp would swallow half the vine before it reached full strength.
   const fadePx = clamp(H * 0.55, 40, 210);
   const spanRamp = (t: number) => {
     const d = t * spanLen;
@@ -892,13 +814,9 @@ function buildPerimeterMarkup(
   };
   const fadeAt = isNotch ? spanRamp : () => 1;
 
-  // Runs are split at contour-zone boundaries (flank / corner / free edge) so
-  // each run is a near-straight chord that a single linear gradient can fade
-  // smoothly. Neighbouring runs meet at the SAME alpha, so there is no seam:
-  // constant-alpha chunks used to show up as stripes across the stem.
   const runs: { from: number; to: number }[] = [];
   {
-    const MAX_PTS = 26; // ~65 px
+    const MAX_PTS = 26;
     let start = 0;
     for (let i = 1; i < aPts.length; i++) {
       if (aPts[i].zone !== aPts[start].zone || i - start >= MAX_PTS) {
@@ -920,25 +838,16 @@ function buildPerimeterMarkup(
     if (Math.max(o0, o1) <= 0.012) continue;
     const dA = pathOf(aPts, g, g.to === aPts.length - 1 ? stemClose : "");
     const dB = pathOf(bPts, g, g.to === bPts.length - 1 ? stemClose : "");
-    // The soft outer shadow is what separates the stem from the glass. Warm
-    // brown suits bark and bronze; stone and ink need a cool, weaker halo or
-    // they turn into a dark wooden band.
     const stemShadow =
-      season === "marble" ? "rgba(96,108,124,0.28)"
-      : season === "venom" ? "rgba(0,0,0,0.68)"
-      : season === "gilded" ? "rgba(60,38,4,0.4)"
-      : season === "bordeaux" ? "rgba(0,0,0,0.72)"
+      season === "gilded" ? "rgba(60,38,4,0.4)"
       : season === "eclipse" ? "rgba(0,0,0,0.78)"
       : season === "helios" ? "rgba(120,72,8,0.36)"
-      : season === "wave" ? "rgba(8,22,44,0.46)"
-      : season === "minecraft" ? "rgba(10,12,18,0.68)"
-      : season === "rdr" ? "rgba(24,12,4,0.52)"
       : "rgba(16,10,5,0.26)";
     const layers =
-      `<path d="${dA}" fill="none" stroke="${stemShadow}" stroke-width="${season === "venom" ? 5.6 : season === "bordeaux" || season === "eclipse" ? 5.4 : 5.0}" stroke-linejoin="round"/>` +
-      `<path d="${dA}" fill="none" stroke="${stemPrimary}" stroke-width="${season === "venom" || season === "eclipse" ? 2.8 : season === "bordeaux" ? 2.6 : season === "marble" || season === "wave" ? 2.4 : 2.2}" stroke-linejoin="round"/>` +
-      `<path d="${dB}" fill="none" stroke="${stemSecondary}" stroke-width="${season === "bordeaux" || season === "wave" ? 1.8 : 1.5}" stroke-linejoin="round" opacity="0.95"/>` +
-      `<path d="${dB}" fill="none" stroke="${stemHighlight}" stroke-width="${season === "venom" || season === "bordeaux" || season === "eclipse" || season === "helios" ? 0.7 : 0.6}" stroke-linejoin="round" opacity="${season === "eclipse" || season === "helios" ? 0.78 : 0.68}"/>`;
+      `<path d="${dA}" fill="none" stroke="${stemShadow}" stroke-width="${season === "eclipse" ? 5.4 : 5.0}" stroke-linejoin="round"/>` +
+      `<path d="${dA}" fill="none" stroke="${stemPrimary}" stroke-width="${season === "eclipse" ? 2.8 : 2.2}" stroke-linejoin="round"/>` +
+      `<path d="${dB}" fill="none" stroke="${stemSecondary}" stroke-width="1.5" stroke-linejoin="round" opacity="0.95"/>` +
+      `<path d="${dB}" fill="none" stroke="${stemHighlight}" stroke-width="${season === "eclipse" || season === "helios" ? 0.7 : 0.6}" stroke-linejoin="round" opacity="${season === "eclipse" || season === "helios" ? 0.78 : 0.68}"/>`;
 
     const A = aPts[g.from];
     const B = aPts[g.to];
@@ -946,8 +855,7 @@ function buildPerimeterMarkup(
     if (o0 >= 0.995 && o1 >= 0.995) {
       stemChunks.push(`<g>${layers}</g>`);
     } else if (chord < 0.6) {
-      const op = Math.max(o0, o1);
-      stemChunks.push(`<g opacity="${op.toFixed(3)}">${layers}</g>`);
+      stemChunks.push(`<g opacity="${Math.max(o0, o1).toFixed(3)}">${layers}</g>`);
     } else {
       const k = stemDefs.length;
       const gid = `sv${uid}-${k}`;
@@ -967,13 +875,8 @@ function buildPerimeterMarkup(
   const stemsSvg =
     (stemDefs.length ? `<defs>${stemDefs.join("")}</defs>` : "") + stemChunks.join("");
 
-  // Natural asymmetric botanical cluster walker (clusters of 1-3 blooms/leaves separated by organic stem gaps!).
   const ornaments: string[] = [];
-  // Ornaments fade with the stem they sit on: `ornT` is the position along the
-  // vine for whatever is being pushed right now.
   let ornT = 0;
-  /** The blood theme's gradients only need to be emitted once per layer. */
-  let bordeauxDefsPushed = false;
   const pushOrn = (html: string) => {
     const op = fadeAt(ornT);
     if (op < 0.72) return;
@@ -984,44 +887,27 @@ function buildPerimeterMarkup(
       ? ["#2f9c43", "#3cb552", "#4ccb63", "#5fdd77", "#2a8f3d"]
       : season === "leaves"
       ? ["#ee6b26", "#ffa32b", "#d6401f", "#ffd12f", "#e85c22"]
-      : season === "marble"
-      ? ["#ece9e0", "#f7f5ee", "#dcd7ca", "#ffffff", "#d2ccbf"]
-      : season === "venom"
-      ? ["#101a10", "#17260f", "#203217", "#2a421d", "#0c150c"]
       : season === "gilded"
       ? ["#b47a16", "#d9a52e", "#f0c44e", "#ffe08a", "#8f6210"]
       : ["#4f9a46", "#68b457", "#3f8a3b"];
-  // A brown outline on a green leaf muddies it into olive at 1:1. Each theme
-  // gets its own edge tone instead.
   const leafEdge =
     season === "rain" ? "rgba(9,48,20,0.6)"
     : season === "blossom" ? "rgba(64,30,20,0.5)"
-    : season === "marble" ? "rgba(140,144,152,0.55)"
-    : season === "venom" ? "rgba(120,255,80,0.55)"
     : season === "gilded" ? "rgba(96,60,6,0.6)"
     : "rgba(72,26,8,0.55)";
   const leafVein =
     season === "rain" ? "rgba(225,255,232,0.72)"
-    : season === "marble" ? "rgba(120,128,140,0.5)"
-    : season === "venom" ? "rgba(140,255,110,0.78)"
     : season === "gilded" ? "rgba(255,246,205,0.8)"
     : "rgba(255,245,225,0.6)";
 
-  // The walker walks the visible contour, not the whole rectangle.
   const isCompactSpan = spanLen < 240;
   let cursorD = spanStart + (isCompactSpan ? 6 : 8) + seededNoise(1, 5) * (isCompactSpan ? 6 : 12);
   const walkEnd = spanStart + spanLen - 6;
   let clusterIdx = 0;
 
-  // On the notch the vine grows like ivy on a wall: dense patches separated by
-  // bare stem runs, and it thins out at BOTH ends so the growth never looks cut
-  // off. Position along the stretch, 0 = entry, 1 = exit.
   const growthProfile = isNotch
     ? (t: number) => {
-        // Organic swells in the middle without collapsing to empty runs.
         const swell = 0.68 + 0.32 * Math.sin(t * Math.PI * 2.3 + seededNoise(5, 11) * 2.0);
-        // Smooth ends: nothing strange happens at the very first or last pixel.
-        // `smoothstep` keeps the ramp continuous instead of a visible step.
         const ramp = (v: number) => {
           const c2 = clamp(v, 0, 1);
           return c2 * c2 * (3 - 2 * c2);
@@ -1037,7 +923,6 @@ function buildPerimeterMarkup(
     if (growthProfile) {
       const t = (cursorD - spanStart) / Math.max(1e-3, spanLen);
       const density = growthProfile(t);
-      // Bare run: skip forward through this patch so stems stay visible without emptying the bar.
       if (seededNoise(clusterIdx, 83) > density) {
         cursorD += (isCompactSpan ? 8 : 10) + seededNoise(clusterIdx, 89) * (isCompactSpan ? 10 : 14);
         clusterIdx++;
@@ -1045,25 +930,18 @@ function buildPerimeterMarkup(
       }
     }
 
-    const clusterSize = 1 + Math.floor(seededNoise(clusterIdx, 13) * 3); // 1 to 3 items grouped organically
+    const clusterSize = 1 + Math.floor(seededNoise(clusterIdx, 13) * 3);
     for (let pick = 0; pick < clusterSize; pick++) {
       const localD = cursorD + pick * (6.5 + seededNoise(clusterIdx * 7 + pick, 17) * 5.5);
       if (localD >= walkEnd) break;
       ornT = (localD - spanStart) / Math.max(1e-3, spanLen);
       const p = samplePerimeter(localD, W, H, c, m);
-
       if (topFlush && p.zone === "top" && (clusterIdx + pick) % 3 !== 0) continue;
 
       const idxSeed = clusterIdx * 11 + pick;
-      // Where the ornament sits relative to the FREE edge (the side away from the
-      // bezel). The stem wraps the whole border, but the ornaments belong on the
-      // free edge and its corners: lining a tall panel with flowers down both
-      // flanks turns a garland into a picture frame.
       const freeZone = topFlush ? "bottom" : "top";
       const onFreeEdge = p.zone === freeZone;
       const onCorner = p.zone === "corner";
-      // The stem wraps everything, and every part of it carries foliage; only the
-      // free edge carries full-size blooms. A bare flank reads as a wire frame.
       const ornamentKeep = onFreeEdge ? 1 : onCorner ? 0.8 : 0.46;
       if (seededNoise(idxSeed, 71) > ornamentKeep) continue;
 
@@ -1072,14 +950,11 @@ function buildPerimeterMarkup(
       const swingSign = seededNoise(idxSeed, 19) > 0.5 ? 1 : -1;
       const tilt = swingSign * (18 + seededNoise(idxSeed, 23) * 44);
       const zoneScale = onFreeEdge ? 1 : onCorner ? 0.82 : 0.58;
-      const sizeRand = (0.68 + seededNoise(idxSeed, 29) * 0.62) * zoneScale; // Genuine size hierarchy!
-      // Marble ornaments sit a little smaller than the botanical blooms so the
-      // carved rope stays the star and the beads read as studs.
-      const ornScale = season === "marble" ? sizeRand * 0.78 : sizeRand;
+      const sizeRand = (0.68 + seededNoise(idxSeed, 29) * 0.62) * zoneScale;
+      const ornScale = sizeRand;
       const pushOut = topFlush && p.zone === "top" ? 0.45 : (1.2 + seededNoise(idxSeed, 31) * 2.2) * (onFreeEdge ? 1 : 0.75);
       const ox = p.x + p.nx * pushOut;
       const oy = p.y + p.ny * pushOut;
-      // Flowers are a free-edge statement; deeper flanks only get foliage.
       const allowBloom = onFreeEdge || onCorner;
 
       if (season === "rain") {
@@ -1129,7 +1004,6 @@ function buildPerimeterMarkup(
           );
         }
       } else if (season === "blossom") {
-        // Tuck 1-2 natural sage leaves beneath buds, then render either a rich open flower or a small closed bud!
         const leafColor = leafShades[idxSeed % leafShades.length];
         if (pick === 0 || seededNoise(idxSeed, 53) > 0.48) {
           pushOrn(
@@ -1143,7 +1017,7 @@ function buildPerimeterMarkup(
         const bx = ox + p.nx * (isCornerOrSide ? 3.2 : 2.1);
         const by = oy + p.ny * (isCornerOrSide ? 3.2 : 2.1);
         if (!allowBloom) {
-          // Deep flank: foliage only, so no flower heads float beside the content.
+          // Deep flank: foliage only.
         } else if (isBud) {
           pushOrn(
             `<ellipse cx="0" cy="0" rx="2.5" ry="1.5" transform="translate(${fmt(bx)},${fmt(by)}) rotate(${fmt(outAng + tilt)})" ` +
@@ -1167,352 +1041,120 @@ function buildPerimeterMarkup(
               `</g>`
           );
         }
-      } else if (season === "bordeaux") {
-        // Blood / noir: baroque, not cartoon. A glassy ruby drop that catches
-        // one specular highlight (instead of a flat shape with a hard outline
-        // all the way round) and, on the free edges, a layered gothic rosette
-        // with a dark outer petal ring and a small gold-cored gem.
-        const skipDrip = (openBottom && p.y >= H - 3) || (topFlush && p.zone === "top");
-        if (!skipDrip) {
-          if (!bordeauxDefsPushed) {
-            bordeauxDefsPushed = true;
+      } else if (season === "eclipse") {
+        if (pick === 0 && seededNoise(idxSeed, 71) > 0.34) {
+          const er = 2.8 + seededNoise(idxSeed, 73) * 1.6;
+          const ex = ox + p.nx * 2.1;
+          const ey = oy + p.ny * 2.1;
+          if (seededNoise(idxSeed, 74) > 0.52) {
             pushOrn(
-              `<defs>` +
-                `<radialGradient id="bdrop${uid}" cx="34%" cy="26%" r="82%">` +
-                `<stop offset="0%" stop-color="#d2385c"/>` +
-                `<stop offset="38%" stop-color="#8d0f2b"/>` +
-                `<stop offset="74%" stop-color="#4a0413"/>` +
-                `<stop offset="100%" stop-color="#22010a"/>` +
-                `</radialGradient>` +
-                `<radialGradient id="bpetal${uid}" cx="42%" cy="34%" r="76%">` +
-                `<stop offset="0%" stop-color="#8f1030"/>` +
-                `<stop offset="62%" stop-color="#4c0415"/>` +
-                `<stop offset="100%" stop-color="#1d0108"/>` +
-                `</radialGradient>` +
-                `</defs>`
-            );
-          }
-          if (pick === 0 && isCornerOrSide && seededNoise(idxSeed, 85) > 0.5) {
-            // Gothic rosette: two offset petal rings, thin ink seams, gold core.
-            const bScale = sizeRand * 0.82;
-            const petals = (r: number, rx: number, ry: number, rot: number, fill: string, stroke: string) =>
-              [0, 60, 120, 180, 240, 300]
-                .map(
-                  (deg) =>
-                    `<ellipse cx="${fmt(r)}" cy="0" rx="${fmt(rx)}" ry="${fmt(ry)}" transform="rotate(${fmt(
-                      deg + rot
-                    )})" fill="${fill}" stroke="${stroke}" stroke-width="0.3"/>`
-                )
-                .join("");
-            pushOrn(
-              `<g transform="translate(${fmt(ox)},${fmt(oy)}) rotate(${fmt(outAng)}) scale(${fmt(bScale)})">` +
-                petals(1.15, 1.45, 0.78, 30, "#2c0209", "rgba(122,14,36,0.9)") +
-                petals(0.85, 1.35, 0.7, 0, `url(#bpetal${uid})`, "rgba(196,44,74,0.5)") +
-                `<circle cx="0" cy="0" r="0.95" fill="#6d0a1f" stroke="rgba(232,176,122,0.62)" stroke-width="0.3"/>` +
-                `<circle cx="-0.25" cy="-0.3" r="0.3" fill="rgba(255,226,206,0.78)"/>` +
-                `</g>`
-            );
-          } else {
-            // Glassy drop: narrow neck, heavy bulb, one rim light on the
-            // shadow side and a tiny caustic inside.
-            const dripLen = (4.4 + seededNoise(idxSeed, 87) * 7.6) * (onFreeEdge ? 1.0 : 0.7);
-            const neckW = 0.52 + seededNoise(idxSeed, 89) * 0.3;
-            const tipR = 1.55 + seededNoise(idxSeed, 91) * 0.95;
-            pushOrn(
-              `<g transform="translate(${fmt(ox)},${fmt(oy)})">` +
-                `<path d="M ${fmt(-neckW * 1.25)},0 C ${fmt(-neckW * 0.4)},${fmt(dripLen * 0.44)} ${fmt(
-                  -tipR * 1.0
-                )},${fmt(dripLen - tipR * 0.78)} ${fmt(-tipR * 0.94)},${fmt(dripLen)} ` +
-                `A ${fmt(tipR * 0.94)} ${fmt(tipR * 0.94)} 0 1 0 ${fmt(tipR * 0.94)},${fmt(dripLen)} ` +
-                `C ${fmt(tipR * 1.0)},${fmt(dripLen - tipR * 0.78)} ${fmt(neckW * 0.4)},${fmt(
-                  dripLen * 0.44
-                )} ${fmt(neckW * 1.25)},0 Z" ` +
-                `fill="url(#bdrop${uid})"/>` +
-                // rim light only along the right half, so it reads as a liquid
-                // volume rather than a sticker with an outline
-                `<path d="M ${fmt(tipR * 0.94)},${fmt(dripLen)} A ${fmt(tipR * 0.94)} ${fmt(
-                  tipR * 0.94
-                )} 0 0 1 ${fmt(tipR * 0.94)},${fmt(dripLen)} " fill="none"/>` +
-                `<path d="M ${fmt(neckW * 1.1)},${fmt(0.6)} C ${fmt(tipR * 0.86)},${fmt(
-                  dripLen * 0.55
-                )} ${fmt(tipR * 0.9)},${fmt(dripLen - tipR * 0.9)} ${fmt(tipR * 0.55)},${fmt(
-                  dripLen + tipR * 0.62
-                )}" fill="none" stroke="rgba(236,74,108,0.5)" stroke-width="0.38" stroke-linecap="round"/>` +
-                `<ellipse cx="${fmt(-tipR * 0.3)}" cy="${fmt(dripLen + tipR * 0.02)}" rx="${fmt(
-                  tipR * 0.2
-                )}" ry="${fmt(tipR * 0.3)}" fill="rgba(255,224,230,0.6)"/>` +
-                `</g>`
-            );
-          }
-        }
-      } else if (
-        season === "marble" ||
-        season === "venom" ||
-        season === "gilded" ||
-        season === "eclipse" ||
-        season === "helios" ||
-        season === "wave" ||
-        season === "minecraft" ||
-        season === "rdr"
-      ) {
-        if (season === "marble") {
-          // Sculpted Carrara white marble 3-lobed ivy leaf with subtle grey &
-          // muted-gold marble veining and chiselled stone edge.
-          const mScale = sizeRand * 1.04;
-          const fill = leafShades[idxSeed % leafShades.length];
-          pushOrn(
-            `<g transform="translate(${fmt(ox)},${fmt(oy)}) rotate(${fmt(outAng + tilt)}) scale(${fmt(mScale)})">` +
-              `<path d="M0,0 C1.4,-2.6 3.8,-4.5 5.8,-3.0 C5.3,-1.3 7.2,-1.6 9.4,0 C7.2,1.6 5.3,1.3 5.8,3.0 C3.8,4.5 1.4,2.6 0,0 Z" ` +
-              `fill="${fill}" stroke="#7e8692" stroke-width="0.52"/>` +
-              `<path d="M0.5,0 L7.6,0 M2.6,0 L4.7,-2.1 M2.6,0 L4.7,2.1" stroke="#8a92a0" stroke-width="0.42" fill="none" stroke-linecap="round"/>` +
-              `<path d="M1.8,-0.8 Q3.8,-1.8 5.4,-0.5 M3.4,1.2 Q4.8,1.9 6.5,0.6" stroke="rgba(186,154,88,0.48)" stroke-width="0.34" fill="none" stroke-linecap="round"/>` +
-              `</g>`
-          );
-          if (pick === 0 && seededNoise(idxSeed, 67) > 0.45) {
-            pushOrn(
-              `<g transform="translate(${fmt(ox)},${fmt(oy)}) rotate(${fmt(outAng - tilt * 0.72)}) scale(${fmt(mScale * 0.66)})">` +
-                `<path d="M0,0 C1.3,-2.3 3.4,-3.8 5.2,-2.5 C4.8,-1.1 6.4,-1.3 8.2,0 C6.4,1.3 4.8,1.1 5.2,2.5 C3.4,3.8 1.3,2.3 0,0 Z" ` +
-                `fill="#f9f7f2" stroke="#8a929e" stroke-width="0.44"/>` +
-                `</g>`
-            );
-          }
-        } else if (season === "venom") {
-          // Spider-Man filmindeki gibi yüzeye yapışık, sümüksü siyah simbiyot ağı:
-          // Dışarı fırlayan dikenler yerine kenara sıvanıp içeriye (-p.nx) ve yanlara
-          // doğru sızan, birbirine bağlanan organik siyah simbiyot ağları/damarları.
-          const spanOff = swingSign * (12 + seededNoise(idxSeed, 71) * 16);
-          const bp = samplePerimeter(clamp(localD + spanOff, spanStart, spanStart + spanLen), W, H, c, m);
-          const inDepth = 3.2 + seededNoise(idxSeed, 73) * 6.2;
-          const midX = (p.x + bp.x) * 0.5 - p.nx * inDepth;
-          const midY = (p.y + bp.y) * 0.5 - p.ny * inDepth;
-          const webW = 1.3 + seededNoise(idxSeed, 75) * 1.1;
-          pushOrn(
-            `<g>` +
-              // Ana yapışık simbiyot köprüsü (içe doğru yaylanan ağ)
-              `<path d="M ${fmt(p.x)},${fmt(p.y)} Q ${fmt(midX)},${fmt(midY)} ${fmt(bp.x)},${fmt(bp.y)}" ` +
-              `fill="none" stroke="#030405" stroke-width="${fmt(webW + 0.8)}" stroke-linecap="round"/>` +
-              `<path d="M ${fmt(p.x)},${fmt(p.y)} Q ${fmt(midX)},${fmt(midY)} ${fmt(bp.x)},${fmt(bp.y)}" ` +
-              `fill="none" stroke="rgba(232,240,246,0.52)" stroke-width="0.38" stroke-linecap="round"/>` +
-              `</g>`
-          );
-          // Yüzeye yapışan ikinci ince çapraz simbiyot lifi (webbing) + kesişim düğümü
-          if (seededNoise(idxSeed, 77) > 0.35) {
-            const subBp = samplePerimeter(clamp(localD - spanOff * 0.65, spanStart, spanStart + spanLen), W, H, c, m);
-            const subMidX = (midX + subBp.x) * 0.5 - p.nx * 1.8;
-            const subMidY = (midY + subBp.y) * 0.5 - p.ny * 1.8;
-            pushOrn(
-              `<path d="M ${fmt(midX)},${fmt(midY)} Q ${fmt(subMidX)},${fmt(subMidY)} ${fmt(subBp.x)},${fmt(subBp.y)}" ` +
-                `fill="none" stroke="#050608" stroke-width="0.95" stroke-linecap="round"/>` +
-                `<path d="M ${fmt(midX)},${fmt(midY)} Q ${fmt(subMidX)},${fmt(subMidY)} ${fmt(subBp.x)},${fmt(subBp.y)}" ` +
-                `fill="none" stroke="rgba(225,235,242,0.38)" stroke-width="0.28" stroke-linecap="round"/>` +
-                `<circle cx="${fmt(midX)}" cy="${fmt(midY)}" r="1.45" fill="#030406" stroke="rgba(232,240,248,0.48)" stroke-width="0.35"/>` +
-                `<circle cx="${fmt(midX - 0.4)}" cy="${fmt(midY - 0.4)}" r="0.38" fill="rgba(255,255,255,0.72)"/>`
-            );
-          }
-          // Kenara yapışık ıslak zift kabarcığı
-          if (pick === 0 && seededNoise(idxSeed, 79) > 0.48) {
-            pushOrn(
-              `<ellipse cx="${fmt(p.x - p.nx * 0.8)}" cy="${fmt(p.y - p.ny * 0.8)}" rx="2.1" ry="1.25" transform="rotate(${fmt(outAng + 90)} ${fmt(p.x - p.nx * 0.8)} ${fmt(p.y - p.ny * 0.8)})" fill="#030406" stroke="rgba(220,234,244,0.42)" stroke-width="0.35"/>`
-            );
-          }
-        } else if (season === "eclipse") {
-          // Siyah Tutulma: Ay fazları (hilal & tam tutulma), elmas yüzük parıltısı ve ince takımyıldızı ağı.
-          if (pick === 0 && seededNoise(idxSeed, 71) > 0.34) {
-            const er = 2.8 + seededNoise(idxSeed, 73) * 1.6;
-            const ex = ox + p.nx * 2.1;
-            const ey = oy + p.ny * 2.1;
-            const isCrescent = seededNoise(idxSeed, 74) > 0.52;
-            if (isCrescent) {
-              // Zarif gümüş hilal + ince dış hale
-              pushOrn(
-                `<g transform="translate(${fmt(ex)},${fmt(ey)}) rotate(${fmt(outAng + 35)})">` +
-                  `<circle cx="0" cy="0" r="${fmt(er * 1.35)}" fill="none" stroke="rgba(205,222,248,0.22)" stroke-width="0.55"/>` +
-                  `<path d="M0,${fmt(-er)} A${fmt(er)},${fmt(er)} 0 1,1 0,${fmt(er)} A${fmt(er * 0.72)},${fmt(er * 0.72)} 0 1,0 0,${fmt(-er)} Z" ` +
-                  `fill="#e8f0fc" stroke="#040508" stroke-width="0.3"/>` +
-                  `</g>`
-              );
-            } else {
-              // Tam tutulma: çift korona + elmas yüzük parıltısı
-              pushOrn(
-                `<g transform="translate(${fmt(ex)},${fmt(ey)})">` +
-                  `<circle cx="0" cy="0" r="${fmt(er * 1.65)}" fill="none" stroke="rgba(185,210,245,0.18)" stroke-width="0.9"/>` +
-                  `<circle cx="0" cy="0" r="${fmt(er * 1.28)}" fill="none" stroke="rgba(220,235,255,0.36)" stroke-width="0.55"/>` +
-                  `<circle cx="0" cy="0" r="${fmt(er)}" fill="#020305" stroke="rgba(244,248,255,0.95)" stroke-width="0.7"/>` +
-                  `<path d="M${fmt(er * 0.72)},${fmt(-er * 0.72 - 1.6)} L${fmt(er * 0.72)},${fmt(-er * 0.72 + 1.6)} M${fmt(er * 0.72 - 1.6)},${fmt(-er * 0.72)} L${fmt(er * 0.72 + 1.6)},${fmt(-er * 0.72)}" stroke="#ffffff" stroke-width="0.55" stroke-linecap="round"/>` +
-                  `<circle cx="${fmt(er * 0.72)}" cy="${fmt(-er * 0.72)}" r="0.7" fill="#ffffff"/>` +
-                  `</g>`
-              );
-            }
-          } else {
-            const sr = 2.0 + seededNoise(idxSeed, 77) * 1.9;
-            const sx = ox + p.nx * 2.3;
-            const sy = oy + p.ny * 2.3;
-            pushOrn(
-              `<path d="M0,${fmt(-sr)} Q0,0 ${fmt(sr)},0 Q0,0 0,${fmt(sr)} Q0,0 ${fmt(-sr)},0 Q0,0 0,${fmt(-sr)} Z" ` +
-                `transform="translate(${fmt(sx)},${fmt(sy)})" fill="#f0f5ff" opacity="0.94"/>`
-            );
-            if (seededNoise(idxSeed, 79) > 0.38) {
-              const bp = samplePerimeter(
-                clamp(localD + swingSign * (13 + seededNoise(idxSeed, 81) * 8), spanStart, spanStart + spanLen),
-                W,
-                H,
-                c,
-                m
-              );
-              const bx = bp.x + bp.nx * 1.8;
-              const by = bp.y + bp.ny * 1.8;
-              pushOrn(
-                `<line x1="${fmt(sx)}" y1="${fmt(sy)}" x2="${fmt(bx)}" y2="${fmt(by)}" stroke="rgba(210,226,248,0.38)" stroke-width="0.42" stroke-dasharray="1.4 1.4"/>` +
-                  `<circle cx="${fmt(bx)}" cy="${fmt(by)}" r="0.85" fill="#e4eeff" opacity="0.9"/>`
-              );
-            }
-          }
-        } else if (season === "helios") {
-          // İmparator Tacı / Altın Defne Tacı ve Kutsal Hale (diken yok):
-          // Antik Roma/Yunan defne yaprakları ve kavisli altın taç kemerleri.
-          const cScale = sizeRand * 0.92;
-          if (pick === 0 && seededNoise(idxSeed, 71) > 0.45) {
-            // Kavisli İmparator Tacı kemeri + ortada yakut/altın mücevher
-            pushOrn(
-              `<g transform="translate(${fmt(ox)},${fmt(oy)}) rotate(${fmt(outAng + 90)}) scale(${fmt(cScale)})">` +
-                `<path d="M-5.2,0 Q-2.6,-4.2 0,-4.8 Q2.6,-4.2 5.2,0" fill="none" stroke="#f5b935" stroke-width="1.35" stroke-linecap="round"/>` +
-                `<path d="M-4.6,0 Q-2.3,-3.5 0,-4.0 Q2.3,-3.5 4.6,0" fill="none" stroke="#fff4c4" stroke-width="0.45" stroke-linecap="round"/>` +
-                `<circle cx="0" cy="-4.8" r="1.25" fill="#ffd966" stroke="#8a5608" stroke-width="0.38"/>` +
-                `<circle cx="-0.3" cy="-5.1" r="0.35" fill="#ffffff"/>` +
-                `</g>`
-            );
-          } else {
-            // Çift yönlü zarif altın defne yaprağı (Emperor Laurel)
-            const leafDir = swingSign * (32 + seededNoise(idxSeed, 73) * 18);
-            pushOrn(
-              `<g transform="translate(${fmt(ox)},${fmt(oy)}) rotate(${fmt(outAng + leafDir)}) scale(${fmt(cScale)})">` +
-                `<path d="M0,0 C1.6,-2.2 4.6,-2.3 6.8,0 C4.6,2.3 1.6,2.2 0,0 Z" fill="#e6a928" stroke="#825008" stroke-width="0.4"/>` +
-                `<path d="M0.8,0 L5.4,0" stroke="#fff3c4" stroke-width="0.42" stroke-linecap="round"/>` +
-                `</g>`
-            );
-          }
-        } else if (season === "wave") {
-          // Büyük Dalga (2. SS Hokusai dalgası estetiği):
-          // Kıvrılan Prusya mavisi dalga tepesi + beyaz köpük kıvrımları.
-          const wScale = sizeRand * 0.92;
-          pushOrn(
-            `<g transform="translate(${fmt(ox)},${fmt(oy)}) rotate(${fmt(outAng + tilt * 0.55)}) scale(${fmt(wScale)})">` +
-              `<path d="M-2.5,0 C-1.5,-3.8 3.2,-5.4 6.4,-3.2 C8.2,-1.9 7.8,0.4 5.8,0.8 C6.8,-0.8 5.2,-2.2 3.2,-1.6 C1.6,-1.1 0.8,0.2 0,0 Z" ` +
-              `fill="#1c4e80" stroke="#e8f4fc" stroke-width="0.48" stroke-linejoin="round"/>` +
-              `<path d="M3.8,-3.5 C5.4,-3.8 6.8,-2.8 6.6,-1.4" fill="none" stroke="#ffffff" stroke-width="0.72" stroke-linecap="round"/>` +
-              `</g>`
-          );
-        } else if (season === "minecraft") {
-          // Minecraft: Asılı sıcak fenerler + çevresinde ışık halesi ve piksel yosun/kıvılcım
-          const mScale = sizeRand * 0.95;
-          if (pick === 0 || seededNoise(idxSeed, 61) > 0.62) {
-            const gid = `mcGlow${uid}-${idxSeed}`;
-            pushOrn(
-              `<g class="mc-lantern" data-x="${fmt(ox)}" data-y="${fmt(oy)}" transform="translate(${fmt(ox)},${fmt(oy)})">` +
-                `<g class="mc-lantern-swing"><g transform="scale(${fmt(mScale)})">` +
-                `<defs><radialGradient id="${gid}" cx="50%" cy="50%" r="50%">` +
-                  `<stop offset="0%" stop-color="#ffe785" stop-opacity="0.72"/>` +
-                  `<stop offset="45%" stop-color="#ff9d2e" stop-opacity="0.28"/>` +
-                  `<stop offset="100%" stop-color="#ff9d2e" stop-opacity="0"/>` +
-                `</radialGradient></defs>` +
-                `<circle cx="0" cy="4.5" r="13.5" fill="url(#${gid})"/>` +
-                `<rect x="-0.6" y="-2.2" width="1.2" height="2.4" fill="#3b4352"/>` +
-                `<rect x="-2.5" y="0" width="5" height="1.4" fill="#2c323f"/>` +
-                `<rect x="-3.4" y="1.4" width="6.8" height="6.8" fill="#343b4a" stroke="#181c24" stroke-width="0.45"/>` +
-                `<rect x="-2.3" y="2.4" width="4.6" height="4.8" fill="#d9721e"/>` +
-                `<rect x="-1.6" y="3.0" width="3.2" height="3.6" fill="#ffba3b"/>` +
-                `<rect x="-0.9" y="3.7" width="1.8" height="2.2" fill="#fff8b0"/>` +
-                `<rect x="-3.4" y="8.2" width="6.8" height="1.2" fill="#232833"/>` +
-                `</g></g></g>`
-            );
-          } else {
-            // Piksel yosun yaprağı & minik ışık zerreciği
-            pushOrn(
-              `<g transform="translate(${fmt(ox)},${fmt(oy)}) rotate(${fmt(outAng + tilt * 0.4)}) scale(${fmt(mScale)})">` +
-                `<rect x="0" y="-2" width="4" height="4" fill="#469e3d" stroke="#1e4d1b" stroke-width="0.45"/>` +
-                `<rect x="2.4" y="-3.2" width="3.2" height="3.2" fill="#63bf54"/>` +
-                `<rect x="5" y="0.6" width="1.5" height="1.5" fill="#ffe680" opacity="0.85"/>` +
-                `</g>`
-            );
-          }
-        } else if (season === "rdr") {
-          // RDR Vahşi Batı: Kuru çöl otları ve krem rengi kuru çalı (tumbleweed) demetleri
-          const rScale = sizeRand * 0.96;
-          if (pick === 0 && seededNoise(idxSeed, 61) > 0.5) {
-            pushOrn(
-              `<g transform="translate(${fmt(ox)},${fmt(oy)}) scale(${fmt(rScale)})">` +
-                `<circle cx="0" cy="0" r="4.6" fill="rgba(232,213,181,0.18)" stroke="#d9c098" stroke-width="0.55"/>` +
-                `<path d="M-3.5,-1.2 Q0,-3.8 3.6,-1.0 M-3.8,1.2 Q0,3.8 3.4,1.2 M-1.5,-3.6 Q2.2,0 -1.2,3.6 M1.6,-3.6 Q-2.2,0 1.4,3.6" fill="none" stroke="#efe0c6" stroke-width="0.6" stroke-linecap="round"/>` +
+              `<g transform="translate(${fmt(ex)},${fmt(ey)}) rotate(${fmt(outAng + 35)})">` +
+                `<circle cx="0" cy="0" r="${fmt(er * 1.35)}" fill="none" stroke="rgba(205,222,248,0.22)" stroke-width="0.55"/>` +
+                `<path d="M0,${fmt(-er)} A${fmt(er)},${fmt(er)} 0 1,1 0,${fmt(er)} A${fmt(er * 0.72)},${fmt(er * 0.72)} 0 1,0 0,${fmt(-er)} Z" ` +
+                `fill="#e8f0fc" stroke="#040508" stroke-width="0.3"/>` +
                 `</g>`
             );
           } else {
             pushOrn(
-              `<g transform="translate(${fmt(ox)},${fmt(oy)}) rotate(${fmt(outAng + tilt)}) scale(${fmt(rScale)})">` +
-                `<path d="M0,0 Q3.5,-2.5 7.5,-1.2 M0,0 Q4.2,0.5 8.2,1.6 M0,0 Q2.8,2.6 6.2,3.5" fill="none" stroke="#e3cba6" stroke-width="0.85" stroke-linecap="round"/>` +
-                `<circle cx="7.4" cy="-1.2" r="0.65" fill="#f5e6cc"/>` +
+              `<g transform="translate(${fmt(ex)},${fmt(ey)})">` +
+                `<circle cx="0" cy="0" r="${fmt(er * 1.65)}" fill="none" stroke="rgba(185,210,245,0.18)" stroke-width="0.9"/>` +
+                `<circle cx="0" cy="0" r="${fmt(er * 1.28)}" fill="none" stroke="rgba(220,235,255,0.36)" stroke-width="0.55"/>` +
+                `<circle cx="0" cy="0" r="${fmt(er)}" fill="#020305" stroke="rgba(244,248,255,0.95)" stroke-width="0.7"/>` +
+                `<path d="M${fmt(er * 0.72)},${fmt(-er * 0.72 - 1.6)} L${fmt(er * 0.72)},${fmt(-er * 0.72 + 1.6)} M${fmt(er * 0.72 - 1.6)},${fmt(-er * 0.72)} L${fmt(er * 0.72 + 1.6)},${fmt(-er * 0.72)}" stroke="#ffffff" stroke-width="0.55" stroke-linecap="round"/>` +
+                `<circle cx="${fmt(er * 0.72)}" cy="${fmt(-er * 0.72)}" r="0.7" fill="#ffffff"/>` +
                 `</g>`
             );
           }
         } else {
-          // Altın Sarmaşık (Gilded): lüks kıvrımlı 3-loblu altın sarmaşık yaprakları,
-          // ince damarlar, antik Yunan rozetleri ve altın inci salkımları.
-          const gScale = sizeRand * 1.02;
-          const gFill = leafShades[idxSeed % leafShades.length];
-          if (pick === 0 && seededNoise(idxSeed, 73) > 0.56) {
-            // Antik altın rozet + inci merkezi
-            const petals = [0, 60, 120, 180, 240, 300]
-              .map((deg) => `<ellipse cx="2.3" cy="0" rx="1.85" ry="0.95" transform="rotate(${deg})" fill="#f0c44e" stroke="#7d540c" stroke-width="0.32"/>`)
-              .join("");
-            pushOrn(
-              `<g transform="translate(${fmt(ox)},${fmt(oy)}) rotate(${fmt(outAng + tilt)}) scale(${fmt(ornScale * 0.92)})">` +
-                petals +
-                `<circle cx="0" cy="0" r="1.0" fill="#fff8dc" stroke="#8a5a12" stroke-width="0.3"/>` +
-                `</g>`
+          const sr = 2.0 + seededNoise(idxSeed, 77) * 1.9;
+          const sx = ox + p.nx * 2.3;
+          const sy = oy + p.ny * 2.3;
+          pushOrn(
+            `<path d="M0,${fmt(-sr)} Q0,0 ${fmt(sr)},0 Q0,0 0,${fmt(sr)} Q0,0 ${fmt(-sr)},0 Q0,0 0,${fmt(-sr)} Z" ` +
+              `transform="translate(${fmt(sx)},${fmt(sy)})" fill="#f0f5ff" opacity="0.94"/>`
+          );
+          if (seededNoise(idxSeed, 79) > 0.38) {
+            const bp = samplePerimeter(
+              clamp(localD + swingSign * (13 + seededNoise(idxSeed, 81) * 8), spanStart, spanStart + spanLen),
+              W,
+              H,
+              c,
+              m
             );
-          } else {
-            // Zarif oyulmuş altın sarmaşık yaprağı
+            const bx = bp.x + bp.nx * 1.8;
+            const by = bp.y + bp.ny * 1.8;
             pushOrn(
-              `<g transform="translate(${fmt(ox)},${fmt(oy)}) rotate(${fmt(outAng + tilt)}) scale(${fmt(gScale)})">` +
-                `<path d="M0,0 C1.4,-2.5 3.6,-4.2 5.6,-2.8 C5.1,-1.2 7.0,-1.4 9.0,0 C7.0,1.4 5.1,1.2 5.6,2.8 C3.6,4.2 1.4,2.5 0,0 Z" ` +
-                `fill="${gFill}" stroke="#754c08" stroke-width="0.48"/>` +
-                `<path d="M0.6,0 L7.2,0 M2.5,0 L4.5,-1.9 M2.5,0 L4.5,1.9" stroke="#fff4c8" stroke-width="0.42" fill="none" stroke-linecap="round" opacity="0.82"/>` +
-                `</g>`
+              `<line x1="${fmt(sx)}" y1="${fmt(sy)}" x2="${fmt(bx)}" y2="${fmt(by)}" stroke="rgba(210,226,248,0.38)" stroke-width="0.42" stroke-dasharray="1.4 1.4"/>` +
+                `<circle cx="${fmt(bx)}" cy="${fmt(by)}" r="0.85" fill="#e4eeff" opacity="0.9"/>`
             );
-            // İkinci küçük altın yaprak veya altın üzüm tanesi
-            if (seededNoise(idxSeed, 75) > 0.45) {
-              pushOrn(
-                `<circle cx="${fmt(ox + p.nx * 2.5 + p.tx * swingSign * 2)}" cy="${fmt(oy + p.ny * 2.5 + p.ty * swingSign * 2)}" r="1.2" fill="#ffe699" stroke="#8a5a12" stroke-width="0.35"/>`
-              );
-            }
+          }
+        }
+      } else if (season === "helios") {
+        const cScale = sizeRand * 0.92;
+        if (pick === 0 && seededNoise(idxSeed, 71) > 0.45) {
+          pushOrn(
+            `<g transform="translate(${fmt(ox)},${fmt(oy)}) rotate(${fmt(outAng + 90)}) scale(${fmt(cScale)})">` +
+              `<path d="M-5.2,0 Q-2.6,-4.2 0,-4.8 Q2.6,-4.2 5.2,0" fill="none" stroke="#f5b935" stroke-width="1.35" stroke-linecap="round"/>` +
+              `<path d="M-4.6,0 Q-2.3,-3.5 0,-4.0 Q2.3,-3.5 4.6,0" fill="none" stroke="#fff4c4" stroke-width="0.45" stroke-linecap="round"/>` +
+              `<circle cx="0" cy="-4.8" r="1.25" fill="#ffd966" stroke="#8a5608" stroke-width="0.38"/>` +
+              `<circle cx="-0.3" cy="-5.1" r="0.35" fill="#ffffff"/>` +
+              `</g>`
+          );
+        } else {
+          const leafDir = swingSign * (32 + seededNoise(idxSeed, 73) * 18);
+          pushOrn(
+            `<g transform="translate(${fmt(ox)},${fmt(oy)}) rotate(${fmt(outAng + leafDir)}) scale(${fmt(cScale)})">` +
+              `<path d="M0,0 C1.6,-2.2 4.6,-2.3 6.8,0 C4.6,2.3 1.6,2.2 0,0 Z" fill="#e6a928" stroke="#825008" stroke-width="0.4"/>` +
+              `<path d="M0.8,0 L5.4,0" stroke="#fff3c4" stroke-width="0.42" stroke-linecap="round"/>` +
+              `</g>`
+          );
+        }
+      } else {
+        const gScale = sizeRand * 1.02;
+        const gFill = leafShades[idxSeed % leafShades.length];
+        if (pick === 0 && seededNoise(idxSeed, 73) > 0.56) {
+          const petals = [0, 60, 120, 180, 240, 300]
+            .map((deg) => `<ellipse cx="2.3" cy="0" rx="1.85" ry="0.95" transform="rotate(${deg})" fill="#f0c44e" stroke="#7d540c" stroke-width="0.32"/>`)
+            .join("");
+          pushOrn(
+            `<g transform="translate(${fmt(ox)},${fmt(oy)}) rotate(${fmt(outAng + tilt)}) scale(${fmt(ornScale * 0.92)})">` +
+              petals +
+              `<circle cx="0" cy="0" r="1.0" fill="#fff8dc" stroke="#8a5a12" stroke-width="0.3"/>` +
+              `</g>`
+          );
+        } else {
+          pushOrn(
+            `<g transform="translate(${fmt(ox)},${fmt(oy)}) rotate(${fmt(outAng + tilt)}) scale(${fmt(gScale)})">` +
+              `<path d="M0,0 C1.4,-2.5 3.6,-4.2 5.6,-2.8 C5.1,-1.2 7.0,-1.4 9.0,0 C7.0,1.4 5.1,1.2 5.6,2.8 C3.6,4.2 1.4,2.5 0,0 Z" ` +
+              `fill="${gFill}" stroke="#754c08" stroke-width="0.48"/>` +
+              `<path d="M0.6,0 L7.2,0 M2.5,0 L4.5,-1.9 M2.5,0 L4.5,1.9" stroke="#fff4c8" stroke-width="0.42" fill="none" stroke-linecap="round" opacity="0.82"/>` +
+              `</g>`
+          );
+          if (seededNoise(idxSeed, 75) > 0.45) {
+            pushOrn(
+              `<circle cx="${fmt(ox + p.nx * 2.5 + p.tx * swingSign * 2)}" cy="${fmt(oy + p.ny * 2.5 + p.ty * swingSign * 2)}" r="1.2" fill="#ffe699" stroke="#8a5a12" stroke-width="0.35"/>`
+            );
           }
         }
       }
     }
 
-    // Irregular organic breathing room between clusters (so flowers/leaves don't look stamped!).
     const baseGap = season === "blossom" ? 24 : 20;
     const randomGap = seededNoise(clusterIdx, 61) * (season === "blossom" ? 30 : 24);
     cursorD += clusterSize * 8 + baseGap + randomGap;
     clusterIdx++;
   }
 
-  // Foliage pass: a stem carrying only bloom clusters still reads as wire.
-  // Small paired leaves grow along the WHOLE vine (notch and dock alike so both
-  // surfaces look equally cared for), and every season gets its own small stem
-  // detail: dew for rain, berries for autumn, closed buds for blossom.
   {
     const leafStep = season === "blossom" ? 19 : 17;
     const leafCount = Math.max(3, Math.round(spanLen / leafStep));
     for (let li = 0; li < leafCount; li++) {
       const t = (li + 0.2 + seededNoise(li, 601) * 0.6) / leafCount;
-      // The stem thins out at the ends, so the foliage must thin out with it:
-      // a full leaf row over a dissolving stem reads as a hard cut.
       const leafDensity = growthProfile ? growthProfile(t) : 1;
       if (leafDensity < 0.24) continue;
       ornT = t;
       const p = samplePerimeter(spanStart + t * spanLen, W, H, c, m);
-      if (seededNoise(li, 603) > 0.78) continue; // a few gaps keep it organic
-      // Sparse ends: leaves themselves shrink and thin out, not just disappear.
+      if (seededNoise(li, 603) > 0.78) continue;
       if (seededNoise(li, 627) > 0.28 + leafDensity * 0.95) continue;
 
       const outAng = (Math.atan2(p.ny, p.nx) * 180) / Math.PI;
@@ -1522,18 +1164,6 @@ function buildPerimeterMarkup(
       const y = p.y + p.ny * off;
       const shade = leafShades[li % leafShades.length];
       const sc = (0.66 + seededNoise(li, 607) * 0.5) * (0.55 + 0.45 * leafDensity);
-
-      if (season === "bordeaux") {
-        // Zarif yakut damlacıkları ve koyu altın barok noktalar.
-        if (seededNoise(li, 613) > 0.42) {
-          const r = sc * 1.05 + 0.35;
-          pushOrn(
-            `<circle cx="${fmt(x)}" cy="${fmt(y)}" r="${fmt(r)}" fill="#4a0410" stroke="rgba(218,55,85,0.55)" stroke-width="0.36"/>` +
-              `<circle cx="${fmt(x - r * 0.28)}" cy="${fmt(y - r * 0.28)}" r="${fmt(r * 0.25)}" fill="rgba(255,205,215,0.65)"/>`
-          );
-        }
-        continue;
-      }
 
       if (season === "eclipse") {
         if (seededNoise(li, 613) > 0.48) {
@@ -1553,56 +1183,13 @@ function buildPerimeterMarkup(
         continue;
       }
 
-      if (season === "wave") {
-        if (seededNoise(li, 613) > 0.45) {
-          pushOrn(
-            `<circle cx="${fmt(x)}" cy="${fmt(y)}" r="${fmt(0.9 * sc + 0.3)}" fill="#eef7ff" stroke="#2d6ea8" stroke-width="0.32" opacity="0.88"/>`
-          );
-        }
-        continue;
-      }
-
-      if (season === "marble") {
-        // Smaller sculpted Carrara marble ivy leaves along the vine.
-        if (seededNoise(li, 613) > 0.34) {
-          pushOrn(
-            `<g transform="translate(${fmt(x)},${fmt(y)}) rotate(${fmt(outAng + side * (42 + seededNoise(li, 611) * 24))}) scale(${fmt(sc * 0.78)})">` +
-              `<path d="M0,0 C1.2,-2.2 3.2,-3.6 4.9,-2.4 C4.5,-1.0 6.2,-1.2 7.8,0 C6.2,1.2 4.5,1.0 4.9,2.4 C3.2,3.6 1.2,2.2 0,0 Z" ` +
-              `fill="${shade}" stroke="#7e8692" stroke-width="0.45"/>` +
-              `<path d="M0.5,0 L6.3,0" stroke="#8a92a0" stroke-width="0.36" stroke-linecap="round"/>` +
-              `</g>`
-          );
-        }
-        continue;
-      }
-
-      if (season === "venom") {
-        // Yapışık simbiyot damarları: yüzeye (-p.nx) ve yanlara doğru sıvanan ince ağ lifleri.
-        if (seededNoise(li, 613) > 0.35) {
-          const span = 5.5 + seededNoise(li, 617) * 6.5;
-          const depth = 2.0 + seededNoise(li, 619) * 3.2;
-          const ex = p.x + p.tx * side * span;
-          const ey = p.y + p.ty * side * span;
-          const mx = (p.x + ex) * 0.5 - p.nx * depth;
-          const my = (p.y + ey) * 0.5 - p.ny * depth;
-          const d = `M ${fmt(p.x)},${fmt(p.y)} Q ${fmt(mx)},${fmt(my)} ${fmt(ex)},${fmt(ey)}`;
-          pushOrn(
-            `<path d="${d}" fill="none" stroke="#040507" stroke-width="${fmt(1.1 * sc + 0.45)}" stroke-linecap="round"/>` +
-              `<path d="${d}" fill="none" stroke="rgba(225,236,244,0.42)" stroke-width="0.3" stroke-linecap="round"/>`
-          );
-        }
-        continue;
-      }
-
       if (season === "gilded") {
-        // Greek gold: studs and small rosettes along the stem, no leaves.
         if (seededNoise(li, 613) > 0.42) {
           pushOrn(
             `<circle cx="${fmt(x)}" cy="${fmt(y)}" r="${fmt(0.95 * sc + 0.45)}" fill="#f6d98a" stroke="#7d540c" stroke-width="0.35"/>` +
               `<circle cx="${fmt(x)}" cy="${fmt(y)}" r="${fmt(0.35 * sc + 0.2)}" fill="#fffbe6"/>`
           );
         } else if (seededNoise(li, 619) > 0.5) {
-          // A little rosette of gold petals, like a coin boss.
           const petals = [0, 60, 120, 180, 240, 300]
             .map((deg) => `<ellipse cx="1.5" cy="0" rx="1.15" ry="0.62" transform="rotate(${deg})" fill="#e8b83e" stroke="#7d540c" stroke-width="0.25"/>`)
             .join("");
@@ -1616,7 +1203,6 @@ function buildPerimeterMarkup(
         continue;
       }
 
-      // A leaf with a lighter midrib reads as a leaf even at 1:1 zoom.
       pushOrn(
         `<g transform="translate(${fmt(x)},${fmt(y)}) rotate(${fmt(outAng + side * (46 + seededNoise(li, 611) * 26))}) scale(${fmt(sc)})">` +
           `<path d="M0,0 C1.9,-2.1 4.9,-1.9 6.6,0 C4.9,1.9 1.9,2.1 0,0 Z" fill="${shade}" stroke="${leafEdge}" stroke-width="0.42"/>` +
@@ -1625,7 +1211,6 @@ function buildPerimeterMarkup(
           `</g>`
       );
 
-      // A second, smaller leaf tucked behind: real sprigs are never one leaf.
       if (seededNoise(li, 613) > 0.42) {
         pushOrn(
           `<g transform="translate(${fmt(x)},${fmt(y)}) rotate(${fmt(outAng - side * (30 + seededNoise(li, 617) * 22))}) scale(${fmt(sc * 0.66)})">` +
@@ -1634,7 +1219,6 @@ function buildPerimeterMarkup(
         );
       }
 
-      // Season-specific detail sitting on the leaf/stem.
       if (season === "rain" && seededNoise(li, 619) > 0.5) {
         pushOrn(
           `<circle cx="${fmt(x + p.nx * 1.6)}" cy="${fmt(y + p.ny * 1.6)}" r="${fmt(0.85 + seededNoise(li, 621) * 0.5)}" fill="rgba(214,242,255,0.9)" stroke="rgba(255,255,255,0.85)" stroke-width="0.3"/>`
@@ -1651,14 +1235,10 @@ function buildPerimeterMarkup(
     }
   }
 
-  // Rain gets a "wet glass" sheen along the free edge, under the vine: a soft
-  // blue halo plus a thin bright water line that fades toward the bezel.
   let wetRim = "";
   if (season === "rain") {
     const wetId = `kiroWetRim-${uid}`;
     const wetBlur = `kiroWetBlur-${uid}`;
-    // The notch sheen follows the vine span (and its fade), so the wet edge
-    // never draws a green frame up both flanks either.
     const [wetStart, wetLen] = isNotch ? [spanStart, spanLen] : contourSpan(W, H, c, m);
     const wetCount = Math.max(40, Math.round(wetLen / 3));
     const wetPts: string[] = [];
@@ -1698,9 +1278,6 @@ function buildPerimeterMarkup(
       wetChunks.join("");
   }
 
-  // The stems and ornaments already carry their own opacity ramp along the vine
-  // (see `fadeAt`), so no extra mask is needed here: a group-level mask would
-  // slice across the flanks of a tall panel.
   return `<g class="season-perim-vine">${wetRim}${stemsSvg}${ornaments.join("")}</g>`;
 }
 
@@ -1948,6 +1525,12 @@ export function SeasonLayer({
   const season = seasonOverride !== undefined ? seasonOverride : activeSeason;
   const frostSpreadEnabled = useFrostSpread();
   const petSettings = usePetSettings();
+  const packVer = useInstalledPacks();
+
+  useEffect(() => {
+    activatePackStyle(season);
+    return () => activatePackStyle(null);
+  }, [season, packVer]);
   const entitlements = useEntitlements();
   const petPreview = usePetPreview();
   // Every pet is part of the "Kiro Pets" pack (or the Lifetime bundle), except
@@ -1976,9 +1559,6 @@ export function SeasonLayer({
       (openBottom ? petSettings.surface === "dock" : petSettings.surface === "notch"));
   const effectivePetSeason: SeasonEffect | null = season;
   const renderedPetSeason: SeasonEffect | null = petPreview ?? effectivePetSeason;
-  // Only an accessory the user picked in settings is drawn. The pet is theme
-  // artwork; dressing it up on its own read as a sticker pasted onto the sprite,
-  // so the seasonal default stays switched off.
   const accessoryDress: PetDress = petSettings.accessory as PetDress;
   const petScaleMult =
     petScaleOverride ??
@@ -1993,6 +1573,8 @@ export function SeasonLayer({
   // window does that). While it is out, the dock copy hides so there is only
   // ever one of it on screen. Only a ref is needed: the frame loop reads it.
   const perchedRef = useRef(false);
+  const followingRef = useRef(false);
+  const rapidClickRef = useRef({ count: 0, lastAt: 0 });
   const brainRef = useRef({
     cpu: 0,
     ram: 0,
@@ -2033,7 +1615,7 @@ export function SeasonLayer({
       b.morning = isMorning();
     }, 60_000);
     return () => window.clearInterval(timer);
-  }, [accessoryDress, ambient]);
+  }, [accessoryDress]);
 
   useEffect(() => {
     brainRef.current.happiness = happiness;
@@ -2044,7 +1626,75 @@ export function SeasonLayer({
   useEffect(() => {
     let alive = true;
     let offPerch: (() => void) | undefined;
+    let offFollow: (() => void) | undefined;
     let offNotify: (() => void) | undefined;
+    let offSleepFn: (() => void) | undefined;
+    let offSync: (() => void) | undefined;
+    let offTreat: (() => void) | undefined;
+    let offPlay: (() => void) | undefined;
+
+    const triggerReaction = (kind: "treat" | "play") => {
+      const sim = simRef.current;
+      const cr = sim.crab;
+      const pSeason = sim.petSeason;
+      if (!sim.petAllowed || !pSeason || !cr.active) return;
+      const pPack = getLoadedPack(pSeason);
+      const tr = dateLocale().startsWith("tr");
+      const petName = petSettings.name;
+      cr.sleeping = false;
+      cr.awakeFor = 16;
+      cr.pauseTimer = 0;
+      cr.heartTimer = 1.6;
+      cr.heartBurstTimer = 1.45;
+      cr.pettedTimer = 1.1;
+      cr.mood = "happy";
+      cr.moodTimer = kind === "treat" ? 1.8 : 2.1;
+      cr.hopVy = kind === "treat" ? -185 : -215;
+      cr.hopY = -2;
+      cr.scaleBoost = kind === "treat" ? 0.28 : 0.3;
+      if (kind === "play") {
+        cr.dir = cr.dir === 1 ? -1 : 1;
+      }
+      const quotes = kind === "treat"
+        ? (tr
+            ? [
+                ...(petName ? [`${petName} bayıldı! ♥`] : []),
+                "Çok sevindim! ♥",
+                "En iyi arkadaşım! ✨",
+                "Sıcacık hissettirdi ♥",
+              ]
+            : [
+                ...(petName ? [`${petName} loved it! ♥`] : []),
+                "So happy! ♥",
+                "Best friend ever! ✨",
+                "Warm & cozy ♥",
+              ])
+        : (tr
+            ? [
+                ...(petName ? [`${petName} zıplıyor!`] : []),
+                "Yaşasın oyun! ✨",
+                "Hadi oynayalım!",
+                "Enerjim tavan! ♥",
+              ]
+            : [
+                ...(petName ? [`${petName} has zoomies!`] : []),
+                "Playtime! ✨",
+                "Wheee! ♥",
+                "Zoom zoom!",
+              ]);
+      cr.speechText = quotes[Math.floor(Math.random() * quotes.length)];
+      cr.speechTimer = 2.6;
+      const burstKind: ScatteredParticle["kind"] =
+        pPack?.behavior?.scatteredKind ??
+        (pSeason === "rain" ? "droplet"
+        : pSeason === "leaves" ? "leaf"
+        : pSeason === "blossom" ? "petal"
+        : "spark");
+      const burstY = sim.ridgeEdge === "bottom" ? sim.h : 0;
+      const burstVy = sim.ridgeEdge === "bottom" ? 65 : -65;
+      spawnScattered(sim, burstKind, cr.x, burstY, -cr.dir * 42, burstVy, kind === "play" ? 10 : 8);
+    };
+
     try {
       listen<string>("kiro-pet-perch", (event) => {
         if (!alive) return;
@@ -2056,6 +1706,30 @@ export function SeasonLayer({
         else offPerch = fn;
       }).catch(() => {});
 
+      listen<boolean>("kiro-pet-follow-state", (event) => {
+        if (!alive) return;
+        const wasFollowing = followingRef.current;
+        const next = !!event.payload;
+        followingRef.current = next;
+        if (wasFollowing && !next) {
+          const cr = simRef.current.crab;
+          if (cr.active) {
+            cr.sleeping = false;
+            cr.awakeFor = 10;
+            cr.pauseTimer = 0;
+            cr.hopVy = -110;
+            cr.hopY = -2;
+            cr.scaleBoost = 0.14;
+            cr.heartTimer = 0;
+            cr.heartBurstTimer = 0;
+            cr.speechTimer = 0;
+          }
+        }
+      }).then((fn) => {
+        if (!alive) fn();
+        else offFollow = fn;
+      }).catch(() => {});
+
       listen<unknown>("kiro-pet-notify", () => {
         if (!alive) return;
         brainRef.current.notifyAt = performance.now();
@@ -2063,13 +1737,64 @@ export function SeasonLayer({
         if (!alive) fn();
         else offNotify = fn;
       }).catch(() => {});
+
+      listen<boolean>("kiro-pet-sleep-now", (event) => {
+        if (!alive) return;
+        const cr = simRef.current.crab;
+        if (event.payload) {
+          cr.sleeping = true;
+          cr.awakeFor = 0;
+          cr.mood = "roam";
+          cr.moodTimer = 0;
+          cr.hopY = 0;
+          cr.hopVy = 0;
+        } else {
+          cr.sleeping = false;
+          cr.awakeFor = 12;
+        }
+      }).then((fn) => {
+        if (!alive) fn();
+        else offSleepFn = fn;
+      }).catch(() => {});
+
+      listen<PetSyncPayload>(PET_HAPPINESS_EVENT, (event) => {
+        if (!alive || !event.payload) return;
+        syncPetStateFromPayload(event.payload);
+        if (typeof event.payload.happiness === "number") {
+          setHappiness(event.payload.happiness);
+        }
+      }).then((fn) => {
+        if (!alive) fn();
+        else offSync = fn;
+      }).catch(() => {});
+
+      listen<unknown>(PET_TREAT_EVENT, () => {
+        if (!alive) return;
+        triggerReaction("treat");
+      }).then((fn) => {
+        if (!alive) fn();
+        else offTreat = fn;
+      }).catch(() => {});
+
+      listen<unknown>(PET_PLAY_EVENT, () => {
+        if (!alive) return;
+        triggerReaction("play");
+      }).then((fn) => {
+        if (!alive) fn();
+        else offPlay = fn;
+      }).catch(() => {});
     } catch {
       /* no Tauri host (preview harness) */
     }
     return () => {
       alive = false;
       offPerch?.();
+      offFollow?.();
       offNotify?.();
+      offSleepFn?.();
+      offSync?.();
+      offTreat?.();
+      offPlay?.();
     };
   }, []);
 
@@ -2116,8 +1841,14 @@ export function SeasonLayer({
   const clumpPartRefs = useRef<(HTMLSpanElement | null)[]>([]);
   const snowmanRefs = useRef<(HTMLSpanElement | null)[]>([]);
   const petRef = useRef<HTMLSpanElement | null>(null);
+  const petHeartRef = useRef<HTMLSpanElement | null>(null);
+  const petHeartBurstRefs = useRef<(HTMLSpanElement | null)[]>([]);
+  const petNameRef = useRef<HTMLSpanElement | null>(null);
+  const petZzzRef = useRef<HTMLSpanElement | null>(null);
+  const petSpeechRef = useRef<HTMLSpanElement | null>(null);
   const perimeterGroupRef = useRef<SVGGElement | null>(null);
   const popRefs = useRef<(HTMLSpanElement | null)[]>([]);
+  const tumbleweedRefs = useRef<(HTMLSpanElement | null)[]>([]);
   const simRef = useRef<{
     bins: Float32Array;
     profile: Float32Array;
@@ -2127,6 +1858,7 @@ export function SeasonLayer({
     icicles: IcicleSpec[];
     iceHealth: Float32Array;
     lanterns: { el: SVGGElement; x: number; y: number; angle: number; vel: number }[];
+    tumbleweeds: TumbleweedSpec[];
     falling: FallingParticle[];
     scattered: ScatteredParticle[];
     ripples: RippleSpec[];
@@ -2143,6 +1875,11 @@ export function SeasonLayer({
     lastPointerT: number;
     hasPointer: boolean;
     dirtyDrift: boolean;
+    pileDirty: boolean;
+    lastPerimPaintAt: number;
+    lastPerimKey: string;
+    layerRect: DOMRect | null;
+    wakeRaf: (() => void) | null;
     w: number;
     h: number;
     settledH: number;
@@ -2168,6 +1905,17 @@ export function SeasonLayer({
     icicles: [],
     iceHealth: new Float32Array(0),
     lanterns: [],
+    tumbleweeds: Array.from({ length: MAX_TUMBLEWEEDS }, (_, i) => ({
+      active: false,
+      x: 0,
+      dir: i % 2 === 0 ? 1 : -1,
+      speed: 50,
+      rot: 0,
+      hopY: 0,
+      hopVy: 0,
+      scale: 0.9,
+      cooldown: i === 0 ? 0.6 : 2.8,
+    })),
     falling: Array.from({ length: MAX_FALLING }, () => ({
       active: false,
       x: 0,
@@ -2248,6 +1996,13 @@ export function SeasonLayer({
       scaleBoost: 0,
       sleeping: false,
       awakeFor: 0,
+      heartTimer: 0,
+      heartBurstTimer: 0,
+      pettedTimer: 0,
+      petStreak: 0,
+      lastPetAt: 0,
+      speechText: "",
+      speechTimer: 0,
     },
     pop: Array.from({ length: MAX_POP_PIECES }, () => ({
       active: false,
@@ -2270,6 +2025,11 @@ export function SeasonLayer({
     lastPointerT: 0,
     hasPointer: false,
     dirtyDrift: true,
+    pileDirty: true,
+    lastPerimPaintAt: 0,
+    lastPerimKey: "",
+    layerRect: null as DOMRect | null,
+    wakeRaf: null as (() => void) | null,
     w: 0,
     h: 0,
     settledH: 0,
@@ -2353,9 +2113,8 @@ export function SeasonLayer({
   };
 
   // Repaint the ornaments for a box measured right now, synchronously, without
-  // waiting for React. Used when the notch jumps to a new size or edge: the
-  // first paint must never use the previous surface's geometry, otherwise the
-  // rim is drawn across the panel (or detached) for a frame or two.
+  // waiting for React. Used on every ResizeObserver tick so the perimeter/snow
+  // stays pixel-locked to Framer Motion springs during open/close animations.
   const paintLive = (w: number, h: number, hostCorners?: CornerRadii) => {
     const sim = simRef.current;
     sim.w = w;
@@ -2365,25 +2124,37 @@ export function SeasonLayer({
     sim.radius = radius;
     sim.ridgeEdge = edge === "bottom" && !openBottom ? "bottom" : "top";
     sim.heapable = openBottom;
+    sim.pileDirty = true;
 
     const perimSvg = perimeterSvgRef.current;
     if (perimSvg) {
-      perimSvg.setAttribute("viewBox", `${-PERIM_PAD} ${-PERIM_PAD} ${w + PERIM_PAD * 2} ${h + PERIM_PAD * 2}`);
-      perimSvg.style.width = `${w + PERIM_PAD * 2}px`;
-      perimSvg.style.height = `${h + PERIM_PAD * 2}px`;
+      perimSvg.style.opacity = w > 0 && h > 0 ? "1" : "0";
+      if (w > 0 && h > 0) {
+        perimSvg.setAttribute("viewBox", `${-PERIM_PAD} ${-PERIM_PAD} ${w + PERIM_PAD * 2} ${h + PERIM_PAD * 2}`);
+        perimSvg.style.width = `${w + PERIM_PAD * 2}px`;
+        perimSvg.style.height = `${h + PERIM_PAD * 2}px`;
+      }
     }
 
     const snowSvg = snowSvgRef.current;
-    if (snowSvg) {
+    if (snowSvg && w > 0 && h > 0) {
       snowSvg.setAttribute("viewBox", `0 -24 ${w} ${h + 48}`);
       snowSvg.style.width = `${w}px`;
       snowSvg.style.height = `${h + 48}px`;
     }
 
-    if (!season) return;
+    if (!season || w <= 0 || h <= 0) return;
+
     if (isSnowSurface(season)) {
       syncSnowBinsForWidth(sim, w, season, pile ?? 14);
       sim.dirtyDrift = true;
+      if (sim.bins.length > 0 && sim.profile.length > 0) {
+        const { fill, crest } = buildSnowDriftPath(sim.bins, sim.profile, w, h, sim.corners, sim.ridgeEdge);
+        if (driftPathRef.current) driftPathRef.current.setAttribute("d", fill);
+        if (driftShadowRef.current) driftShadowRef.current.setAttribute("d", fill);
+        if (driftShineRef.current) driftShineRef.current.setAttribute("d", crest);
+        sim.dirtyDrift = false;
+      }
       if (frostSpreadEnabled) {
         drawFrostSpread(frostCanvasRef.current, w, h, sim.corners, sim.ridgeEdge, openBottom);
       }
@@ -2393,19 +2164,29 @@ export function SeasonLayer({
         if (sparkleGroupRef.current) sparkleGroupRef.current.setAttribute("transform", `translate(0 ${dy})`);
       }
     } else if (perimeterGroupRef.current) {
-      perimeterGroupRef.current.innerHTML = buildPerimeterMarkup(
-        season,
-        w,
-        h,
-        sim.corners,
-        { closed: false, edge, openBottom },
-        uid
+      const qW = Math.round(w * 2);
+      const qH = Math.round(h * 2);
+      const perimKey = `${season}|${qW}|${qH}|${sim.corners.tl},${sim.corners.tr},${sim.corners.br},${sim.corners.bl}|${edge}|${openBottom ? 1 : 0}|${packVer}`;
+      if (perimKey === sim.lastPerimKey) {
+        return;
+      }
+      sim.lastPerimKey = perimKey;
+      perimeterGroupRef.current.innerHTML = sanitizeSvgMarkup(
+        buildPerimeterMarkup(
+          season,
+          w,
+          h,
+          sim.corners,
+          { closed: false, edge, openBottom },
+          uid
+        )
       );
-      if (season === "minecraft") {
-        const nodes = Array.from(perimeterGroupRef.current.querySelectorAll<SVGGElement>(".mc-lantern"));
+      const lanSel = getLoadedPack(season)?.behavior?.lanternSelector;
+      if (lanSel) {
+        const nodes = Array.from(perimeterGroupRef.current.querySelectorAll<SVGGElement>(lanSel));
         sim.lanterns = nodes
           .map((node) => {
-            const swing = node.querySelector<SVGGElement>(".mc-lantern-swing");
+            const swing = node.querySelector<SVGGElement>(`${lanSel}-swing`);
             if (!swing) return null;
             return {
               el: swing,
@@ -2416,27 +2197,36 @@ export function SeasonLayer({
             };
           })
           .filter((item): item is { el: SVGGElement; x: number; y: number; angle: number; vel: number } => item !== null);
+      } else {
+        sim.lanterns = [];
       }
     }
   };
 
-  // A layout effect so a move/resize is painted correctly in the same frame.
-  // `step()` keeps the size live during the spring; React only needs the
-  // settled size, so continuous animation frames stay debounced.
+  // A layout effect so every resize tick paints synchronously BEFORE browser Paint
+  // (keeping perimeter/snow frame-synced with Dock & Notch springs without tearing down on pause).
   useLayoutEffect(() => {
+    simRef.current.lastPerimKey = "";
     const el = layerRef.current;
     if (!el) return;
     let settleTimer: number | undefined;
-    let lastCommit = 0;
+    let lastCommittedW = 0;
 
-    const commitGeom = () => {
-      const w = Math.round(el.clientWidth);
-      const h = Math.round(el.clientHeight);
+    const refreshRect = () => {
+      simRef.current.layerRect = el.getBoundingClientRect();
+    };
+
+    const commitGeom = (measuredW?: number, measuredH?: number) => {
+      settleTimer = undefined;
+      const w = Math.round(measuredW ?? el.clientWidth);
+      const h = Math.round(measuredH ?? el.clientHeight);
+      simRef.current.layerRect = el.getBoundingClientRect();
       if (w <= 0 || h <= 0) return;
-      lastCommit = performance.now();
+      lastCommittedW = w;
       const hostCorners = readHostCorners(el);
       const isOpen = openBottom || h > 60;
-      paintLive(w, h, hostCorners);
+      paintLive(measuredW ?? w, measuredH ?? h, hostCorners);
+      simRef.current.wakeRaf?.();
       setGeom((prev) => {
         const sameSize = prev.w === w && prev.h === h;
         const sameCorners =
@@ -2444,57 +2234,44 @@ export function SeasonLayer({
           prev.corners?.tr === hostCorners?.tr &&
           prev.corners?.br === hostCorners?.br &&
           prev.corners?.bl === hostCorners?.bl;
-        // A surface that touches the screen edge on one side is a "panel": it
-        // must not be drawn as a closed rounded rectangle. The notch pill
-        // (36-48 px tall) is the only closed shape, everything taller hugs the
-        // attachment edge instead of faking corners in empty space.
         if (sameSize && sameCorners && prev.open === isOpen) return prev;
         return { w, h, open: isOpen, corners: hostCorners };
       });
     };
 
-    const sync = () => {
-      // A gap in the callbacks means this is not the spring (which fires every
-      // frame) but a jump: the notch changed edge or was re-laid-out. Commit
-      // right away so the new surface is painted before the browser shows it.
-      if (lastCommit === 0 || performance.now() - lastCommit > 250) {
-        if (settleTimer !== undefined) {
-          window.clearTimeout(settleTimer);
-          settleTimer = undefined;
-        }
-        commitGeom();
+    const sync = (entries?: ResizeObserverEntry[]) => {
+      const box = entries?.[0]?.borderBoxSize?.[0];
+      const liveW = box ? box.inlineSize : el.clientWidth;
+      const liveH = box ? box.blockSize : el.clientHeight;
+      if (liveW <= 0 || liveH <= 0) return;
+      simRef.current.layerRect = el.getBoundingClientRect();
+      if (lastCommittedW === 0) {
+        commitGeom(liveW, liveH);
         return;
       }
-      // Paint live in ResizeObserver (same phase as SurfaceShape, after layout
-      // and before paint) so the theme contour never lags behind the glass.
-      // Debounce React state so we don't thrash React/RAF/listeners at 60fps.
-      const w = Math.round(el.clientWidth);
-      const h = Math.round(el.clientHeight);
-      if (w > 0 && h > 0) paintLive(w, h, readHostCorners(el));
+      // Redraw immediately on every resize frame so vines/snow animate in sync with the container.
+      paintLive(liveW, liveH, readHostCorners(el));
+      simRef.current.wakeRaf?.();
       if (settleTimer !== undefined) window.clearTimeout(settleTimer);
-      settleTimer = window.setTimeout(commitGeom, 80);
+      settleTimer = window.setTimeout(() => commitGeom(), 60);
     };
 
     sync();
-    const ro = new ResizeObserver(sync);
+    const ro = new ResizeObserver((entries) => sync(entries));
     ro.observe(el);
+    window.addEventListener("resize", refreshRect);
+    window.addEventListener("scroll", refreshRect, true);
     return () => {
       ro.disconnect();
+      window.removeEventListener("resize", refreshRect);
+      window.removeEventListener("scroll", refreshRect, true);
       if (settleTimer !== undefined) window.clearTimeout(settleTimer);
     };
-  }, [season, openBottom, edge, revision, paused]);
+  }, [season, openBottom, edge, packVer]);
 
   const corners = useMemo(
     () => resolveCorners(geom.w, geom.h, radius, geom.corners),
     [geom.w, geom.h, radius, geom.corners]
-  );
-
-  // Every surface this layer decorates is attached to a screen edge (the notch
-  // to the top bezel, the dock to the bottom), so the border is never a closed
-  // ring: `contourSpan` picks the visible "U".
-  const contour = useMemo<ContourModel>(
-    () => ({ closed: false, edge, openBottom }),
-    [openBottom, edge]
   );
 
   // Where the snow ridge actually sits. The notch pill hangs from the top of the
@@ -2512,32 +2289,18 @@ export function SeasonLayer({
     [season, geom.w, geom.h, ridgeEdge]
   );
 
-  const perimeterMarkup = useMemo(
-    () => (season && geom.w > 0 ? buildPerimeterMarkup(season, geom.w, geom.h, corners, contour, uid) : ""),
-    [season, geom.w, geom.h, corners, contour, uid]
-  );
-
+  // `paintLive` owns perimeter SVG generation and updates `sim.lanterns` synchronously,
+  // reading the live host element box instead of stale React `geom`.
   useEffect(() => {
-    const grp = perimeterGroupRef.current;
-    if (!grp || season !== "minecraft") {
-      simRef.current.lanterns = [];
-      return;
+    const el = layerRef.current;
+    if (!season || isSnowSurface(season) || !el) return;
+    const w = el.clientWidth;
+    const h = el.clientHeight;
+    if (w > 0 && h > 0) {
+      paintLive(w, h, readHostCorners(el));
     }
-    const nodes = Array.from(grp.querySelectorAll<SVGGElement>(".mc-lantern"));
-    simRef.current.lanterns = nodes
-      .map((node) => {
-        const swing = node.querySelector<SVGGElement>(".mc-lantern-swing");
-        if (!swing) return null;
-        return {
-          el: swing,
-          x: parseFloat(node.dataset.x || "0"),
-          y: parseFloat(node.dataset.y || "0"),
-          angle: 0,
-          vel: 0,
-        };
-      })
-      .filter((item): item is { el: SVGGElement; x: number; y: number; angle: number; vel: number } => item !== null);
-  }, [perimeterMarkup, season]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [season, edge, openBottom, packVer, revision]);
 
   useEffect(() => {
     const sim = simRef.current;
@@ -2557,20 +2320,6 @@ export function SeasonLayer({
     if (sparkleGroupRef.current) sparkleGroupRef.current.removeAttribute("transform");
 
     if (!season || geom.w <= 0) return;
-
-    const perimSvg = perimeterSvgRef.current;
-    if (perimSvg) {
-      perimSvg.setAttribute("viewBox", `${-PERIM_PAD} ${-PERIM_PAD} ${geom.w + PERIM_PAD * 2} ${geom.h + PERIM_PAD * 2}`);
-      perimSvg.style.width = `${geom.w + PERIM_PAD * 2}px`;
-      perimSvg.style.height = `${geom.h + PERIM_PAD * 2}px`;
-    }
-
-    const snowSvg = snowSvgRef.current;
-    if (snowSvg) {
-      snowSvg.setAttribute("viewBox", `0 -24 ${geom.w} ${geom.h + 48}`);
-      snowSvg.style.width = `${geom.w}px`;
-      snowSvg.style.height = `${geom.h + 48}px`;
-    }
 
     if (isSnowSurface(season) && frostSpreadEnabled) {
       drawFrostSpread(frostCanvasRef.current, geom.w, geom.h, corners, ridgeEdge, openBottom);
@@ -2624,7 +2373,8 @@ export function SeasonLayer({
   const surfaceId = openBottom ? "dock" : "notch";
 
   useEffect(() => {
-    if (!petAllowedOnSurface || petSettings.surface !== "both" || !effectivePetSeason || effectivePetSeason === "snow" || effectivePetSeason === "marble") return;
+    const petDisabled = effectivePetSeason === "snow" || !!getLoadedPack(effectivePetSeason)?.behavior?.petDisabled;
+    if (!petAllowedOnSurface || petSettings.surface !== "both" || !effectivePetSeason || petDisabled) return;
     let alive = true;
     let unlistenTransfer: (() => void) | undefined;
     let unlistenAck: (() => void) | undefined;
@@ -2648,13 +2398,13 @@ export function SeasonLayer({
       cr.moodTimer = 1.4;
       cr.scaleBoost = 0.18;
       const burstY = sim.ridgeEdge === "bottom" ? sim.h : 0;
+      const pPack = getLoadedPack(effectivePetSeason);
       const kind: ScatteredParticle["kind"] =
-        effectivePetSeason === "wave" || effectivePetSeason === "rain" ? "droplet"
+        pPack?.behavior?.scatteredKind ??
+        (effectivePetSeason === "rain" ? "droplet"
         : effectivePetSeason === "leaves" ? "leaf"
         : effectivePetSeason === "blossom" ? "petal"
-        : effectivePetSeason === "venom" || effectivePetSeason === "tentacle" ? "ink"
-        : effectivePetSeason === "bordeaux" ? "wine"
-        : "spark";
+        : "spark");
       spawnScattered(sim, kind, cr.x, burstY, cr.dir * 24, sim.ridgeEdge === "bottom" ? 45 : -45, 5);
       emit("kiro-pet-ack", { to: payload.from, season: effectivePetSeason }).catch(() => {});
     }).then((fn) => {
@@ -2678,7 +2428,7 @@ export function SeasonLayer({
       unlistenTransfer?.();
       unlistenAck?.();
     };
-  }, [petAllowedOnSurface, petSettings.surface, effectivePetSeason, surfaceId, effectivePaused]);
+  }, [petAllowedOnSurface, petSettings.surface, effectivePetSeason, surfaceId, effectivePaused, packVer]);
 
   useEffect(() => {
     if (!season || effectivePaused || !scatter) return;
@@ -2779,7 +2529,7 @@ export function SeasonLayer({
       // Lanterns: a passing hand should nudge them, not fling them. The swing is
       // deliberately tiny (±6°) and only starts when the pointer is almost on the
       // lantern, so the decoration stays calm at a glance.
-      if (sim.season === "minecraft" && sim.lanterns.length > 0) {
+      if (sim.lanterns.length > 0 && getLoadedPack(sim.season)?.behavior?.lanternSelector) {
         for (let i = 0; i < sim.lanterns.length; i++) {
           const lan = sim.lanterns[i];
           // The anchor is the cord's hook; the glass body hangs ~16 px below it.
@@ -2858,25 +2608,16 @@ export function SeasonLayer({
           }
         }
       } else if (onRim) {
-        if (sim.season === "rain") {
+        const rimPack = getLoadedPack(sim.season);
+        if (rimPack?.behavior?.scatteredKind) {
+          emitScattered(rimPack.behavior.scatteredKind, rx, ry, vxBias * 0.8, vyBias * 0.55, 2);
+        } else if (sim.season === "rain") {
           emitScattered("droplet", rx, ry, vxBias, vyBias, 2);
           if (nearTop && Math.random() < 0.6) emitRipple(rx, 0);
         } else if (sim.season === "leaves") {
           emitScattered("leaf", rx, ry, vxBias, vyBias, 2);
-        } else if (sim.season === "marble") {
-          emitScattered("dust", rx, ry, vxBias * 0.7, vyBias * 0.5, 2);
-        } else if (sim.season === "venom") {
-          emitScattered("ink", rx, ry, vxBias * 0.8, vyBias * 0.6, 2);
-        } else if (sim.season === "gilded") {
+        } else if (sim.season === "gilded" || sim.season === "eclipse" || sim.season === "helios" || sim.season === "aurora") {
           emitScattered("spark", rx, ry, vxBias * 0.7, vyBias * 0.5, 2);
-        } else if (sim.season === "tentacle") {
-          emitScattered("ink", rx, ry, vxBias * 0.9, vyBias * 0.6, 2);
-        } else if (sim.season === "bordeaux") {
-          emitScattered("wine", rx, ry, vxBias * 0.85, vyBias * 0.55, 2);
-        } else if (sim.season === "eclipse" || sim.season === "helios") {
-          emitScattered("spark", rx, ry, vxBias * 0.7, vyBias * 0.5, 2);
-        } else if (sim.season === "wave") {
-          emitScattered("droplet", rx, ry, vxBias * 0.85, vyBias * 0.55, 2);
         } else if (sim.season === "blossom") {
           emitScattered("petal", rx, ry, vxBias, vyBias, 2);
         }
@@ -2886,51 +2627,80 @@ export function SeasonLayer({
       // the edge and land again later, which is what walking through a pile of
       // leaves actually does. The heap itself is grown by the leaves falling on
       // it, never by the cursor, so sweeping can only take it apart.
+      const sBeh = getLoadedPack(sim.season)?.behavior;
       if (
-        (sim.season === "leaves" || sim.season === "blossom" || sim.season === "marble") &&
+        (sim.season === "leaves" || sim.season === "blossom" || !!sBeh?.heapable) &&
         sim.heapable &&
         moving
       ) {
         const kind =
-          sim.season === "leaves" ? "leaf" : sim.season === "marble" ? "dust" : "petal";
+          sim.season === "leaves" ? "leaf" : sim.season === "blossom" ? "petal" : (sBeh?.scatteredKind ?? "dust");
         const knocked = knockLeaves(sim.pile, sim.ridgeEdge, sim.w, sim.h, rx, ry, 26, 4);
         for (const k of knocked) {
           emitScattered(kind, k.x, k.y, vxBias * 0.6, vyBias * 0.4, 1);
         }
       }
 
+      // Interactive desert wind gust for live rolling tumbleweeds.
+      if (sBeh?.tumbleweed && moving) {
+        const twBaseY = sim.ridgeEdge === "bottom" ? sim.h : 0;
+        for (const tw of sim.tumbleweeds) {
+          if (!tw.active) continue;
+          if (Math.hypot(rx - tw.x, ry - twBaseY) < 34) {
+            tw.hopVy = Math.min(tw.hopVy, -112);
+            if (Math.abs(dx) > 1.5) tw.dir = dx >= 0 ? 1 : -1;
+            tw.speed = Math.min(95, tw.speed + 18);
+            emitScattered("dust", tw.x, twBaseY, tw.dir * 26, sim.ridgeEdge === "bottom" ? 30 : -30, 2);
+          }
+        }
+      }
+
       // Theme pet cursor interaction: gentle hover = petting (happy ♥);
       // fast swoop near pet = startled / playful theme reaction!
-      if (sim.petAllowed && sim.crab.active && sim.petSeason && sim.petSeason !== "snow" && sim.petSeason !== "marble") {
+      if (sim.petAllowed && sim.crab.active && sim.petSeason && (sim.petPreview || sim.petSeason !== "snow") && !getLoadedPack(sim.petSeason)?.behavior?.petDisabled) {
         const cr = sim.crab;
         const pSeason = sim.petSeason;
+        const pMode = getLoadedPack(pSeason)?.behavior?.petMode;
         const petBaseY = sim.ridgeEdge === "bottom" ? sim.h : 0;
         const pDist = Math.hypot(rx - cr.x, ry - petBaseY);
-        if (pDist < 28 && velocity < 220 && cr.petCooldown <= 0) {
+        if (pDist < 30 && velocity < 220 && cr.petCooldown <= 0) {
+          cr.sleeping = false;
+          cr.awakeFor = 12;
           cr.mood = "happy";
-          cr.moodTimer = 1.25;
-          cr.petCooldown = 1.8;
-          cr.hopVy = -78;
+          cr.moodTimer = 1.45;
+          cr.heartTimer = 1.45;
+          cr.heartBurstTimer = 1.3;
+          cr.pettedTimer = 1.1;
+          cr.petCooldown = 1.65;
+          cr.hopVy = -86;
           cr.hopY = -1;
-          cr.scaleBoost = 0.14;
+          const nextH = addHappiness(3);
+          const friendship = recordPetLove();
+          setHappiness(nextH);
+          broadcastPetState(nextH, friendship);
+          cr.scaleBoost = 0.16;
+          if (!cr.speechTimer || cr.speechTimer <= 0) {
+            const tr = dateLocale().startsWith("tr");
+            const rubLines = tr
+              ? ["Mırrr ♥", "Çok rahatlatıcı ♥", "Okşama zamanı ♥", "Huzur ♥"]
+              : ["Purrr ♥", "So soothing ♥", "Cozy pats ♥", "Bliss ♥"];
+            cr.speechText = rubLines[Math.floor(Math.random() * rubLines.length)];
+            cr.speechTimer = 1.6;
+          }
         } else if (pDist < 54 && velocity >= 220 && cr.mood === "roam") {
           if (pSeason === "leaves") {
             cr.mood = "curled";
             cr.moodTimer = 1.5;
             cr.pauseTimer = 1.5;
-          } else if (pSeason === "venom") {
+          } else if (pMode === "webdrop") {
             cr.mood = "webdrop";
             cr.moodTimer = 1.4;
             cr.webDropY = 14;
-          } else if (pSeason === "wave") {
-            cr.mood = "alert";
-            cr.moodTimer = 1.0;
-            cr.dir = rx > cr.x ? -1 : 1;
           } else if (pSeason === "rain") {
             cr.hopVy = -135;
             cr.hopY = -1;
             cr.dir = rx > cr.x ? -1 : 1;
-          } else if (pSeason === "blossom" || pSeason === "gilded" || pSeason === "helios") {
+          } else if (pSeason === "blossom" || pSeason === "gilded" || pSeason === "helios" || pMode === "flyer") {
             cr.hopVy = -110;
             cr.hopY = -2;
             cr.mood = "happy";
@@ -2938,8 +2708,11 @@ export function SeasonLayer({
           } else {
             cr.mood = "alert";
             cr.moodTimer = 1.1;
-            cr.dir = rx > cr.x ? 1 : -1;
+            cr.dir = rx > cr.x ? -1 : 1;
           }
+        } else if (pDist < 75 && velocity < 140 && !cr.sleeping) {
+          // Curious gaze: turns toward a gentle nearby cursor.
+          cr.dir = rx >= cr.x ? 1 : -1;
         }
       }
     };
@@ -2947,7 +2720,8 @@ export function SeasonLayer({
     const onMove = (e: PointerEvent) => {
       const el = layerRef.current;
       if (!el) return;
-      const rect = el.getBoundingClientRect();
+      const rect = simRef.current.layerRect ?? el.getBoundingClientRect();
+      simRef.current.layerRect = rect;
       applyPointer(e.clientX - rect.left, e.clientY - rect.top, "move");
     };
 
@@ -2955,15 +2729,17 @@ export function SeasonLayer({
       const el = layerRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
+      simRef.current.layerRect = rect;
       applyPointer(e.clientX - rect.left, e.clientY - rect.top, "down");
     };
 
     const handleNativePointer = (payload: { inside: boolean; x?: number; y?: number }) => {
       const sim = simRef.current;
-      if (!payload.inside || sim.season !== "minecraft" || sim.lanterns.length === 0) return;
+      if (!payload.inside || !getLoadedPack(sim.season)?.behavior?.lanternSelector || sim.lanterns.length === 0) return;
       const el = layerRef.current;
       if (!el || typeof payload.x !== "number" || typeof payload.y !== "number") return;
-      const rect = el.getBoundingClientRect();
+      const rect = sim.layerRect ?? el.getBoundingClientRect();
+      sim.layerRect = rect;
       const rx = payload.x - rect.left;
       const ry = payload.y - rect.top;
       for (let i = 0; i < sim.lanterns.length; i++) {
@@ -3007,87 +2783,55 @@ export function SeasonLayer({
     // so repaint the bank from the stored accumulation on the first frame
     // instead of leaving the previous `d` on screen.
     simRef.current.dirtyDrift = true;
+    simRef.current.pileDirty = true;
 
     let rafId = 0;
     let lastTs = performance.now();
+    let petClassFlags = "";
+
+    const scheduleNext = () => {
+      if (rafId === 0) {
+        rafId = requestAnimationFrame(step);
+      }
+    };
+
+    const wakeRaf = () => {
+      if (document.hidden || simRef.current.w <= 0 || simRef.current.h <= 0) return;
+      if (rafId === 0) {
+        lastTs = performance.now();
+        scheduleNext();
+      }
+    };
+    simRef.current.wakeRaf = wakeRaf;
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (rafId !== 0) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else {
+        wakeRaf();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     const step = (now: number) => {
+      rafId = 0;
+      if (document.hidden) return;
       const dt = Math.min(0.05, (now - lastTs) / 1000);
       lastTs = now;
       const sim = simRef.current;
 
-      const layerEl = layerRef.current;
-      if (layerEl) {
-        const cw = layerEl.clientWidth;
-        const ch = layerEl.clientHeight;
-        if (cw > 0 && ch > 0 && (cw !== sim.w || ch !== sim.h)) {
-          sim.w = cw;
-          sim.h = ch;
-          sim.corners = resolveCorners(cw, ch, sim.radius, sim.hostCorners);
-
-          const snowSvg = snowSvgRef.current;
-          if (snowSvg) {
-            snowSvg.setAttribute("viewBox", `0 -24 ${cw} ${ch + 48}`);
-            snowSvg.style.width = `${cw}px`;
-            snowSvg.style.height = `${ch + 48}px`;
-          }
-
-          if (isSnowSurface(sim.season)) {
-            syncSnowBinsForWidth(sim, cw, sim.season, pile ?? 14);
-            sim.dirtyDrift = true;
-            if (sim.frostSpread) {
-              drawFrostSpread(frostCanvasRef.current, cw, ch, sim.corners, sim.ridgeEdge, sim.heapable);
-            }
-            if (sim.ridgeEdge === "bottom" && sim.settledH > 0) {
-              const dy = (ch - sim.settledH).toFixed(1);
-              if (icicleGroupRef.current) icicleGroupRef.current.setAttribute("transform", `translate(0 ${dy})`);
-              if (sparkleGroupRef.current) sparkleGroupRef.current.setAttribute("transform", `translate(0 ${dy})`);
-            }
-          } else if (sim.season && perimeterGroupRef.current) {
-            const perimSvg = perimeterSvgRef.current;
-            if (perimSvg) {
-              perimSvg.setAttribute("viewBox", `${-PERIM_PAD} ${-PERIM_PAD} ${cw + PERIM_PAD * 2} ${ch + PERIM_PAD * 2}`);
-              perimSvg.style.width = `${cw + PERIM_PAD * 2}px`;
-              perimSvg.style.height = `${ch + PERIM_PAD * 2}px`;
-            }
-            const liveContour: ContourModel = { closed: false, edge, openBottom };
-            perimeterGroupRef.current.innerHTML = buildPerimeterMarkup(
-              sim.season,
-              cw,
-              ch,
-              sim.corners,
-              liveContour,
-              uid
-            );
-            if (sim.season === "minecraft") {
-              const nodes = Array.from(perimeterGroupRef.current.querySelectorAll<SVGGElement>(".mc-lantern"));
-              sim.lanterns = nodes
-                .map((node) => {
-                  const swing = node.querySelector<SVGGElement>(".mc-lantern-swing");
-                  if (!swing) return null;
-                  return {
-                    el: swing,
-                    x: parseFloat(node.dataset.x || "0"),
-                    y: parseFloat(node.dataset.y || "0"),
-                    angle: 0,
-                    vel: 0,
-                  };
-                })
-                .filter((item): item is { el: SVGGElement; x: number; y: number; angle: number; vel: number } => item !== null);
-            }
-          }
-        }
-      }
-
-      // A hidden or not-yet-measured surface has no simulation to advance. Stay
-      // on the frame clock instead of tearing the loop down, so growing the
-      // notch from 0 px does not restart the animation from scratch.
+      // Pause rAF when hidden or unmeasured; ResizeObserver / visibilitychange wakes it immediately.
       if (sim.w <= 0 || sim.h <= 0) {
-        rafId = requestAnimationFrame(step);
         return;
       }
 
-      if (sim.season === "minecraft" && sim.lanterns.length > 0) {
+      const seasonPack = getLoadedPack(sim.season);
+      const seasonBeh = seasonPack?.behavior;
+
+      if (sim.lanterns.length > 0 && seasonBeh?.lanternSelector) {
         for (let i = 0; i < sim.lanterns.length; i++) {
           const lan = sim.lanterns[i];
           if (Math.abs(lan.angle) > 0.02 || Math.abs(lan.vel) > 0.1) {
@@ -3129,9 +2873,13 @@ export function SeasonLayer({
         const p = sim.falling[i];
         const el = fallingRefs.current[i];
         if (!p.active || !el) {
-          if (el) el.style.opacity = "0";
+          if (el && el.dataset.v !== "0") {
+            el.dataset.v = "0";
+            el.style.opacity = "0";
+          }
           continue;
         }
+        el.dataset.v = "1";
 
         p.swayPhase += dt * (sim.season === "leaves" ? 2.1 : 1.7);
         const swayX = p.swayAmp > 0 ? Math.sin(p.swayPhase) * p.swayAmp : 0;
@@ -3166,7 +2914,7 @@ export function SeasonLayer({
         } else if (
           sim.season === "leaves" ||
           sim.season === "blossom" ||
-          sim.season === "marble"
+          !!seasonBeh?.heapable
         ) {
           // A leaf that reaches the ridge tips over and stays. Most keep falling
           // past it, so the surface still looks exactly as it always did; the few
@@ -3226,9 +2974,9 @@ export function SeasonLayer({
         } else if (
           PET_SYSTEM_ENABLED &&
           sim.crab.active &&
-          sim.season &&
-          sim.season !== "snow" &&
-          sim.season !== "marble" &&
+          sim.petSeason &&
+          (sim.petPreview || sim.petSeason !== "snow") &&
+          !getLoadedPack(sim.petSeason)?.behavior?.petDisabled &&
           sim.crab.mood === "roam"
         ) {
           const petY = sim.ridgeEdge === "bottom" ? sim.h : 0;
@@ -3268,16 +3016,21 @@ export function SeasonLayer({
         const sp = sim.scattered[i];
         const el = scatteredRefs.current[i];
         if (!sp.active || !el) {
-          if (el) el.style.opacity = "0";
+          if (el && el.dataset.v !== "0") {
+            el.dataset.v = "0";
+            el.style.opacity = "0";
+          }
           continue;
         }
 
         sp.life += dt;
         if (sp.life >= sp.maxLife) {
           sp.active = false;
+          el.dataset.v = "0";
           el.style.opacity = "0";
           continue;
         }
+        el.dataset.v = "1";
 
         const grav = sp.kind === "shard" ? 310 : sp.kind === "droplet" ? 270 : 155;
         sp.vy += grav * dt;
@@ -3298,16 +3051,21 @@ export function SeasonLayer({
         const rp = sim.ripples[i];
         const el = rippleRefs.current[i];
         if (!rp.active || !el) {
-          if (el) el.style.opacity = "0";
+          if (el && el.dataset.v !== "0") {
+            el.dataset.v = "0";
+            el.style.opacity = "0";
+          }
           continue;
         }
 
         rp.age += dt;
         if (rp.age >= rp.maxAge) {
           rp.active = false;
+          el.dataset.v = "0";
           el.style.opacity = "0";
           continue;
         }
+        el.dataset.v = "1";
 
         const p = rp.age / rp.maxAge;
         const rad = rp.maxR * p;
@@ -3316,25 +3074,30 @@ export function SeasonLayer({
       }
 
       // ---- The heap of leaves on the ridge --------------------------------
+      const pileKind =
+        seasonBeh?.pileKind ?? (sim.season === "blossom" ? "petal" : "leaf");
+      const maxLift = PILE_HEIGHT * 1.45;
       for (let i = 0; i < MAX_PILE; i++) {
         const leaf = sim.pile[i];
         const el = pileRefs.current[i];
         if (!el) continue;
         if (!leaf.active) {
-          if (el.style.opacity !== "0") el.style.opacity = "0";
+          if (el.dataset.v !== "0") {
+            el.dataset.v = "0";
+            el.style.opacity = "0";
+          }
           continue;
         }
+        const prevAge = leaf.age;
         leaf.age += dt;
-        const kind =
-          sim.season === "blossom" ? "petal" : sim.season === "marble" ? "marble" : "leaf";
         const variant = String(leaf.variant);
-        if (el.dataset.kind !== kind) el.dataset.kind = kind;
+        if (el.dataset.kind !== pileKind) el.dataset.kind = pileKind;
         if (el.dataset.variant !== variant) el.dataset.variant = variant;
-        // A heap can outlive a width change (collapsed pill → expanded panel) or
-        // a theme switch, and the stored lift is absolute. Clamp both here so a
-        // stale leaf can never hang off the bar or stack into a tower: the
-        // surface shows a shallow bank, never a column.
-        const maxLift = PILE_HEIGHT * 1.45;
+        // Skip DOM mutations once settled (age >= 0.25) unless layout changed.
+        if (prevAge >= 0.25 && !sim.pileDirty && el.dataset.v === "1") {
+          continue;
+        }
+        el.dataset.v = "1";
         const lift =
           sim.ridgeEdge === "bottom"
             ? clamp(leaf.y - sim.h, 0, maxLift)
@@ -3347,6 +3110,7 @@ export function SeasonLayer({
           `translate3d(${drawX.toFixed(1)}px, ${drawY.toFixed(1)}px, 0) ` +
           `rotate(${leaf.rot.toFixed(0)}deg) scale(${leaf.scale.toFixed(2)})`;
       }
+      sim.pileDirty = false;
 
       // ---- The snowball the pointer rolls ---------------------------------
       const c = sim.clump;
@@ -3471,6 +3235,7 @@ export function SeasonLayer({
           // simply faded in: multiplying the fade by the mass made a fresh ball
           // flicker at a quarter opacity.
           c.alpha = Math.min(1, c.alpha + dt * 6);
+          clumpEl.dataset.v = "1";
           clumpEl.style.opacity = c.alpha.toFixed(2);
           clumpEl.style.transform =
             `translate3d(${c.x.toFixed(1)}px, ${c.y.toFixed(1)}px, 0) ` +
@@ -3483,10 +3248,12 @@ export function SeasonLayer({
             // Crumbs emerge one by one as the ball grows.
             part.style.opacity = c.mass > 0.16 + k * 0.095 ? "1" : "0";
           }
-        } else {
+        } else if (clumpEl.dataset.v !== "0") {
+          clumpEl.dataset.v = "0";
           clumpEl.style.opacity = "0";
         }
-      } else if (clumpEl) {
+      } else if (clumpEl && clumpEl.dataset.v !== "0") {
+        clumpEl.dataset.v = "0";
         clumpEl.style.opacity = "0";
       }
 
@@ -3504,9 +3271,9 @@ export function SeasonLayer({
           sm.alpha = 0;
         }
         if (!sm.active) {
-          snowmanEl.style.opacity = "0";
-          snowmanEl.style.pointerEvents = "none";
           if (snowmanEl.dataset.live !== "0") {
+            snowmanEl.style.opacity = "0";
+            snowmanEl.style.pointerEvents = "none";
             snowmanEl.dataset.live = "0";
             window.dispatchEvent(new Event("kiro-snowman-change"));
           }
@@ -3551,25 +3318,93 @@ export function SeasonLayer({
 
       // ---- Unified Theme Pet System (Dock + Notch, with cross-window travel) ---
       const petEl = petRef.current;
+      const heartEl = petHeartRef.current;
+      const nameEl = petNameRef.current;
+      const zzzEl = petZzzRef.current;
+      const speechEl = petSpeechRef.current;
       const pSeason = sim.petSeason;
+      const pPack = getLoadedPack(pSeason);
+      // Rolling western tumbleweed physics (active only for themes with `behavior.tumbleweed`).
+      const hasTumbleweed = !!seasonBeh?.tumbleweed && sim.w >= 110;
+      const twEdgeSign = sim.ridgeEdge === "bottom" ? -1 : 1;
+      for (let ti = 0; ti < MAX_TUMBLEWEEDS; ti++) {
+        const tw = sim.tumbleweeds[ti];
+        const twEl = tumbleweedRefs.current[ti];
+        if (!hasTumbleweed || (ti === 1 && sim.w < 320)) {
+          tw.active = false;
+          if (twEl && twEl.style.opacity !== "0") twEl.style.opacity = "0";
+          continue;
+        }
+        if (!tw.active) {
+          tw.cooldown -= dt;
+          if (tw.cooldown <= 0) {
+            tw.dir = Math.random() < 0.5 ? 1 : -1;
+            tw.x = tw.dir === 1 ? -14 : sim.w + 14;
+            tw.speed = 40 + Math.random() * 28;
+            tw.rot = Math.random() * 360;
+            tw.hopY = 0;
+            tw.hopVy = -(52 + Math.random() * 44);
+            tw.scale = 0.78 + Math.random() * 0.34;
+            tw.active = true;
+          } else if (twEl && twEl.style.opacity !== "0") {
+            twEl.style.opacity = "0";
+          }
+          continue;
+        }
+        const gust = 1 + 0.25 * Math.sin(now * 0.0022 + ti * 2.1);
+        const moveDx = tw.dir * tw.speed * gust * dt;
+        tw.x += moveDx;
+        tw.rot += (moveDx / 9.5) * (180 / Math.PI);
+        tw.hopVy += 340 * dt;
+        tw.hopY += tw.hopVy * dt;
+        if (tw.hopY >= 0) {
+          tw.hopY = 0;
+          tw.hopVy = -(36 + Math.random() * 58);
+          if (tw.x > 14 && tw.x < sim.w - 14 && Math.random() < 0.65) {
+            spawnScattered(
+              sim,
+              "dust",
+              tw.x - tw.dir * 4,
+              sim.ridgeEdge === "bottom" ? sim.h : 0,
+              -tw.dir * 22,
+              sim.ridgeEdge === "bottom" ? 28 : -28,
+              2
+            );
+          }
+        }
+        if ((tw.dir === 1 && tw.x > sim.w + 18) || (tw.dir === -1 && tw.x < -18)) {
+          tw.active = false;
+          tw.cooldown = 1.6 + Math.random() * 3.2;
+          if (twEl) twEl.style.opacity = "0";
+          continue;
+        }
+        if (twEl) {
+          const edgeFade = clamp(Math.min((tw.x + 16) / 22, (sim.w + 16 - tw.x) / 22), 0, 1);
+          const baseY = tw.hopY * twEdgeSign;
+          twEl.style.opacity = (0.94 * edgeFade).toFixed(2);
+          twEl.style.transform = `translate3d(${tw.x.toFixed(1)}px, ${baseY.toFixed(1)}px, 0) scale(${tw.scale.toFixed(2)}) rotate(${tw.rot.toFixed(0)}deg)`;
+        }
+      }
+
       const hasThemePet =
         sim.petAllowed &&
         pSeason !== null &&
-        (sim.petPreview || (pSeason !== "snow" && pSeason !== "marble")) &&
+        (sim.petPreview || (pSeason !== "snow" && !pPack?.behavior?.petDisabled)) &&
         sim.w > 120;
       if (hasThemePet && petEl) {
         const cr = sim.crab;
         const brain = brainRef.current;
         const nowSec = now / 1000;
-        const isFlyer = pSeason === "blossom" || pSeason === "gilded" || pSeason === "helios" || pSeason === "minecraft";
-        const isHopper = pSeason === "rain";
+        const isFlyer =
+          pSeason === "blossom" || pSeason === "gilded" || pSeason === "helios" || pPack?.behavior?.petMode === "flyer";
+        const isHopper = pSeason === "rain" || pPack?.behavior?.petMode === "hopper";
         const edgeSign = sim.ridgeEdge === "bottom" ? -1 : 1;
 
         // A notification arrives once and the pet jumps once: mark it as read so
         // the flag does not retrigger every frame.
         if (brain.notifyAt > 0 && brain.notifyAt !== brain.notifyHandled) {
           brain.notifyHandled = brain.notifyAt;
-          if (!perchedRef.current && cr.active) {
+          if (!perchedRef.current && !followingRef.current && cr.active) {
             cr.hopVy = -180;
             cr.hopY = -2;
             cr.scaleBoost = 0.24;
@@ -3582,10 +3417,15 @@ export function SeasonLayer({
         // Sleep: a long stretch with no keyboard or mouse, or a late night with
         // only a short pause. Any pointer activity wakes it for a few seconds.
         if (cr.awakeFor > 0) cr.awakeFor = Math.max(0, cr.awakeFor - dt);
+        if (cr.heartTimer > 0) cr.heartTimer = Math.max(0, cr.heartTimer - dt);
+        if (cr.heartBurstTimer > 0) cr.heartBurstTimer = Math.max(0, cr.heartBurstTimer - dt);
+        if (cr.pettedTimer > 0) cr.pettedTimer = Math.max(0, cr.pettedTimer - dt);
+        if (cr.speechTimer > 0) cr.speechTimer = Math.max(0, cr.speechTimer - dt);
         const sleepyNow =
           !perchedRef.current &&
+          !followingRef.current &&
           cr.awakeFor <= 0 &&
-          (brain.idleSecs >= 180 || (brain.night && brain.idleSecs >= 75));
+          (cr.sleeping || brain.idleSecs >= 20 || (brain.night && brain.idleSecs >= 15));
         if (sleepyNow && !cr.sleeping) {
           cr.sleeping = true;
           cr.mood = "roam";
@@ -3602,7 +3442,7 @@ export function SeasonLayer({
 
         // Ambient moods only take over while the pet is simply roaming, so a
         // freshly petted or startled pet is never cut off mid-reaction.
-        if (!cr.sleeping && cr.active && !perchedRef.current && cr.mood === "roam" && cr.moodTimer === 0) {
+        if (!cr.sleeping && cr.active && !perchedRef.current && !followingRef.current && cr.mood === "roam" && cr.moodTimer === 0) {
           if (hot && nowSec - brain.lastSweatAt > 42) {
             brain.lastSweatAt = nowSec;
             cr.mood = "sweat";
@@ -3661,8 +3501,10 @@ export function SeasonLayer({
         if (cr.active) {
           cr.roamTime += dt;
           const tiredSlow = lowBattery ? 0.6 : 1;
-          const speedMult = (cr.mood === "alert" ? 1.75 : cr.mood === "happy" ? 1.25 : cr.mood === "sweat" ? 0.85 : 1) * tiredSlow;
-          const baseSpeed = (pSeason === "venom" ? 34 : isFlyer ? 28 : isHopper ? 18 : 22) * speedMult;
+          const moodTier = petMoodTier(brain.happiness);
+          const moodSpeedMult = moodTier === "ecstatic" ? 1.12 : moodTier === "shy" ? 0.88 : 1;
+          const speedMult = (cr.mood === "alert" ? 1.75 : cr.mood === "happy" ? 1.28 : cr.mood === "sweat" ? 0.85 : 1) * tiredSlow * moodSpeedMult;
+          const baseSpeed = (pPack?.behavior?.petSpeed ?? (isFlyer ? 28 : isHopper ? 18 : 22)) * speedMult;
 
           if (cr.sleeping) {
             // Asleep: stays exactly where it stopped, breathing only.
@@ -3678,6 +3520,9 @@ export function SeasonLayer({
             cr.walkPhase += dt * (isFlyer ? 9 : 11) * speedMult;
             if (isHopper && cr.hopY === 0 && Math.random() < dt * 0.85) {
               cr.hopVy = -95;
+              cr.hopY = -0.5;
+            } else if (cr.hopY === 0 && Math.random() < dt * 0.14) {
+              cr.hopVy = -110;
               cr.hopY = -0.5;
             }
             const minX = 22;
@@ -3725,14 +3570,14 @@ export function SeasonLayer({
               : -Math.abs(Math.sin(cr.walkPhase)) * 1.6;
             const totalY = (cr.hopY + rawBobY) * edgeSign + (cr.mood === "webdrop" ? cr.webDropY * edgeSign : 0);
             const faceFlip =
-              pSeason === "leaves" ||
-              pSeason === "bordeaux" ||
-              pSeason === "rain" ||
-              pSeason === "gilded" ||
-              pSeason === "helios" ||
-              pSeason === "blossom" ||
-              pSeason === "minecraft" ||
-              pSeason === "rdr"
+              pPack?.behavior?.petFlip !== undefined
+                ? (pPack.behavior.petFlip ? cr.dir : 1)
+                : pSeason === "leaves" ||
+                  pSeason === "rain" ||
+                  pSeason === "gilded" ||
+                  pSeason === "helios" ||
+                  pSeason === "blossom" ||
+                  pSeason === "aurora"
                 ? cr.dir
                 : 1;
             const sc = (1 + cr.scaleBoost) * sim.petScale;
@@ -3740,17 +3585,74 @@ export function SeasonLayer({
               petEl.dataset.live = "1";
               window.dispatchEvent(new Event("kiro-snowman-change"));
             }
-            petEl.classList.toggle("is-happy", cr.mood === "happy");
-            petEl.classList.toggle("is-alert", cr.mood === "alert");
-            petEl.classList.toggle("is-curled", cr.mood === "curled");
-            petEl.classList.toggle("is-tongue", cr.mood === "tongue");
-            petEl.classList.toggle("is-webdrop", cr.mood === "webdrop");
-            petEl.classList.toggle("is-sweat", cr.mood === "sweat");
-            petEl.classList.toggle("is-tired", cr.mood === "tired");
-            petEl.classList.toggle("is-sleep", cr.sleeping);
-            petEl.style.opacity = perchedRef.current ? "0" : "1";
-            petEl.style.pointerEvents = perchedRef.current ? "none" : "";
-            petEl.style.transform = `translate3d(${cr.x.toFixed(1)}px, ${totalY.toFixed(1)}px, 0) scale(${(faceFlip * sc).toFixed(3)}, ${sc.toFixed(3)}) rotate(${tiltDeg.toFixed(1)}deg)`;
+            const speaking = cr.speechTimer > 0 && !!cr.speechText;
+            const sitting = !cr.sleeping && cr.pauseTimer > 0 && cr.hopY === 0 && cr.mood !== "curled";
+            const moodTierNow = petMoodTier(brain.happiness);
+            const pettedNow = cr.pettedTimer > 0;
+            const nextFlags = `${cr.mood}|${cr.sleeping ? 1 : 0}|${speaking ? 1 : 0}|${sitting ? 1 : 0}|${pettedNow ? 1 : 0}|${moodTierNow}`;
+            if (nextFlags !== petClassFlags) {
+              petClassFlags = nextFlags;
+              petEl.classList.toggle("is-happy", cr.mood === "happy");
+              petEl.classList.toggle("is-alert", cr.mood === "alert");
+              petEl.classList.toggle("is-curled", cr.mood === "curled");
+              petEl.classList.toggle("is-tongue", cr.mood === "tongue");
+              petEl.classList.toggle("is-webdrop", cr.mood === "webdrop");
+              petEl.classList.toggle("is-sweat", cr.mood === "sweat");
+              petEl.classList.toggle("is-tired", cr.mood === "tired");
+              petEl.classList.toggle("is-sleep", cr.sleeping);
+              petEl.classList.toggle("is-speaking", speaking);
+              petEl.classList.toggle("is-sitting", sitting);
+              petEl.classList.toggle("is-petted", pettedNow);
+              petEl.classList.toggle("is-ecstatic", moodTierNow === "ecstatic");
+              petEl.classList.toggle("is-shy", moodTierNow === "shy");
+            }
+            const nextOp = (perchedRef.current || followingRef.current) ? "0" : "1";
+            const nextPe = (perchedRef.current || followingRef.current) ? "none" : "";
+            if (petEl.style.opacity !== nextOp) petEl.style.opacity = nextOp;
+            if (petEl.style.pointerEvents !== nextPe) petEl.style.pointerEvents = nextPe;
+            const nextPetTx = `translate3d(${cr.x.toFixed(1)}px, ${totalY.toFixed(1)}px, 0) scale(${(faceFlip * sc).toFixed(3)}, ${sc.toFixed(3)}) rotate(${tiltDeg.toFixed(1)}deg)`;
+            if (petEl.style.transform !== nextPetTx) petEl.style.transform = nextPetTx;
+            if (heartEl) {
+              if (cr.heartTimer > 0) {
+                const prog = 1 - Math.min(1, cr.heartTimer / 1.45);
+                heartEl.style.opacity = clamp(cr.heartTimer * 2.2, 0, 1).toFixed(2);
+                heartEl.style.transform = `translate3d(-50%, ${(-prog * 16).toFixed(1)}px, 0) scaleX(${faceFlip})`;
+              } else if (heartEl.style.opacity !== "0") {
+                heartEl.style.opacity = "0";
+              }
+            }
+            for (let bi = 0; bi < 3; bi++) {
+              const bEl = petHeartBurstRefs.current[bi];
+              if (!bEl) continue;
+              if (cr.heartBurstTimer > 0) {
+                const total = 1.3;
+                const delay = bi * 0.12;
+                const localT = clamp((total - cr.heartBurstTimer - delay) / (total - delay), 0, 1);
+                const driftX = (bi - 1) * 11 + Math.sin(localT * 5 + bi) * 3;
+                const liftY = -8 - localT * 20;
+                const alpha = localT < 0.2 ? localT / 0.2 : Math.max(0, 1 - (localT - 0.2) / 0.8);
+                const scB = 0.72 + Math.sin(localT * Math.PI) * 0.42;
+                bEl.style.opacity = alpha.toFixed(2);
+                bEl.style.transform = `translate3d(${driftX.toFixed(1)}px, ${liftY.toFixed(1)}px, 0) scale(${(scB * faceFlip).toFixed(2)}, ${scB.toFixed(2)})`;
+              } else if (bEl.style.opacity !== "0") {
+                bEl.style.opacity = "0";
+              }
+            }
+            if (nameEl) {
+              nameEl.style.transform = `translateX(-50%) scaleX(${faceFlip})`;
+            }
+            if (zzzEl) {
+              zzzEl.style.transform = `scaleX(${faceFlip})`;
+            }
+            if (speechEl) {
+              if (cr.speechTimer > 0 && cr.speechText) {
+                if (speechEl.textContent !== cr.speechText) speechEl.textContent = cr.speechText;
+                speechEl.style.opacity = clamp(cr.speechTimer * 2, 0, 1).toFixed(2);
+                speechEl.style.transform = `translateX(-50%) scaleX(${faceFlip})`;
+              } else if (speechEl.style.opacity !== "0") {
+                speechEl.style.opacity = "0";
+              }
+            }
           } else {
             if (petEl.dataset.live !== "0") {
               petEl.dataset.live = "0";
@@ -3837,11 +3739,15 @@ export function SeasonLayer({
           `rotate(${pc.rot.toFixed(0)}deg)`;
       }
 
-      rafId = requestAnimationFrame(step);
+      scheduleNext();
     };
 
-    rafId = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(rafId);
+    wakeRaf();
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      if (simRef.current.wakeRaf === wakeRaf) simRef.current.wakeRaf = null;
+      if (rafId !== 0) cancelAnimationFrame(rafId);
+    };
   }, [season, effectivePaused, edge, openBottom]);
 
   /**
@@ -3850,27 +3756,129 @@ export function SeasonLayer({
    * moment before they disappear, and the snow goes back into the bank instead
    * of vanishing with it.
    */
-  /** Clicking any theme pet triggers a rich theme-specific reaction + particle burst. */
+  /** Clicking any theme pet triggers a rich theme-specific reaction + streak combo + heart burst. */
   const pokePet = () => {
     const sim = simRef.current;
     const cr = sim.crab;
     const pSeason = sim.petSeason;
-    if (!sim.petAllowed || !pSeason || pSeason === "snow" || !cr.active) return;
-    // Petting wakes it and makes it a little happier. No feeding timer, no
-    // punishment: happiness only drifts down slowly while nobody plays.
+    const pokePack = getLoadedPack(pSeason);
+    if (!sim.petAllowed || !pSeason || (pSeason === "snow" && !sim.petPreview) || pokePack?.behavior?.petDisabled || !cr.active) return;
+
+    const nowMs = performance.now();
+    const rapid = rapidClickRef.current;
+    rapid.count = nowMs - rapid.lastAt <= 700 ? rapid.count + 1 : 1;
+    rapid.lastAt = nowMs;
+
+    cr.petStreak = nowMs - cr.lastPetAt <= 3500 ? Math.min(5, cr.petStreak + 1) : 1;
+    cr.lastPetAt = nowMs;
+
     cr.sleeping = false;
-    cr.awakeFor = 12;
-    const nextHappiness = addHappiness(4);
+    cr.awakeFor = 14;
+    cr.heartTimer = 1.5;
+    cr.heartBurstTimer = 1.35;
+    cr.pettedTimer = 1.15;
+
+    const happinessBonus = cr.petStreak >= 3 ? 6 : cr.petStreak === 2 ? 5 : 4;
+    const nextHappiness = addHappiness(happinessBonus);
+    const friendship = recordPetLove();
+    const { loves } = friendship;
     setHappiness(nextHappiness);
-    cr.hopVy = -155;
+    broadcastPetState(nextHappiness, friendship);
+
+    const tr = dateLocale().startsWith("tr");
+    const petName = petSettings.name;
+    const moodTierNow = petMoodTier(nextHappiness);
+    const isMilestone = loves === 10 || loves === 25 || (loves >= 50 && loves % 50 === 0);
+
+    if (rapid.count >= 3) {
+      rapid.count = 0;
+      cr.hopVy = -180;
+      cr.scaleBoost = 0.22;
+      cr.heartTimer = 0;
+      cr.heartBurstTimer = 0;
+      cr.pettedTimer = 0;
+      cr.speechTimer = 0;
+      cr.mood = "alert";
+      cr.moodTimer = 0.9;
+      invoke("show_pet_follow", { durationMs: 22000 }).catch(() => {});
+      return;
+    } else if (isMilestone) {
+      cr.hopVy = -205;
+      cr.scaleBoost = 0.28;
+      cr.speechText = tr
+        ? `${petName ? `${petName}: ` : ""}${loves}. sevme! ♥ ✨`
+        : `${petName ? `${petName}: ` : ""}${loves} pets! ♥ ✨`;
+      cr.speechTimer = 2.9;
+    } else if (cr.petStreak >= 3) {
+      cr.hopVy = -190;
+      cr.scaleBoost = 0.26;
+      const comboLines = tr
+        ? [
+            ...(petName ? [`${petName} uçuyor! ♥ ✨`] : []),
+            `x${cr.petStreak} sevgi kombosu! ♥`,
+            "Bayıldım buna! ✨",
+            "Çok mutluyum! ♥",
+          ]
+        : [
+            ...(petName ? [`${petName} is thrilled! ♥ ✨`] : []),
+            `x${cr.petStreak} love combo! ♥`,
+            "So much love! ✨",
+            "Over the moon! ♥",
+          ];
+      cr.speechText = comboLines[Math.floor(Math.random() * comboLines.length)];
+      cr.speechTimer = 2.5;
+    } else {
+      cr.hopVy = cr.petStreak === 2 ? -170 : -155;
+      cr.scaleBoost = cr.petStreak === 2 ? 0.24 : 0.22;
+      const themeQuotesTr: Partial<Record<SeasonEffect, string[]>> = {
+        aurora: ["Kuzey ışıkları! ✨", "Yıldız tozu ♥", "Buz gibi serin!"],
+        rdr: ["Yeehaw! 🤠", "Dört nala! ♥", "Kanyon esintisi!"],
+        arcane: ["Lumos! ✨", "Altın Snitch! ♥", "Büyülü an!"],
+        christmas: ["Ho ho! 🎄", "Sıcacık yılbaşı ♥", "Zil sesi!"],
+        minecraft: ["Işıl ışıl! ✦", "Fener yandı!", "Blok dostu ♥"],
+        venom: ["Simbiyoz ♥", "Karanlık güç!", "Ağ örüldü ✦"],
+      };
+      const themeQuotesEn: Partial<Record<SeasonEffect, string[]>> = {
+        aurora: ["Northern glow! ✨", "Stardust ♥", "Crisp polar breeze!"],
+        rdr: ["Yeehaw! 🤠", "Galloping! ♥", "Frontier breeze!"],
+        arcane: ["Lumos! ✨", "Golden Snitch! ♥", "Pure magic!"],
+        christmas: ["Festive cheer! 🎄", "Warm lights ♥", "Jingle bells!"],
+        minecraft: ["Glowing! ✦", "Lantern lit!", "Block buddy ♥"],
+        venom: ["Symbiote ♥", "Dark energy!", "Web spun ✦"],
+      };
+      const lines = tr
+        ? [
+            ...(petName ? [`${petName} ♥`, `${petName} seni seviyor!`] : []),
+            ...(themeQuotesTr[pSeason] ?? []),
+            ...(moodTierNow === "ecstatic" ? ["Enerjim süper! ✨"] : moodTierNow === "shy" ? ["Beni unutmadın ♥"] : []),
+            "Muck ♥",
+            "Seni çok seviyorum ♥",
+            "İyi ki varsın!",
+            "Pat pat ♥",
+            isMorning() ? "Günaydın!" : isNight() ? "İyi geceler..." : "Keyfim yerinde ♥",
+          ]
+        : [
+            ...(petName ? [`${petName} ♥`, `${petName} loves you!`] : []),
+            ...(themeQuotesEn[pSeason] ?? []),
+            ...(moodTierNow === "ecstatic" ? ["Pure bliss! ✨"] : moodTierNow === "shy" ? ["Missed you ♥"] : []),
+            "Muck ♥",
+            "Love you ♥",
+            "Best friends!",
+            "Pat pat ♥",
+            isMorning() ? "Good morning!" : isNight() ? "Good night..." : "Feeling cozy ♥",
+          ];
+      cr.speechText = lines[Math.floor(Math.random() * lines.length)];
+      cr.speechTimer = 2.3;
+    }
+
     cr.hopY = -1;
     cr.pauseTimer = 0;
     cr.dir = cr.dir === 1 ? -1 : 1;
-    cr.scaleBoost = 0.22;
+    const pokeMode = pokePack?.behavior?.petMode;
     if (pSeason === "rain") {
       cr.mood = "tongue";
       cr.moodTimer = 0.65;
-    } else if (pSeason === "venom") {
+    } else if (pokeMode === "webdrop") {
       cr.mood = "webdrop";
       cr.moodTimer = 1.5;
       cr.webDropY = 16;
@@ -3878,23 +3886,23 @@ export function SeasonLayer({
       cr.mood = "curled";
       cr.moodTimer = 1.5;
       cr.pauseTimer = 1.5;
-    } else if (pSeason === "wave") {
+    } else if (pokePack?.behavior?.pokeMood === "alert") {
       cr.mood = "alert";
       cr.moodTimer = 1.1;
     } else {
       cr.mood = "happy";
-      cr.moodTimer = 1.25;
+      cr.moodTimer = 1.35;
     }
     const kind: ScatteredParticle["kind"] =
-      pSeason === "wave" || pSeason === "rain" ? "droplet"
+      pokePack?.behavior?.scatteredKind ??
+      (pSeason === "rain" ? "droplet"
       : pSeason === "leaves" ? "leaf"
       : pSeason === "blossom" ? "petal"
-      : pSeason === "venom" || pSeason === "tentacle" ? "ink"
-      : pSeason === "bordeaux" ? "wine"
-      : "spark";
+      : "spark");
     const burstY = sim.ridgeEdge === "bottom" ? sim.h : 0;
     const burstVy = sim.ridgeEdge === "bottom" ? 55 : -55;
-    spawnScattered(sim, kind, cr.x, burstY, -cr.dir * 38, burstVy, 7);
+    const count = cr.petStreak >= 3 ? 11 : cr.petStreak === 2 ? 9 : 7;
+    spawnScattered(sim, kind, cr.x, burstY, -cr.dir * 38, burstVy, count);
   };
 
   const burstSnowman = (index: number) => {
@@ -3956,32 +3964,26 @@ export function SeasonLayer({
       {isSnowSurface(season) && frostSpreadEnabled && geom.w > 0 && (
         <canvas ref={frostCanvasRef} className="season-frost-canvas" />
       )}
-      {geom.w > 0 && geom.h > 0 && !isSnowSurface(season) && (
+      {!isSnowSurface(season) && (
         <svg
           ref={perimeterSvgRef}
           className="season-perimeter"
-          viewBox={`${-PERIM_PAD} ${-PERIM_PAD} ${geom.w + PERIM_PAD * 2} ${geom.h + PERIM_PAD * 2}`}
           style={{
             left: -PERIM_PAD,
             top: -PERIM_PAD,
-            width: geom.w + PERIM_PAD * 2,
-            height: geom.h + PERIM_PAD * 2,
           }}
         >
-          <g ref={perimeterGroupRef} dangerouslySetInnerHTML={{ __html: perimeterMarkup }} />
+          <g ref={perimeterGroupRef} />
         </svg>
       )}
 
-      {isSnowSurface(season) && geom.w > 0 && (
+      {isSnowSurface(season) && (
         <svg
           ref={snowSvgRef}
           className="season-snow-svg"
-          viewBox={`0 -24 ${geom.w} ${geom.h + 48}`}
           style={{
             top: -24,
             left: 0,
-            width: geom.w,
-            height: geom.h + 48,
           }}
         >
           <defs>
@@ -4111,7 +4113,7 @@ export function SeasonLayer({
         {/* The heap of leaves on the ridge: one element per leaf, using the
             same material as the falling ones. Only on the dock, where the ridge
             is open air: across the notch a heap would hang off the band. */}
-        {(season === "leaves" || season === "blossom" || season === "marble") &&
+        {(season === "leaves" || season === "blossom" || !!getLoadedPack(season)?.behavior?.heapable) &&
           openBottom &&
           Array.from({ length: MAX_PILE }, (_, i) => (
             <span
@@ -4176,8 +4178,37 @@ export function SeasonLayer({
             </span>
           ))}
 
+        {!!getLoadedPack(season)?.behavior?.tumbleweed && geom.w >= 110 &&
+          Array.from({ length: MAX_TUMBLEWEEDS }, (_, ti) => (
+            <span
+              key={`tw-${ti}`}
+              ref={(el) => {
+                tumbleweedRefs.current[ti] = el;
+              }}
+              className={`season-tumbleweed${ridgeEdge === "bottom" ? " season-tumbleweed-bottom" : ""}`}
+              style={{ opacity: 0 }}
+              aria-hidden="true"
+            >
+              <svg viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="12" r="9.4" fill="rgba(168, 108, 48, 0.14)" stroke="#8c5422" strokeWidth="0.9" />
+                <path
+                  d="M4.6,9.2 Q12,2.6 19.6,9.4 M4.2,14.8 Q12,21.4 19.8,14.6 M7.2,4.8 Q15.4,12 7.6,19.2 M16.8,4.8 Q8.6,12 16.4,19.2"
+                  stroke="#b67b3e"
+                  strokeWidth="0.95"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M5.8,12 Q12,6.4 18.2,12 Q12,17.6 5.8,12 Z M8.5,7.2 Q16.2,9.2 15.2,16.8 M9.2,17.0 Q7.8,9.2 15.6,7.0"
+                  stroke="#e3b778"
+                  strokeWidth="0.65"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </span>
+          ))}
+
         {/* Unified Theme Pet: walks/hops/flutters on both Dock and Notch, and can cross between them. */}
-        {petAllowedOnSurface && renderedPetSeason && (petPreview || renderedPetSeason !== "snow") && (petPreview || renderedPetSeason !== "marble") && geom.w > 60 && (
+        {petAllowedOnSurface && renderedPetSeason && (petPreview || (renderedPetSeason !== "snow" && !getLoadedPack(renderedPetSeason)?.behavior?.petDisabled)) && geom.w > 60 && (
           <span
             ref={petRef}
             className={`season-crab${ridgeEdge === "bottom" ? " season-pet-bottom" : ""}`}
@@ -4188,12 +4219,39 @@ export function SeasonLayer({
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            {renderThemePetSvg(renderedPetSeason)}
+            {renderThemePetSvg(renderedPetSeason, uid)}
             {accessoryDress !== "none" && (
               <span
                 className={`season-pet-accessory acc-${accessoryDress}`}
                 aria-hidden="true"
               />
+            )}
+            <span ref={petHeartRef} className="season-pet-heart" aria-hidden="true">
+              ♥
+            </span>
+            {["♥", "♡", "✦"].map((glyph, bi) => (
+              <span
+                key={`hb-${bi}`}
+                ref={(el) => {
+                  petHeartBurstRefs.current[bi] = el;
+                }}
+                className="season-pet-heart-burst"
+                aria-hidden="true"
+                style={{ opacity: 0 }}
+              >
+                {glyph}
+              </span>
+            ))}
+            <span ref={petZzzRef} className="season-pet-zzz" aria-hidden="true">
+              <span>z</span>
+              <span>Z</span>
+              <span>z</span>
+            </span>
+            <span ref={petSpeechRef} className="season-pet-speech" aria-hidden="true" style={{ opacity: 0 }} />
+            {petSettings.name && (
+              <span ref={petNameRef} className="season-pet-nametag" aria-hidden="true">
+                {petSettings.name}
+              </span>
             )}
           </span>
         )}

@@ -145,13 +145,13 @@ function SettingsApp() {
   return (
     <div className="settings-container" style={{ zoom: settings.scale }}>
       <div className="title-bar" data-tauri-drag-region>
-        <div className="title-brand" data-tauri-drag-region>
+        <div className="title-brand">
           <img className="title-mark" src={kiroLogo} alt="" aria-hidden draggable={false} />
-          <span className="title-text" data-tauri-drag-region>
+          <span className="title-text">
             Kiro
           </span>
           <span className="title-divider" aria-hidden />
-          <span className="title-section" data-tauri-drag-region>
+          <span className="title-section">
             {t(`tabs.${activeTab === "calendar-sync" ? "notch" : activeTab}`)}
           </span>
         </div>

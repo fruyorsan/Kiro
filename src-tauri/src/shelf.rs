@@ -20,7 +20,7 @@ use windows::Win32::System::Ole::{
     CF_UNICODETEXT, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE,
 };
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
-use windows::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
+use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::EnumChildWindows;
 const MAX_TEXT_UNITS: usize = 1 << 17;
 struct TargetStore(#[allow(dead_code)] Vec<IDropTarget>);
@@ -28,7 +28,7 @@ unsafe impl Send for TargetStore {}
 
 static SHELF_DROP_TARGETS: Mutex<Option<TargetStore>> = Mutex::new(None);
 enum DragPayload {
-    Files(Vec<String>, HDROP),
+    Files(Vec<String>),
     Text(String),
     /// A picture dragged out of a browser (Pinterest, Google Images, ...).
     /// Browsers never hand these over as files: the only useful data is an
@@ -138,8 +138,8 @@ struct ShelfDropTarget {
 
 impl ShelfDropTarget {
     unsafe fn extract(data: &IDataObject) -> Option<DragPayload> {
-        if let Some((paths, hdrop)) = unsafe { Self::extract_files(data) } {
-            return Some(DragPayload::Files(paths, hdrop));
+        if let Some(paths) = unsafe { Self::extract_files(data) } {
+            return Some(DragPayload::Files(paths));
         }
         // Browsers expose an image drag in three shapes. HTML is the richest
         // (it has alt text), the URI list is the cleanest, and the plain text
@@ -218,7 +218,7 @@ impl ShelfDropTarget {
         if text.trim().is_empty() { None } else { Some(text) }
     }
 
-    unsafe fn extract_files(data: &IDataObject) -> Option<(Vec<String>, HDROP)> {
+    unsafe fn extract_files(data: &IDataObject) -> Option<Vec<String>> {
         let format = FORMATETC {
             cfFormat: CF_HDROP.0,
             ptd: std::ptr::null_mut(),
@@ -226,21 +226,23 @@ impl ShelfDropTarget {
             lindex: -1,
             tymed: TYMED_HGLOBAL.0 as u32,
         };
-        let medium = data.GetData(&format).ok()?;
+        let mut medium = data.GetData(&format).ok()?;
         let hdrop = HDROP(medium.u.hGlobal.0 as _);
         let count = DragQueryFileW(hdrop, 0xFFFFFFFF, None);
-        if count == 0 {
-            unsafe { DragFinish(hdrop) };
-            return None;
-        }
-        let mut paths = Vec::with_capacity(count as usize);
-        for i in 0..count {
-            let len = DragQueryFileW(hdrop, i, None) as usize;
-            let mut buf = vec![0u16; len + 1];
-            DragQueryFileW(hdrop, i, Some(&mut buf));
-            paths.push(String::from_utf16_lossy(&buf[..len]));
-        }
-        Some((paths, hdrop))
+        let result = if count == 0 {
+            None
+        } else {
+            let mut paths = Vec::with_capacity(count as usize);
+            for i in 0..count {
+                let len = DragQueryFileW(hdrop, i, None) as usize;
+                let mut buf = vec![0u16; len + 1];
+                DragQueryFileW(hdrop, i, Some(&mut buf));
+                paths.push(String::from_utf16_lossy(&buf[..len]));
+            }
+            Some(paths)
+        };
+        unsafe { ReleaseStgMedium(&mut medium) };
+        result
     }
     unsafe fn extract_text(data: &IDataObject) -> Option<String> {
         let format = FORMATETC {
@@ -314,12 +316,11 @@ impl IDropTarget_Impl for ShelfDropTarget_Impl {
 
         let point = unsafe { self.client_point(pt) };
         match payload {
-            DragPayload::Files(paths, hdrop) => {
+            DragPayload::Files(paths) => {
                 let _ = self.app.emit(
                     "shelf-drag-enter",
                     serde_json::json!({ "label": self.label, "paths": paths, "position": { "x": point.x, "y": point.y } }),
                 );
-                unsafe { DragFinish(hdrop) };
             }
             DragPayload::Text(text) => {
                 let _ = self.app.emit(
@@ -373,11 +374,10 @@ impl IDropTarget_Impl for ShelfDropTarget_Impl {
                 .as_ref()
                 .and_then(|data| unsafe { ShelfDropTarget::extract(data) });
             match payload {
-                Some(DragPayload::Files(paths, hdrop)) => {
+                Some(DragPayload::Files(paths)) => {
                     let _ = self
                         .app
                         .emit("shelf-drag-drop", serde_json::json!({ "label": self.label, "paths": paths }));
-                    unsafe { DragFinish(hdrop) };
                 }
                 Some(DragPayload::Text(text)) => {
                     let _ = self

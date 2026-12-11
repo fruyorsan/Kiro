@@ -10,6 +10,17 @@
 
 const PREFIX = "kiro-";
 
+/**
+ * Fired on `window` after the snapshot has been written.
+ *
+ * `storage` does not fire for writes made by the same document, and a window
+ * that mounted before its `load_settings` resolved would otherwise keep the
+ * value it read on mount forever - the notch used to sit on "auto" (snow in
+ * December) until some unrelated settings event happened to arrive. Hooks that
+ * cache a setting in `useState` listen for this and re-read.
+ */
+export const SETTINGS_HYDRATED_EVENT = "kiro-settings-hydrated";
+
 export function hydrateStorageFromSettings(settings: Record<string, unknown>): void {
   try {
     for (const key of Object.keys(settings)) {
@@ -21,5 +32,10 @@ export function hydrateStorageFromSettings(settings: Record<string, unknown>): v
     }
   } catch {
     // Storage disabled: the in-memory settings still apply.
+  }
+  try {
+    window.dispatchEvent(new Event(SETTINGS_HYDRATED_EVENT));
+  } catch {
+    // No window (tests, SSR): nothing to notify.
   }
 }

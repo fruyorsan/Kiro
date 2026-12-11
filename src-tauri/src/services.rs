@@ -207,7 +207,7 @@ fn handle_volume_key_event(vk_code: windows::Win32::UI::Input::KeyboardAndMouse:
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
     let last = LAST_TIME.load(std::sync::atomic::Ordering::Relaxed);
-    if now - last < 50 { return; }
+    if now.saturating_sub(last) < 50 { return; }
     LAST_TIME.store(now, std::sync::atomic::Ordering::Relaxed);
     if let Some(sender) = crate::state::COMMAND_SENDER.get() {
         use windows::Win32::UI::Input::KeyboardAndMouse::{VK_VOLUME_MUTE, VK_VOLUME_UP, VK_VOLUME_DOWN};
@@ -323,15 +323,13 @@ unsafe extern "system" fn window_change_event_proc(
     _event_thread: u32,
     _ms_event_time: u32,
 ) {
-    if hwnd.0.is_null() { return; }
+    if hwnd.0.is_null() || id_object != 0 || id_child != 0 { return; }
 
     // A top-level window appeared/disappeared (or focus moved): capture UI
     // state may have changed. Cheap flag; the worker thread does the scan.
     {
         use windows::Win32::UI::WindowsAndMessaging::{EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE, EVENT_OBJECT_DESTROY};
-        if id_object == 0 && id_child == 0
-            && (event == EVENT_OBJECT_SHOW || event == EVENT_OBJECT_HIDE || event == EVENT_OBJECT_DESTROY)
-        {
+        if event == EVENT_OBJECT_SHOW || event == EVENT_OBJECT_HIDE || event == EVENT_OBJECT_DESTROY {
             CAPTURE_RECHECK.store(true, Ordering::Relaxed);
         }
     }
@@ -566,11 +564,14 @@ unsafe extern "system" fn taskbar_event_proc(
     _h_win_event_hook: windows::Win32::UI::Accessibility::HWINEVENTHOOK,
     _event: u32,
     hwnd: HWND,
-    _id_object: i32,
-    _id_child: i32,
+    id_object: i32,
+    id_child: i32,
     _dw_event_thread: u32,
     _dwms_event_time: u32,
 ) {
+    if hwnd.0.is_null() || id_object != 0 || id_child != 0 {
+        return;
+    }
     if NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed) {
         let mut class_name = [0u8; 256];
         let len = windows::Win32::UI::WindowsAndMessaging::GetClassNameA(hwnd, &mut class_name);
@@ -612,15 +613,17 @@ fn microphone_blocked() -> bool {
 }
 
 fn audio_visualization_wanted(app: &AppHandle) -> bool {
-    let setting = crate::utils::get_setting_str(app, "kiro-media-visualizer-enabled")
-        .or_else(|| crate::utils::get_setting_str(app, "kiro-visualizer-enabled"));
-    ANY_MEDIA_PLAYING.load(Ordering::Relaxed)
-        && setting.as_deref() != Some("false")
-        && !AUDIO_CAPTURE_REFUSED.load(Ordering::Relaxed)
-        && !microphone_blocked()
+    if !ANY_MEDIA_PLAYING.load(Ordering::Relaxed)
+        || AUDIO_CAPTURE_REFUSED.load(Ordering::Relaxed)
         // A fullscreen game owns the machine and the notch is hidden: loopback
         // capture + a 512-point FFT every 32 ms is pure frame-time loss there.
-        && !crate::perf::active()
+        || crate::perf::active()
+    {
+        return false;
+    }
+    let setting = crate::utils::get_setting_str(app, "kiro-media-visualizer-enabled")
+        .or_else(|| crate::utils::get_setting_str(app, "kiro-visualizer-enabled"));
+    setting.as_deref() != Some("false") && !microphone_blocked()
 }
 
 pub fn setup_audio_visualization(app_handle: AppHandle) {
@@ -665,17 +668,36 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
 
                     let format_ptr = audio_client.GetMixFormat()
                         .map_err(|e| format!("GetMixFormat failed: {:?}", e))?;
-                    
+                    struct FormatPtrGuard(*mut windows::Win32::Media::Audio::WAVEFORMATEX);
+                    impl Drop for FormatPtrGuard {
+                        fn drop(&mut self) {
+                            if !self.0.is_null() {
+                                unsafe { CoTaskMemFree(Some(self.0 as *const _)) };
+                            }
+                        }
+                    }
+                    let _format_guard = FormatPtrGuard(format_ptr);
+
                     let channels = (*format_ptr).nChannels as usize;
                     let bits_per_sample = (*format_ptr).wBitsPerSample;
                     let bytes_per_sample = (bits_per_sample / 8) as usize;
+                    let format_tag = (*format_ptr).wFormatTag;
+                    let cb_size = (*format_ptr).cbSize;
+                    // KSDATAFORMAT_SUBTYPE_IEEE_FLOAT {00000003-0000-0010-8000-00aa00389b71}
+                    const IEEE_FLOAT_SUBTYPE: [u8; 16] = [
+                        0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
+                        0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71,
+                    ];
+                    let is_ieee_float = bytes_per_sample == 4 && (format_tag == 3 || (format_tag == 0xFFFE && cb_size >= 22 && {
+                        let raw = format_ptr as *const u8;
+                        let sub = std::slice::from_raw_parts(raw.add(24), 16);
+                        sub == IEEE_FLOAT_SUBTYPE
+                    }));
 
-                    
                     if bytes_per_sample == 0 || channels == 0 || bytes_per_sample > 4 {
-                        CoTaskMemFree(Some(format_ptr as *const _));
                         return Err(format!("Invalid audio format: channels={}, bits={}", channels, bits_per_sample));
                     }
-                    
+
                     let buffer_duration = 10_000_000i64;
                     audio_client.Initialize(
                         AUDCLNT_SHAREMODE_SHARED,
@@ -686,7 +708,7 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
                         Some(std::ptr::null()),
                     ).map_err(|e| format!("Initialize failed: {:?}", e))?;
 
-                    CoTaskMemFree(Some(format_ptr as *const _));
+                    drop(_format_guard);
 
                     let capture_client: IAudioCaptureClient = audio_client.GetService()
                         .map_err(|e| format!("GetService failed: {:?}", e))?;
@@ -779,22 +801,18 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
                                 let stride = channels * bytes_per_sample;
                                 for frame in 0..num_frames as usize {
                                     let frame_offset = frame * stride;
-                                    let mut sample_val: i64 = 0;
+                                    let mut sum = 0.0f32;
                                     for ch in 0..channels {
-                                        let sample_offset = frame_offset + ch * bytes_per_sample;
-                                        let sample: i64 = match bytes_per_sample {
-                                            2 => *(data_ptr.add(sample_offset) as *const i16) as i64,
-                                            4 => *(data_ptr.add(sample_offset) as *const i32) as i64,
-                                            _ => 0,
+                                        let sample_ptr = data_ptr.add(frame_offset + ch * bytes_per_sample);
+                                        let sample = match bytes_per_sample {
+                                            2 => (sample_ptr as *const i16).read_unaligned() as f32 / 32768.0,
+                                            4 if is_ieee_float => (sample_ptr as *const f32).read_unaligned().clamp(-1.0, 1.0),
+                                            4 => (sample_ptr as *const i32).read_unaligned() as f32 / 2147483648.0,
+                                            _ => 0.0,
                                         };
-                                        sample_val = sample_val.wrapping_add(sample);
+                                        sum += sample;
                                     }
-                                    sample_val /= channels as i64;
-                                    let normalized = match bytes_per_sample {
-                                        2 => (sample_val as f32) / 32768.0,
-                                        4 => (sample_val as f32) / 2147483648.0,
-                                        _ => 0.0,
-                                    };
+                                    let normalized = sum / channels as f32;
                                     if buffer_pos < FFT_SIZE {
                                         let window = 0.5 * (1.0 - (2.0 * std::f32::consts::PI * buffer_pos as f32 / FFT_SIZE as f32).cos());
                                         fft_buffer[buffer_pos] = normalized * window;
@@ -1231,8 +1249,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
         let mut fg_title = String::new();
         let mut last_hwnd = HWND(std::ptr::null_mut());
         let mut last_emit = Instant::now();
-        let mut is_known_shell = false;
-        let mut is_shell_launcher_focused = false;
+        let mut is_desktop_or_shell_cached = false;
         let my_process_id = std::process::id();
         let mut last_monitor_update = Instant::now() - Duration::from_secs(5);
         let mut cached_scale = 1.0f64;
@@ -1319,16 +1336,16 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                     fg_title = title.clone();
 
                     let is_desktop = class_str == "Progman" || class_str == "WorkerW";
-                    // Process-based detection also works with localized titles such as Turkish "Arama".
-                    // Uses the real foreground window so a hidden launcher that
-                    // merely happens to sit under Kiro cannot masquerade as focus.
-                    is_shell_launcher_focused = raw_is_shell_launcher;
                     let is_start = (class_str == "Windows.UI.Core.CoreWindow" || class_str == "SimpleWindow") &&
                                    (title == "Start" || title == "Search");
                     let is_shell = class_str == "Shell_TrayWnd" || class_str == "Shell_SecondaryTrayWnd" || is_start;
 
-                    is_known_shell = is_desktop || is_shell || is_shell_launcher_focused;
+                    is_desktop_or_shell_cached = is_desktop || is_shell;
                 }
+                // Update shell launcher state every tick so Start/Search opening or closing
+                // over an unchanged underlying hwnd never stays stale for up to 3s.
+                let mut is_shell_launcher_focused = !hwnd.is_invalid() && raw_is_shell_launcher;
+                let is_known_shell = is_desktop_or_shell_cached || is_shell_launcher_focused;
 
                 if !hwnd.is_invalid() {
                     if is_known_shell {
@@ -1372,10 +1389,9 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                                                             rect.right >= screen_rect.right && rect.bottom >= screen_rect.bottom;
                                     
                                     current_is_fs = (is_client_fullscreen || is_matches_screen) && !is_maximized_standard;
-                                    // Screenshot/recording tools briefly cover the screen; treating
-                                    // them as a game would toggle perf mode and hide the notch on
-                                    // every capture. They still count for dock/notch overlap below.
-                                    if current_is_fs && is_capture_tool_window(hwnd) {
+                                    // Screenshot/recording tools and Alt-Tab task switchers briefly cover
+                                    // the screen; treating them as fullscreen games hides or freezes the UI.
+                                    if current_is_fs && (is_capture_tool_window(hwnd) || is_alt_tab_or_task_switcher(hwnd)) {
                                         current_is_fs = false;
                                     }
                                     fg_info = Some((screen_rect, rect, current_is_fs || is_maximized));
@@ -1390,7 +1406,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                                         if let Some(dr) = crate::state::dock_rects().lock().ok().and_then(|m| m.get("dock").copied()) {
                                             {
                                                 let scale = cached_scale;
-                                                let d_left = (dr.x as f64 * scale) as i32;
+                                                let d_left = screen_rect.left + (dr.x as f64 * scale) as i32;
                                                 let d_right = d_left + (dr.width as f64 * scale) as i32;
                                                 let res_h = (56.0 * scale) as i32;
                                                 let trigger_y = screen_rect.bottom - res_h;
@@ -1440,7 +1456,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                     last_hwnd = hwnd;
                     should_overlap = false;
                     current_is_fs = false;
-                    is_known_shell = false;
+                    is_desktop_or_shell_cached = false;
                     is_shell_launcher_focused = false;
                 }
 
@@ -1492,7 +1508,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                             *last = Some(Instant::now());
                         }
                     } else if let Ok(last) = LAST_FS_TRUE.lock() {
-                        if last.is_some_and(|t| t.elapsed() < Duration::from_millis(800)) {
+                        if last.is_some_and(|t| t.elapsed() < Duration::from_millis(300)) {
                             current_is_fs = true;
                         }
                     }
@@ -2009,6 +2025,22 @@ fn is_capture_ui_present() -> bool {
     found
 }
 
+/// Windows 10/11 Alt-Tab and Task View overlays can span the whole monitor
+/// temporarily; never treat them as a fullscreen game.
+fn is_alt_tab_or_task_switcher(hwnd: HWND) -> bool {
+    let mut class_name = [0u8; 128];
+    let len = unsafe { windows::Win32::UI::WindowsAndMessaging::GetClassNameA(hwnd, &mut class_name) };
+    let class_str = std::str::from_utf8(&class_name[..len as usize]).unwrap_or("");
+    matches!(
+        class_str,
+        "MultitaskingViewFrame"
+            | "TaskSwitcherWnd"
+            | "TaskSwitcherOverlayWnd"
+            | "XamlExplorerHostIslandWindow"
+            | "ForegroundStaging"
+    )
+}
+
 /// Screenshot / screen-recording tools go fullscreen for a moment while the user
 /// takes a shot. They must not be mistaken for a game: that would flip the
 /// automatic performance mode (and hide the notch) on every screenshot.
@@ -2409,10 +2441,10 @@ fn start_mouse_worker(app_handle: AppHandle) {
             // after the cursor stops. The 500 ms hover expiry is time based, so
             // without this the hover never decays while the mouse sits still and the
             // card hangs on screen forever (the hook only wakes us on movement).
-            let osd_holding = MH_LAST_LEFT_EDGE_HOVER.load(Ordering::Relaxed) != 0
-                || MH_LAST_RIGHT_EDGE_HOVER.load(Ordering::Relaxed) != 0
-                || MH_LAST_EDGE_HOVER.load(Ordering::Relaxed) != 0
-                || MH_LAST_TOP_EDGE_HOVER.load(Ordering::Relaxed) != 0;
+            let osd_holding = MH_LAST_LEFT_EDGE_HOVER.load(Ordering::Relaxed) == 1
+                || MH_LAST_RIGHT_EDGE_HOVER.load(Ordering::Relaxed) == 1
+                || MH_LAST_EDGE_HOVER.load(Ordering::Relaxed) == 1
+                || MH_LAST_TOP_EDGE_HOVER.load(Ordering::Relaxed) == 1;
             if dwell_pending || osd_holding {
                 std::thread::park_timeout(Duration::from_millis(if osd_holding {
                     120
@@ -2461,6 +2493,37 @@ pub fn wake_mouse_worker() {
     if let Some(worker) = MOUSE_WORKER.get() {
         worker.unpark();
     }
+}
+
+/// Restores fresh cursor coordinates, resets cached click-through flags, and
+/// re-asserts topmost Z-order after `game_boost` reveals hidden windows.
+pub fn restore_after_game_boost(app: &AppHandle, labels: &[String]) {
+    let mut pt = windows::Win32::Foundation::POINT::default();
+    if unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt) }.is_ok() {
+        MOUSE_X.store(pt.x, Ordering::Relaxed);
+        MOUSE_Y.store(pt.y, Ordering::Relaxed);
+    }
+    MH_LAST_MAIN_IGNORE.store(-1, Ordering::Relaxed);
+    MH_LAST_DOCK_IGNORE.store(-1, Ordering::Relaxed);
+    MH_LAST_OV_IGNORE.store(-1, Ordering::Relaxed);
+    if let Ok(mut m) = crate::state::dock_extra_last_ignore().lock() {
+        for v in m.values_mut() {
+            *v = -1;
+        }
+    }
+    if let Ok(mut m) = crate::state::notch_extra_last_ignore().lock() {
+        for v in m.values_mut() {
+            *v = -1;
+        }
+    }
+    for label in labels {
+        if let Some(win) = app.get_webview_window(label) {
+            if let Ok(hwnd) = win.hwnd() {
+                re_assert_topmost(hwnd);
+            }
+        }
+    }
+    wake_mouse_worker();
 }
 
 /// How far outside the pill a cursor still counts as "on the decoration".
@@ -2575,7 +2638,7 @@ fn start_mouse_hook_thread() {
             return;
         }
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -2639,6 +2702,11 @@ fn setup_volume_mixer_watchdog(app_handle: AppHandle) {
             if let Some(worker) = MOUSE_WORKER.get() {
                 worker.unpark();
             }
+        }
+        let has_mixer = crate::state::VOLUME_MIXER_RECT.lock().ok().and_then(|g| *g).is_some();
+        if !has_mixer {
+            std::thread::sleep(Duration::from_millis(250));
+            continue;
         }
         let Some((rx, ry, rw, rh)) = volume_mixer_physical_rect_for(&app_handle) else {
             continue;
@@ -2704,40 +2772,48 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
     CallNextHookEx(None, code, wparam, lparam)
 }
 
+static MH_CORNER_RIGHT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+static MH_CORNER_BOTTOM: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+static MH_CORNER_VALID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn is_foreground_in_movesize() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetGUIThreadInfo, GUITHREADINFO, GUI_INMOVESIZE};
+    let mut info = GUITHREADINFO {
+        cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GetGUIThreadInfo(0, &mut info).is_ok() } {
+        (info.flags.0 & GUI_INMOVESIZE.0) != 0
+    } else {
+        false
+    }
+}
+
 fn in_show_desktop_corner(x: i32, y: i32) -> bool {
     const CORNER: i32 = 6;
     if CURRENT_FOREGROUND_FULLSCREEN.load(Ordering::Relaxed) {
         return false;
     }
-    // Called from the low-level mouse hook: atomics only. Reading the settings
-    // cache here meant a mutex per click, and every mouse event queued behind
-    // this callback (for every app on the machine) waited for that lock.
+    // Called from the low-level mouse hook: atomics only first! Checking
+    // bounds against atomics rejects 99.99% of clicks without touching WindowFromPoint
+    // or any Mutex inside WH_MOUSE_LL.
     if !MH_SHOW_DESKTOP_CORNER.load(Ordering::Relaxed) || !MH_DOCK_ENABLED.load(Ordering::Relaxed) {
         return false;
     }
-    // The dock and the bottom-right notch can both be parked in that corner.
-    // Earlier this read the click-through flags the mouse worker last computed,
-    // but those only refresh when the cursor moves: a click that arrived right
-    // after the pointer stopped (or one sent without a preceding move) read a
-    // stale "the dock owns this point" and was silently dropped - "I click the
-    // bottom-right corner and the desktop never shows up". Ask Windows what is
-    // actually under the cursor instead, which is exact and costs one call per
-    // click rather than per mouse move.
-    if let Some(true) = self_window_at(x, y) {
-        // A Kiro window (dock pill, notch, an open menu) is under the point:
-        // that click belongs to the window, not to Show Desktop. Hijacking it
-        // would minimise every window right under the user's cursor, which
-        // reads as "the dock does nothing when I click it".
+    if !MH_CORNER_VALID.load(Ordering::Relaxed) {
         return false;
     }
-    let (Some((mx, my)), Some((mw, mh))) = (
-        MH_CACHED_DOCK_MON_POS.lock().ok().and_then(|g| *g),
-        MH_CACHED_DOCK_MON_SIZE.lock().ok().and_then(|g| *g),
-    ) else {
+    let right = MH_CORNER_RIGHT.load(Ordering::Relaxed);
+    let bottom = MH_CORNER_BOTTOM.load(Ordering::Relaxed);
+    if x < right - CORNER || x >= right || y < bottom - CORNER || y >= bottom {
         return false;
-    };
-    let (right, bottom) = (mx + mw as i32, my + mh as i32);
-    x >= right - CORNER && x < right && y >= bottom - CORNER && y < bottom
+    }
+    if let Some(true) = self_window_at(x, y) {
+        // A Kiro window (dock pill, notch, an open menu) or the Windows taskbar
+        // owns this corner click — never hijack it.
+        return false;
+    }
+    true
 }
 
 /// True when the window under the point belongs to this process, or is the
@@ -2836,12 +2912,20 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                     let size = *monitor.size();
                     *lock_cached(&MH_CACHED_MON_POS) = Some((pos.x, pos.y));
                     *lock_cached(&MH_CACHED_MON_SIZE) = Some((size.width, size.height));
+                    if !MH_CORNER_VALID.load(Ordering::Relaxed) {
+                        MH_CORNER_RIGHT.store(pos.x + size.width as i32, Ordering::Relaxed);
+                        MH_CORNER_BOTTOM.store(pos.y + size.height as i32, Ordering::Relaxed);
+                        MH_CORNER_VALID.store(true, Ordering::Relaxed);
+                    }
                 }
                 if let Some(monitor) = crate::monitors::monitor_for_window_label(app_handle, crate::types::WindowKind::Dock, "dock") {
                     let pos = *monitor.position();
                     let size = *monitor.size();
                     *lock_cached(&MH_CACHED_DOCK_MON_POS) = Some((pos.x, pos.y));
                     *lock_cached(&MH_CACHED_DOCK_MON_SIZE) = Some((size.width, size.height));
+                    MH_CORNER_RIGHT.store(pos.x + size.width as i32, Ordering::Relaxed);
+                    MH_CORNER_BOTTOM.store(pos.y + size.height as i32, Ordering::Relaxed);
+                    MH_CORNER_VALID.store(true, Ordering::Relaxed);
                 }
                 if let Some(monitor) = crate::monitors::monitor_for_window_label(app_handle, crate::types::WindowKind::Notch, "main") {
                     let pos = *monitor.position();
@@ -3011,7 +3095,8 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                         dbg_scale, dbg_box, is_click_interactive, MH_LAST_DOCK_IGNORE.load(Ordering::Relaxed),
                     ));
 
-                    let should_ignore = dock_fg_fs || shell_focused || (!is_click_interactive
+                    let dragging_other_window = is_foreground_in_movesize() && !DOCK_IS_DRAGGING.load(Ordering::Relaxed);
+                    let should_ignore = dock_fg_fs || shell_focused || dragging_other_window || (!is_click_interactive
                         && !MENU_IS_OPEN.load(Ordering::Relaxed)
                         && !DOCK_IS_DRAGGING.load(Ordering::Relaxed));
                     let prev_ignore = MH_LAST_DOCK_IGNORE.load(Ordering::Relaxed);
@@ -3171,7 +3256,8 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                         // ("Unpin from Dock") did nothing while the lower ones
                         // worked. The notch only claims the cursor when the cursor
                         // is really over the notch itself.
-                        let final_ignore = notch_fs || !is_click_interactive;
+                        let dragging_other_window = is_foreground_in_movesize() && !DOCK_IS_DRAGGING.load(Ordering::Relaxed);
+                        let final_ignore = notch_fs || dragging_other_window || !is_click_interactive;
                         let prev_ignore = MH_LAST_MAIN_IGNORE.load(Ordering::Relaxed);
                         let new_ignore = if final_ignore { 1 } else { 0 };
                         if prev_ignore != new_ignore {
@@ -3443,9 +3529,10 @@ fn hit_test_extra_dock_windows(app_handle: &AppHandle, cursor: windows::Win32::F
             crate::state::set_i32(crate::state::dock_extra_last_edge_hover(), &label, new_hover);
         }
 
-        let should_ignore = !is_click_interactive
+        let dragging_other_window = is_foreground_in_movesize() && !DOCK_IS_DRAGGING.load(Ordering::Relaxed);
+        let should_ignore = dragging_other_window || (!is_click_interactive
             && !MENU_IS_OPEN.load(Ordering::Relaxed)
-            && !DOCK_IS_DRAGGING.load(Ordering::Relaxed);
+            && !DOCK_IS_DRAGGING.load(Ordering::Relaxed));
         let prev_ignore = crate::state::get_i32(crate::state::dock_extra_last_ignore(), &label, -1);
         let new_ignore = if should_ignore { 1 } else { 0 };
         if prev_ignore != new_ignore {
@@ -3460,6 +3547,10 @@ fn hit_test_extra_dock_windows(app_handle: &AppHandle, cursor: windows::Win32::F
 fn left_button_held() -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
     static DOWN_SINCE_MS: AtomicI64 = AtomicI64::new(0);
+    if is_foreground_in_movesize() {
+        DOWN_SINCE_MS.store(0, Ordering::Relaxed);
+        return false;
+    }
     let down = unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 };
     if !down {
         DOWN_SINCE_MS.store(0, Ordering::Relaxed);
@@ -3572,7 +3663,8 @@ fn hit_test_extra_notch_windows(app_handle: &AppHandle, cursor: windows::Win32::
         // Same rule as the primary notch: an open menu belongs to the dock
         // window, so this notch must go click-through rather than sit on top of
         // the menu's first rows and swallow them.
-        let final_ignore = notch_fs || !is_click_interactive;
+        let dragging_other_window = is_foreground_in_movesize() && !DOCK_IS_DRAGGING.load(Ordering::Relaxed);
+        let final_ignore = notch_fs || dragging_other_window || !is_click_interactive;
         let prev_ignore = crate::state::get_i32(crate::state::notch_extra_last_ignore(), &label, -1);
         let new_ignore = if final_ignore { 1 } else { 0 };
         if prev_ignore != new_ignore {
@@ -4129,6 +4221,7 @@ fn register_dock_appbar_inner(window: tauri::WebviewWindow, attempt: i32) {
             if !window.is_visible().unwrap_or(false) {
                 let _ = window.show();
             }
+            let _ = window.app_handle().emit_to(label.as_str(), "dock-positioned", true);
         }
     } else {
         let w = window.clone();
@@ -4596,7 +4689,7 @@ pub fn setup_display_change_monitor(app_handle: AppHandle) {
             };
 
             let mut msg = MSG::default();
-            while GetMessageW(&mut msg, Some(hwnd), 0, 0).as_bool() {
+            while GetMessageW(&mut msg, Some(hwnd), 0, 0).0 > 0 {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
@@ -4751,14 +4844,6 @@ pub fn start_window_style_guard(app: AppHandle) {
                 crate::utils::re_assert_topmost(hwnd);
             }
         }
-        // A stale cache only heals on the next hit-test pass, and that pass only
-        // runs when the cursor moves. Wake the worker so a dropped
-        // WS_EX_TRANSPARENT write can never leave the dock unclickable while the
-        // cursor sits still on it.
-        if drifted {
-            wake_mouse_worker();
-        }
-
         // Belt and braces: re-derive the whole click-through state once a second
         // even when the cursor is still. The hit test is what grants a surface
         // the right to see clicks; if it ever stopped running while a window was
@@ -4766,6 +4851,7 @@ pub fn start_window_style_guard(app: AppHandle) {
         // its (mostly transparent) rectangle - for the dock that includes the
         // taskbar it replaces, which reads as "nothing on screen is clickable".
         // A once-a-second re-evaluation makes that state impossible to pin.
+        let _ = drifted;
         wake_mouse_worker();
 
         // A drag whose button-up was delivered to another window (or swallowed

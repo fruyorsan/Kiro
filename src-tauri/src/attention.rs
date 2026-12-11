@@ -55,7 +55,7 @@ pub fn start(app: AppHandle) {
             return;
         }
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, Some(hwnd), 0, 0).as_bool() {
+        while GetMessageW(&mut msg, Some(hwnd), 0, 0).0 > 0 {
             DispatchMessageW(&msg);
         }
     });
@@ -97,15 +97,18 @@ fn flash(raw: isize) {
     }
     // A dialog can flash on its own; the dock shows the main window it belongs to.
     let root = root_owner(raw);
-    let Ok(mut list) = FLASHING.lock() else { return };
-    let before = list.len();
-    for h in [raw, root] {
-        if h != 0 && !list.contains(&h) {
-            list.push(h);
+    let updated = {
+        let Ok(mut list) = FLASHING.lock() else { return };
+        let before = list.len();
+        for h in [raw, root] {
+            if h != 0 && !list.contains(&h) {
+                list.push(h);
+            }
         }
-    }
-    if list.len() != before {
-        emit(list.clone());
+        if list.len() != before { Some(list.clone()) } else { None }
+    };
+    if let Some(snapshot) = updated {
+        emit(snapshot);
     }
 }
 
@@ -114,13 +117,16 @@ fn seen(raw: isize) {
         return;
     }
     let root = root_owner(raw);
-    let Ok(mut list) = FLASHING.lock() else { return };
-    let before = list.len();
-    list.retain(|&h| {
-        h != raw && (root == 0 || (h != root && root_owner(h) != root)) && unsafe { IsWindow(Some(hwnd(h))) }.as_bool()
-    });
-    if list.len() != before {
-        emit(list.clone());
+    let updated = {
+        let Ok(mut list) = FLASHING.lock() else { return };
+        let before = list.len();
+        list.retain(|&h| {
+            h != raw && (root == 0 || (h != root && root_owner(h) != root)) && unsafe { IsWindow(Some(hwnd(h))) }.as_bool()
+        });
+        if list.len() != before { Some(list.clone()) } else { None }
+    };
+    if let Some(snapshot) = updated {
+        emit(snapshot);
     }
 }
 
@@ -130,11 +136,14 @@ fn closed(raw: isize) {
             counts.remove(&raw);
         }
     }
-    let Ok(mut list) = FLASHING.lock() else { return };
-    let before = list.len();
-    list.retain(|&h| h != raw && unsafe { IsWindow(Some(hwnd(h))) }.as_bool());
-    if list.len() != before {
-        emit(list.clone());
+    let updated = {
+        let Ok(mut list) = FLASHING.lock() else { return };
+        let before = list.len();
+        list.retain(|&h| h != raw && unsafe { IsWindow(Some(hwnd(h))) }.as_bool());
+        if list.len() != before { Some(list.clone()) } else { None }
+    };
+    if let Some(snapshot) = updated {
+        emit(snapshot);
     }
 }
 
@@ -159,12 +168,15 @@ fn title_changed(raw: isize) {
     let mut buf = [0u16; 256];
     let len = unsafe { GetWindowTextW(hwnd(raw), &mut buf) }.max(0) as usize;
     let count = title_count(&String::from_utf16_lossy(&buf[..len]));
-    let counts = COUNTS.get_or_init(|| Mutex::new(HashMap::new()));
-    let Ok(mut counts) = counts.lock() else { return };
-    let previous = counts.insert(raw, count);
+    let changed = {
+        let counts = COUNTS.get_or_init(|| Mutex::new(HashMap::new()));
+        let Ok(mut counts) = counts.lock() else { return };
+        let previous = counts.insert(raw, count);
+        previous.flatten() != count
+    };
     // Titles change all the time; the dock only needs to look again when a count appears,
     // changes or goes away.
-    if previous.flatten() != count {
+    if changed {
         if let Some(app) = APP.get() {
             let _ = app.emit("windows-changed", ());
         }

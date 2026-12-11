@@ -1,7 +1,5 @@
 import { Fragment, StrictMode, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { Effect, EffectState } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, ChevronLeft, ChevronRight, RefreshCw, Settings as SettingsIcon } from "lucide-react";
 import { WindowControls } from "./components/WindowControls";
@@ -23,7 +21,6 @@ const VIEWS: { id: View; labelKey: string }[] = [
 
 const VIEW_KEY = "kiro-calendar-window-view";
 const HIDDEN_KEY = "kiro-calendar-hidden";
-const appWindow = getCurrentWebviewWindow();
 
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
@@ -84,7 +81,6 @@ function CalendarWindow() {
   useEffect(() => initTheme(), []);
 
   useEffect(() => {
-    appWindow.setEffects({ effects: [Effect.Acrylic], state: EffectState.Active, color: [10, 10, 15, 20] }).catch(() => {});
     const preventContext = (e: MouseEvent) => e.preventDefault();
     document.addEventListener("contextmenu", preventContext);
     return () => document.removeEventListener("contextmenu", preventContext);
@@ -160,7 +156,7 @@ function CalendarWindow() {
   return (
     <div className="cw">
       <div className="cw-titlebar" data-tauri-drag-region>
-        <span className="cw-title-text" data-tauri-drag-region>
+        <span className="cw-title-text">
           {t("calendar.title")}
         </span>
         <WindowControls />

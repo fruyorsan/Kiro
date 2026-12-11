@@ -521,10 +521,19 @@ pub unsafe fn icon_to_base64(hicon: HICON) -> Option<String> {
     frame.Commit().ok()?;
     encoder.Commit().ok()?;
     
+    let mut statstg = windows::Win32::System::Com::STATSTG::default();
+    stream.Stat(&mut statstg, windows::Win32::System::Com::STATFLAG_NONAME).ok()?;
     let hglobal = GetHGlobalFromStream(&stream).ok()?;
     let ptr = windows::Win32::System::Memory::GlobalLock(hglobal);
-    let size = windows::Win32::System::Memory::GlobalSize(hglobal);
-    
+    if ptr.is_null() {
+        return None;
+    }
+    let alloc_size = windows::Win32::System::Memory::GlobalSize(hglobal);
+    let size = (statstg.cbSize as usize).min(alloc_size);
+    if size == 0 {
+        let _ = windows::Win32::System::Memory::GlobalUnlock(hglobal);
+        return None;
+    }
     let data = std::slice::from_raw_parts(ptr as *const u8, size);
     let png_bytes = data.to_vec();
 
@@ -715,7 +724,7 @@ pub fn re_assert_topmost(hwnd: HWND) {
         // Re-stamp NOACTIVATE + TOOLWINDOW only when they are missing: HWND_TOPMOST
         // can cause these to be reset by the shell on some Windows builds, but
         // writing them on an unchanged window forces WebView2 to rebuild.
-        let keep_focusable = crate::state::KEYBOARD_FOCUS_LABEL.lock().ok().is_some_and(|l| l.is_some());
+        let keep_focusable = crate::state::KEYBOARD_FOCUS_HWND.load(std::sync::atomic::Ordering::Relaxed) == hwnd.0 as isize;
         let noactivate = if keep_focusable { 0 } else { WS_EX_NOACTIVATE.0 as usize };
         let want = ex | noactivate | WS_EX_TOOLWINDOW.0 as usize;
         if want != ex {
@@ -1157,7 +1166,11 @@ pub fn get_window_app_user_model_id(hwnd: HWND) -> Option<String> {
         let mut prop = store.GetValue(&PKEY_APP_USER_MODEL_ID).ok()?;
         let result = PropVariantToStringAlloc(&prop)
             .ok()
-            .map(|pwstr| String::from_utf16_lossy(pwstr.as_wide()).trim().to_string());
+            .map(|pwstr| {
+                let s = String::from_utf16_lossy(pwstr.as_wide()).trim().to_string();
+                windows::Win32::System::Com::CoTaskMemFree(Some(pwstr.0 as *const _));
+                s
+            });
         let _ = PropVariantClear(&mut prop);
         result.filter(|s| !s.is_empty())
     }
@@ -1193,13 +1206,22 @@ unsafe fn wic_bitmap_to_base64(factory: &IWICImagingFactory, bitmap: &windows::W
     frame.Commit().ok()?;
     encoder.Commit().ok()?;
     
+    let mut statstg = windows::Win32::System::Com::STATSTG::default();
+    stream.Stat(&mut statstg, windows::Win32::System::Com::STATFLAG_NONAME).ok()?;
     let hglobal = GetHGlobalFromStream(&stream).ok()?;
     let ptr = windows::Win32::System::Memory::GlobalLock(hglobal);
-    let size = windows::Win32::System::Memory::GlobalSize(hglobal);
-    
+    if ptr.is_null() {
+        return None;
+    }
+    let alloc_size = windows::Win32::System::Memory::GlobalSize(hglobal);
+    let size = (statstg.cbSize as usize).min(alloc_size);
+    if size == 0 {
+        let _ = windows::Win32::System::Memory::GlobalUnlock(hglobal);
+        return None;
+    }
     let data = std::slice::from_raw_parts(ptr as *const u8, size);
     let base64_str = general_purpose::STANDARD.encode(data);
-    
+
     let _ = windows::Win32::System::Memory::GlobalUnlock(hglobal);
     
     Some(format!("data:image/png;base64,{}", base64_str))

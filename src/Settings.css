@@ -49,8 +49,6 @@ body {
   background:
     radial-gradient(120% 80% at 0% 0%, rgba(120, 130, 255, 0.12), transparent 55%),
     linear-gradient(180deg, #16161c 0%, #0f0f14 100%);
-  backdrop-filter: blur(30px) saturate(150%);
-  -webkit-backdrop-filter: blur(30px) saturate(150%);
   border-radius: 16px;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.09);
@@ -75,6 +73,7 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
+  pointer-events: none;
 }
 
 .title-mark {
@@ -2495,6 +2494,7 @@ input:checked + .slider:before {
   font-weight: 500;
   letter-spacing: 0.02em;
   color: var(--text-muted);
+  pointer-events: none;
 }
 
 /* Segmented capsule instead of a row of loose, filled pills. */
@@ -3650,6 +3650,31 @@ input:checked + .slider:before {
   box-shadow: 0 0 0 1.6px rgba(110, 175, 235, 0.65), 0 0 16px rgba(45, 115, 185, 0.28), 0 8px 18px rgba(8, 22, 44, 0.48);
 }
 
+.live-mini-notch.season-badge-arcane,
+.live-mini-dock.season-badge-arcane {
+  box-shadow: 0 0 0 1.6px rgba(214, 194, 128, 0.6), 0 0 18px rgba(201, 165, 74, 0.22), 0 8px 18px rgba(38, 40, 26, 0.4);
+}
+
+.live-mini-notch.season-badge-christmas,
+.live-mini-dock.season-badge-christmas {
+  box-shadow: 0 0 0 1.6px rgba(74, 222, 128, 0.62), 0 0 16px rgba(244, 63, 94, 0.22), 0 8px 18px rgba(10, 32, 18, 0.44);
+}
+
+.live-mini-notch.season-badge-minecraft,
+.live-mini-dock.season-badge-minecraft {
+  box-shadow: 0 0 0 1.6px rgba(132, 204, 22, 0.6), 0 0 16px rgba(251, 191, 36, 0.2), 0 8px 18px rgba(24, 20, 12, 0.45);
+}
+
+.live-mini-notch.season-badge-rdr,
+.live-mini-dock.season-badge-rdr {
+  box-shadow: 0 0 0 1.6px rgba(217, 138, 72, 0.62), 0 0 16px rgba(194, 94, 48, 0.22), 0 8px 18px rgba(38, 16, 8, 0.45);
+}
+
+.live-mini-notch.season-badge-aurora,
+.live-mini-dock.season-badge-aurora {
+  box-shadow: 0 0 0 1.6px rgba(94, 234, 212, 0.65), 0 0 16px rgba(56, 189, 248, 0.24), 0 8px 18px rgba(8, 28, 36, 0.45);
+}
+
 .mini-notch-dot {
   width: 6px;
   height: 6px;
@@ -3789,6 +3814,8 @@ input:checked + .slider:before {
 .season-tone-yozakura .season-card-glyph { color: #ffb3dd; }
 .season-tone-wave .season-card-glyph { color: #6eb4f0; }
 .season-tone-minecraft .season-card-glyph { color: #ffca57; }
+.season-tone-christmas .season-card-glyph { color: #fb7185; }
+.season-tone-arcane .season-card-glyph { color: #e0c47e; }
 .season-tone-rdr .season-card-glyph { color: #e2b887; }
 .season-tone-off .season-card-glyph { color: rgba(255, 255, 255, 0.52); }
 
@@ -3868,6 +3895,36 @@ input:checked + .slider:before {
   background: rgba(45, 120, 195, 0.18);
   border-color: rgba(110, 180, 240, 0.72);
   box-shadow: 0 4px 14px rgba(30, 95, 165, 0.26);
+}
+
+.season-tone-christmas.active {
+  background: rgba(34, 197, 94, 0.15);
+  border-color: rgba(74, 222, 128, 0.7);
+  box-shadow: 0 4px 14px rgba(34, 197, 94, 0.22);
+}
+
+.season-tone-arcane.active {
+  background: rgba(201, 165, 74, 0.16);
+  border-color: rgba(232, 198, 106, 0.72);
+  box-shadow: 0 4px 14px rgba(201, 165, 74, 0.24);
+}
+
+.season-tone-minecraft.active {
+  background: rgba(132, 204, 22, 0.14);
+  border-color: rgba(163, 230, 53, 0.68);
+  box-shadow: 0 4px 14px rgba(132, 204, 22, 0.2);
+}
+
+.season-tone-rdr.active {
+  background: rgba(217, 138, 72, 0.16);
+  border-color: rgba(245, 158, 92, 0.7);
+  box-shadow: 0 4px 14px rgba(194, 94, 48, 0.22);
+}
+
+.season-tone-aurora.active {
+  background: rgba(45, 212, 191, 0.15);
+  border-color: rgba(94, 234, 212, 0.72);
+  box-shadow: 0 4px 14px rgba(45, 212, 191, 0.24);
 }
 
 .season-card-label {
@@ -4376,6 +4433,14 @@ input:checked + .slider:before {
   color: #e0637f;
   background: rgba(224, 99, 127, 0.12);
 }
+.store-tone-christmas {
+  color: #4ade80;
+  background: rgba(34, 197, 94, 0.14);
+}
+.store-tone-arcane {
+  color: #e8c66a;
+  background: rgba(214, 182, 110, 0.14);
+}
 
 .store-tone-tentacle {
   color: #b98fd8;
@@ -4400,6 +4465,26 @@ input:checked + .slider:before {
 .store-tone-pets {
   color: #f6c88a;
   background: rgba(246, 200, 138, 0.13);
+}
+
+.store-tone-wave {
+  color: #7dc4ff;
+  background: rgba(45, 120, 195, 0.14);
+}
+
+.store-tone-marble {
+  color: #e2e4ea;
+  background: rgba(226, 228, 234, 0.12);
+}
+
+.store-tone-rdr {
+  color: #e89b5a;
+  background: rgba(217, 138, 72, 0.14);
+}
+
+.store-tone-minecraft {
+  color: #a3e635;
+  background: rgba(132, 204, 22, 0.14);
 }
 
 .store-card-copy h4 {

@@ -109,16 +109,14 @@ fn build(app: &AppHandle, spec: &Spec) -> Option<WebviewWindow> {
         }
     };
 
-    #[cfg(target_os = "windows")]
+    #[cfg(kiro_windows)]
     {
         // The settings page paints its own opaque rounded surface. Applying DWM
         // acrylic on top of WebView2 made the whole panel translucent, so the
         // desktop wallpaper bled through the header as a visible pattern.
-        if spec.label != SETTINGS {
-            // Acrylic needs Windows 10 1809+ / 11 22H2+. On a build without it
-            // the call returns an error (E_INVALIDARG on some 22H2 previews);
-            // the window then simply paints its own opaque background, so the
-            // failure is logged and ignored rather than propagated.
+        // On Windows 10 (build < 22000), DWM Acrylic causes severe cursor/drag stalls during
+        // modal window moves, so keep it strictly Windows 11+.
+        if spec.label != SETTINGS && crate::utils::is_windows_11() {
             if let Err(err) = window_vibrancy::apply_acrylic(&window, Some((10, 10, 15, 20))) {
                 debug_log(&format!("acrylic unavailable on {}: {err}", spec.label));
             }
@@ -218,10 +216,12 @@ fn present(win: &WebviewWindow) {
         if let Ok(hwnd) = win.hwnd() {
             unsafe {
                 use windows::Win32::UI::WindowsAndMessaging::{
-                    SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+                    IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
                 };
                 let _ = ShowWindow(hwnd, SW_SHOW);
-                let _ = ShowWindow(hwnd, SW_RESTORE);
+                if IsIconic(hwnd).as_bool() {
+                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                }
                 let _ = SetForegroundWindow(hwnd);
             }
         }

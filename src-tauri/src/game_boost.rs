@@ -40,7 +40,7 @@ const HOLD: Duration = Duration::from_millis(1500);
 /// Once the game disappears, wait this long before giving the windows back.
 /// Focus blips (notifications, our own OSD) would otherwise toggle visibility
 /// several times a minute.
-const RELEASE_HOLD: Duration = Duration::from_millis(1200);
+const RELEASE_HOLD: Duration = Duration::from_millis(500);
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static ACTIVE_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
@@ -124,8 +124,8 @@ fn release(app: &AppHandle) {
         Err(_) => Vec::new(),
     };
     let was_active = ACTIVE.swap(false, Ordering::Relaxed);
-    for label in labels {
-        if let Some(win) = app.get_webview_window(&label) {
+    for label in &labels {
+        if let Some(win) = app.get_webview_window(label) {
             let _ = win.show();
         }
     }
@@ -135,9 +135,9 @@ fn release(app: &AppHandle) {
     if was_active {
         crate::diagnostics::log("game boost: off");
     }
-    // The surfaces were click-through while hidden; let the hit test re-evaluate
-    // them right away instead of waiting for the next cursor move.
-    crate::services::wake_mouse_worker();
+    // Refresh cursor coordinates, clear stale click-through caches, and
+    // re-assert topmost Z-order on restored windows immediately.
+    crate::services::restore_after_game_boost(app, &labels);
 }
 
 fn clear_timers() {

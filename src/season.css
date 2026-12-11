@@ -131,39 +131,7 @@ html.perf-lite .season-layer {
   height: 6px;
 }
 
-/* Aurora: the same snow, lit from above by the sky. Crystals run mint at the
-   top and violet at the bottom, so the fall looks like it is passing through
-   a curtain of light. */
-.season-aurora .season-flake {
-  width: 5.5px;
-  height: 5.5px;
-  border-radius: 50%;
-  background: radial-gradient(
-    circle,
-    #ffffff 30%,
-    rgba(180, 255, 236, 0.85) 62%,
-    rgba(170, 150, 255, 0.35) 100%
-  );
-  box-shadow: 0 0 5px rgba(160, 245, 230, 0.6);
-}
-
-.season-aurora .season-flake.season-variant-1 {
-  width: 4px;
-  height: 4px;
-  background: radial-gradient(circle, #ffffff 30%, rgba(200, 220, 255, 0.8) 70%, transparent 100%);
-  box-shadow: 0 0 4px rgba(190, 210, 255, 0.55);
-}
-
-.season-aurora .season-flake.season-variant-2 {
-  width: 4.5px;
-  height: 4.5px;
-}
-
-.season-aurora .season-flake.season-variant-3 {
-  width: 6.5px;
-  height: 6.5px;
-  box-shadow: 0 0 7px rgba(175, 200, 255, 0.7);
-}
+/* Aurora CSS consolidated below with perimeter animations */
 
 /* Delicate light rain streaks */
 .season-rain .season-flake {
@@ -385,7 +353,6 @@ html.perf-lite .season-layer {
   border-radius: 0 78% 0 78%;
   pointer-events: none;
   opacity: 0;
-  will-change: transform, opacity;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
 }
 
@@ -430,42 +397,6 @@ html.perf-lite .season-layer {
   width: 5.5px;
   height: 4px;
   background: linear-gradient(135deg, #fff6fa, #ffd0e2);
-}
-
-/* Marble: every marble leaf — the ones that pile up and the ones still falling —
-   is the same carved Carrara ivy leaf that grows on the vine. Before, the heap
-   used pale CSS blobs while the air carried 3px grey dust, so the two never read
-   as the same material; this single drawing keeps them identical. */
-.season-pile-leaf[data-kind="marble"],
-.season-marble .season-flake,
-.season-marble .season-scattered[data-kind="dust"] {
-  border-radius: 0;
-  background: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-0.8 -5.2 11 10.4'%3E%3Cpath d='M0,0 C1.4,-2.6 3.8,-4.5 5.8,-3.0 C5.3,-1.3 7.2,-1.6 9.4,0 C7.2,1.6 5.3,1.3 5.8,3.0 C3.8,4.5 1.4,2.6 0,0 Z' fill='%23f4f2eb' stroke='%237e8692' stroke-width='0.52'/%3E%3Cpath d='M0.5,0 L7.6,0 M2.6,0 L4.7,-2.1 M2.6,0 L4.7,2.1' stroke='%238a92a0' stroke-width='0.42' fill='none' stroke-linecap='round'/%3E%3Cpath d='M1.8,-0.8 Q3.8,-1.8 5.4,-0.5 M3.4,1.2 Q4.8,1.9 6.5,0.6' stroke='%23ba9a58' stroke-opacity='0.48' stroke-width='0.34' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
-  background-size: 100% 100%;
-  background-repeat: no-repeat;
-  background-position: center;
-  filter: drop-shadow(0 1px 1.5px rgba(40, 55, 72, 0.38));
-}
-
-.season-pile-leaf[data-kind="marble"] {
-  width: 10px;
-  height: 9.4px;
-  box-shadow: none;
-}
-
-.season-pile-leaf[data-kind="marble"][data-variant="1"] {
-  filter: drop-shadow(0 1px 1.5px rgba(40, 55, 72, 0.34)) brightness(1.06) saturate(0.97);
-}
-
-.season-pile-leaf[data-kind="marble"][data-variant="2"] {
-  width: 8.6px;
-  height: 8.1px;
-  filter: drop-shadow(0 1px 1.5px rgba(40, 55, 72, 0.42)) brightness(0.86) saturate(0.8);
-}
-
-.season-pile-leaf[data-kind="marble"][data-variant="3"] {
-  filter: drop-shadow(0 1px 1.5px rgba(40, 55, 72, 0.36)) brightness(1.01) saturate(1.06) sepia(0.06);
 }
 
 /* ---------------------------------------------------------------------------
@@ -715,84 +646,6 @@ html.perf-lite .season-layer {
   background: linear-gradient(180deg, #e8593f, #ab2a17);
 }
 
-/* ---------------------------------------------------------------------------
-   Material themes: marble, venom (black symbiote) and gilded gold.
-
-   The vine geometry is shared. Marble drops the same carved leaves it grows;
-   the others drop their own material.
-   --------------------------------------------------------------------------- */
-
-/* Marble: the same carved ivy leaf that grows on the vine also falls, so the
-   air and the heap are one material. */
-.season-marble .season-flake {
-  width: 10px;
-  height: 9.4px;
-  border-radius: 0;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-0.8 -5.2 11 10.4'%3E%3Cpath d='M0,0 C1.4,-2.6 3.8,-4.5 5.8,-3.0 C5.3,-1.3 7.2,-1.6 9.4,0 C7.2,1.6 5.3,1.3 5.8,3.0 C3.8,4.5 1.4,2.6 0,0 Z' fill='%23f4f2eb' stroke='%237e8692' stroke-width='0.52'/%3E%3Cpath d='M0.5,0 L7.6,0 M2.6,0 L4.7,-2.1 M2.6,0 L4.7,2.1' stroke='%238a92a0' stroke-width='0.42' fill='none' stroke-linecap='round'/%3E%3Cpath d='M1.8,-0.8 Q3.8,-1.8 5.4,-0.5 M3.4,1.2 Q4.8,1.9 6.5,0.6' stroke='%23ba9a58' stroke-opacity='0.48' stroke-width='0.34' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
-  background-size: 100% 100%;
-  background-repeat: no-repeat;
-  background-position: center;
-  box-shadow: none;
-  filter: drop-shadow(0 1px 1.5px rgba(40, 55, 72, 0.38));
-}
-.season-marble .season-flake.season-variant-1 {
-  width: 9px;
-  height: 8.5px;
-  filter: drop-shadow(0 1px 1.5px rgba(40, 55, 72, 0.34)) brightness(1.06) saturate(0.97);
-}
-.season-marble .season-flake.season-variant-2 {
-  width: 11px;
-  height: 10.3px;
-  border-radius: 0;
-  clip-path: none;
-  filter: drop-shadow(0 1.5px 2px rgba(40, 55, 72, 0.44)) brightness(0.86) saturate(0.8);
-}
-.season-marble .season-flake.season-variant-3 {
-  width: 8px;
-  height: 7.5px;
-  filter: drop-shadow(0 1px 1.5px rgba(40, 55, 72, 0.32)) brightness(1.01) saturate(1.06) sepia(0.06);
-}
-.season-marble .season-scattered[data-kind="dust"] {
-  width: 8px;
-  height: 7.5px;
-  border-radius: 0;
-  background: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-0.8 -5.2 11 10.4'%3E%3Cpath d='M0,0 C1.4,-2.6 3.8,-4.5 5.8,-3.0 C5.3,-1.3 7.2,-1.6 9.4,0 C7.2,1.6 5.3,1.3 5.8,3.0 C3.8,4.5 1.4,2.6 0,0 Z' fill='%23f4f2eb' stroke='%237e8692' stroke-width='0.52'/%3E%3Cpath d='M0.5,0 L7.6,0 M2.6,0 L4.7,-2.1 M2.6,0 L4.7,2.1' stroke='%238a92a0' stroke-width='0.42' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
-  background-size: 100% 100%;
-  background-repeat: no-repeat;
-  background-position: center;
-}
-.season-marble .season-perim-vine {
-  filter: drop-shadow(0 1.5px 2.2px rgba(20, 24, 34, 0.45));
-}
-
-/* Venom: wet black ink, not foliage. Black body, one hard cold-silver specular. */
-.season-venom .season-flake {
-  width: 5px;
-  height: 8px;
-  border-radius: 50% 50% 50% 50% / 62% 62% 38% 38%;
-  background: radial-gradient(ellipse at 36% 22%, #dce4ec 0%, #9ca8b4 7%, #1e2329 20%, #07090b 48%, #020304 100%);
-  box-shadow: 0 0 2px rgba(0, 0, 0, 0.78);
-}
-.season-venom .season-flake.season-variant-1 {
-  width: 4px;
-  height: 6px;
-}
-.season-venom .season-flake.season-variant-2 {
-  width: 6px;
-  height: 9px;
-}
-.season-venom .season-scattered[data-kind="ink"] {
-  width: 5px;
-  height: 7px;
-  border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%;
-  background: radial-gradient(ellipse at 36% 22%, #e0e8f0 0%, #a0acb8 8%, #1e2329 22%, #07090b 52%, #020304 100%);
-}
-.season-venom .season-perim-vine {
-  /* Wet black symbiote webbing: deep obsidian body with a crisp cold-silver sheen. */
-  filter: drop-shadow(0 0 1.2px rgba(220, 234, 246, 0.36)) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.92));
-}
-
 /* Gilded: Greek gold sparks and glints, no leaves. */
 .season-gilded .season-flake {
   width: 4px;
@@ -825,77 +678,7 @@ html.perf-lite .season-layer {
 }
 
 /* ---------------------------------------------------------------------------
-   Octopus and bordeaux: the two dark themes.
-
-   Tentacle wraps the surface like an arm of a black octopus: a thick tapering
-   body, suckers underneath and glossy highlights on top. Bordeaux is the same
-   dark family with wine-red light through it.
-   --------------------------------------------------------------------------- */
-
-.season-tentacle .season-perim-vine {
-  filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.75)) drop-shadow(0 0 2px rgba(150, 110, 180, 0.22));
-}
-
-/* Ink blots shed from the arm: fat, glossy and violet at the edge. */
-.season-tentacle .season-flake {
-  width: 6px;
-  height: 8px;
-  border-radius: 50% 50% 50% 50% / 58% 58% 42% 42%;
-  background: radial-gradient(ellipse at 36% 22%, #b58fd0 0%, #5c3a72 9%, #1d1226 26%, #080510 58%, #020105 100%);
-  box-shadow: 0 0 2px rgba(0, 0, 0, 0.8);
-}
-.season-tentacle .season-flake.season-variant-1 {
-  width: 5px;
-  height: 6px;
-}
-.season-tentacle .season-flake.season-variant-2 {
-  width: 7px;
-  height: 10px;
-}
-.season-tentacle .season-flake.season-variant-3 {
-  width: 4px;
-  height: 5px;
-}
-.season-tentacle .season-scattered[data-kind="ink"] {
-  width: 6px;
-  height: 7px;
-  border-radius: 50% 50% 50% 50% / 58% 58% 42% 42%;
-  background: radial-gradient(ellipse at 36% 22%, #c3a0dc 0%, #6a4782 10%, #1e1327 28%, #07040e 60%, #020105 100%);
-}
-
-.season-bordeaux .season-perim-vine {
-  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 4px rgba(200, 22, 52, 0.35));
-}
-
-/* Wine droplets: dark garnet with a hot red rim. */
-.season-bordeaux .season-flake {
-  width: 5px;
-  height: 8px;
-  border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%;
-  background: radial-gradient(ellipse at 36% 20%, #ffb9c4 0%, #c8324c 10%, #6a0f1f 32%, #23040a 68%, #0b0104 100%);
-  box-shadow: 0 0 3px rgba(160, 20, 45, 0.35);
-}
-.season-bordeaux .season-flake.season-variant-1 {
-  width: 4px;
-  height: 6px;
-}
-.season-bordeaux .season-flake.season-variant-2 {
-  width: 6px;
-  height: 9px;
-}
-.season-bordeaux .season-flake.season-variant-3 {
-  width: 3px;
-  height: 5px;
-}
-.season-bordeaux .season-scattered[data-kind="wine"] {
-  width: 5px;
-  height: 6px;
-  border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%;
-  background: radial-gradient(ellipse at 36% 20%, #ffc2cc 0%, #cf3852 10%, #74101f 34%, #25040b 70%, #0b0104 100%);
-}
-
-/* ---------------------------------------------------------------------------
-   Classical & Nocturne themes: eclipse (black), helios (solar halo), wave.
+   Classical & Nocturne themes: eclipse (black), helios (solar halo).
    --------------------------------------------------------------------------- */
 
 /* Black Eclipse: obsidian night with silver lunar stardust. */
@@ -959,77 +742,87 @@ html.perf-lite .season-layer {
   background: #fff3c4;
 }
 
-/* Great Wave (Hokusai): Prussian blue swells and white seafoam spray. */
-.season-wave .season-perim-vine {
-  filter: drop-shadow(0 2px 4px rgba(6, 18, 36, 0.72)) drop-shadow(0 0 3px rgba(130, 195, 245, 0.25));
+/* Aurora (Free showcase): luminous northern lights motes, polar crystals & swaying prisms. */
+.season-aurora .season-perim-vine {
+  filter: drop-shadow(0 1.5px 3px rgba(4, 14, 28, 0.7)) drop-shadow(0 0 6px rgba(46, 230, 166, 0.36)) drop-shadow(0 0 9px rgba(129, 140, 248, 0.24));
 }
-.season-wave .season-flake {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #ffffff 25%, #b8dcf5 65%, #235c91 100%);
-  box-shadow: 0 0 3px rgba(180, 225, 255, 0.45);
+
+.aurora-twinkle {
+  animation: aurora-twinkle 4.8s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+  will-change: opacity;
 }
-.season-wave .season-flake.season-variant-1 {
-  width: 3px;
-  height: 3px;
+
+@keyframes aurora-twinkle {
+  0%, 100% { opacity: 0.32; }
+  44% { opacity: 1; }
+  70% { opacity: 0.58; }
 }
-.season-wave .season-flake.season-variant-2 {
+
+.aurora-sway {
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
+  animation: aurora-sway 6.8s ease-in-out infinite alternate;
+}
+
+@keyframes aurora-sway {
+  from { transform: rotate(-2.5deg); }
+  to { transform: rotate(2.5deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aurora-twinkle,
+  .aurora-sway {
+    animation: none;
+  }
+}
+
+.season-aurora .season-flake {
   width: 5px;
   height: 5px;
-}
-.season-wave .season-scattered[data-kind="droplet"] {
-  width: 4px;
-  height: 4px;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #ffffff 30%, #9fd0f2 75%, #1d4e7d 100%);
+  background: radial-gradient(
+    circle,
+    #ffffff 18%,
+    rgba(94, 234, 212, 0.88) 56%,
+    rgba(56, 189, 248, 0) 100%
+  );
+  box-shadow: 0 0 6px rgba(94, 234, 212, 0.65);
 }
 
-/* Minecraft: small falling ember sparks, like lantern motes drifting down. */
-.season-minecraft .season-flake {
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 40% 35%, #fff8cf 0%, #ffc247 60%, #c9741e 100%);
-  box-shadow: 0 0 3px rgba(255, 190, 70, 0.55);
-}
-.season-minecraft .season-flake.season-variant-1 {
-  width: 2px;
-  height: 2px;
-  background: radial-gradient(circle, #fffbe4 0%, #ffd480 70%, #e0a144 100%);
-}
-.season-minecraft .season-flake.season-variant-2 {
-  width: 4px;
-  height: 4px;
-  background: radial-gradient(circle at 40% 35%, #f3ffd6 0%, #a8e05c 55%, #4f8c2a 100%);
-  box-shadow: 0 0 3px rgba(150, 220, 80, 0.4);
-}
-.season-minecraft .season-flake.season-variant-3 {
-  width: 2.5px;
-  height: 2.5px;
-  background: radial-gradient(circle, #fff6c6 0%, #ffab3d 65%, #b45f14 100%);
+.season-aurora .season-flake.season-variant-1 {
+  width: 6px;
+  height: 6px;
+  border-radius: 0;
+  clip-path: polygon(50% 0%, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0% 50%, 38% 38%);
+  background: #e0fbfc;
+  box-shadow: 0 0 5px rgba(224, 251, 252, 0.72);
 }
 
-/* RDR Frontier: dry dust motes drifting down off the vines. */
-.season-rdr .season-flake {
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 40% 35%, #fdf3e0 0%, #dcc4a0 60%, #a98a63 100%);
-  box-shadow: 0 0 2px rgba(220, 196, 160, 0.35);
+.season-aurora .season-flake.season-variant-2 {
+  width: 4.5px;
+  height: 4.5px;
+  background: radial-gradient(circle, #f5f3ff 20%, #a78bfa 62%, rgba(167, 139, 250, 0) 100%);
+  box-shadow: 0 0 6px rgba(167, 139, 250, 0.65);
 }
-.season-rdr .season-flake.season-variant-1 {
-  width: 2px;
-  height: 2px;
-}
-.season-rdr .season-flake.season-variant-2 {
+
+.season-aurora .season-flake.season-variant-3 {
   width: 4px;
-  height: 4px;
+  height: 6.5px;
+  border-radius: 0;
+  clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%);
+  background: linear-gradient(180deg, #ffffff 0%, #67e8f9 55%, #818cf8 100%);
+  box-shadow: 0 0 6px rgba(103, 232, 249, 0.6);
 }
-.season-rdr .season-flake.season-variant-3 {
-  width: 2.5px;
-  height: 2.5px;
-  background: radial-gradient(circle, #fff8ea 0%, #e3cba6 70%, #b99970 100%);
+
+.season-aurora .season-scattered[data-kind="spark"] {
+  width: 6px;
+  height: 6px;
+  border-radius: 0;
+  clip-path: polygon(50% 0%, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0% 50%, 38% 38%);
+  background: linear-gradient(135deg, #ffffff, #6ee7b7 55%, #a78bfa);
+  box-shadow: 0 0 5px rgba(94, 234, 212, 0.65);
 }
 
 /* Unified Theme Pets: walk/hop/flutter along the top ridge of the dock.
@@ -1052,7 +845,15 @@ html.perf-lite .season-layer {
   will-change: transform;
 }
 
-.season-crab > svg {
+.season-crab .kiro-pack-pet-svg {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  height: 100%;
+}
+
+.season-crab > svg,
+.season-crab .kiro-pack-pet-svg > svg {
   display: block;
   height: 100%;
   width: auto;
@@ -1188,6 +989,29 @@ html.perf-lite .season-layer {
   92%           { transform: rotate(-4deg); }
 }
 
+.season-tumbleweed {
+  position: absolute;
+  top: -19px;
+  left: -11px;
+  width: 22px;
+  height: 22px;
+  pointer-events: none;
+  z-index: 6;
+  will-change: transform, opacity;
+  filter: drop-shadow(0 2px 3px rgba(14, 5, 2, 0.78));
+}
+
+.season-tumbleweed.season-tumbleweed-bottom {
+  top: auto;
+  bottom: -14px;
+}
+
+.season-tumbleweed svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
 .season-crab.season-pet-bottom {
   top: auto;
   bottom: -15px;
@@ -1311,7 +1135,13 @@ html.perf-lite .season-layer {
 
 /* Moods that change the whole sprite rather than one limb. */
 .season-crab.is-sleep {
-  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.78)) brightness(0.84) saturate(0.82);
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.78)) drop-shadow(0 0 6px rgba(155, 190, 255, 0.34)) brightness(0.86) saturate(0.84);
+}
+
+.season-crab.is-sleep .pet-eye {
+  opacity: 0.25;
+  transform: scaleY(0.18);
+  transition: transform 0.25s ease, opacity 0.25s ease;
 }
 
 .season-crab.is-sleep svg {
@@ -1319,8 +1149,8 @@ html.perf-lite .season-layer {
 }
 
 @keyframes kiroPetSleepBreathe {
-  0%, 100% { transform: translateY(0.4px) scaleY(0.97); }
-  50%      { transform: translateY(0px) scaleY(1); }
+  0%, 100% { transform: translateY(1.8px) scale(1.04, 0.90); }
+  50%      { transform: translateY(1.2px) scale(1.02, 0.94); }
 }
 
 .season-crab.is-sweat svg {
@@ -1337,4 +1167,166 @@ html.perf-lite .season-layer {
   transform: translateY(1px) scaleY(0.94);
   transform-origin: 50% 100%;
   transition: transform 0.25s ease;
+}
+
+.season-crab.is-sitting svg {
+  transform: translateY(1.4px) scale(1.03, 0.93);
+  transform-origin: 50% 100%;
+  transition: transform 0.2s ease;
+}
+
+.season-pet-heart {
+  position: absolute;
+  top: -13px;
+  left: 50%;
+  font-size: 11px;
+  line-height: 1;
+  color: #ff5d8f;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
+  pointer-events: none;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.season-pet-heart-burst {
+  position: absolute;
+  top: -10px;
+  left: 50%;
+  font-size: 9.5px;
+  line-height: 1;
+  color: #ff85b3;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
+  pointer-events: none;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.season-pet-heart-burst:nth-of-type(3) {
+  color: #ffd166;
+  font-size: 9px;
+}
+
+.season-crab.is-petted {
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.78)) drop-shadow(0 0 8px rgba(255, 118, 168, 0.65));
+}
+
+.season-crab.is-petted svg {
+  animation: kiroPetPetted 0.42s ease-out;
+}
+
+@keyframes kiroPetPetted {
+  0%   { transform: scale(1, 1); }
+  35%  { transform: scale(1.14, 0.86) translateY(1.5px); }
+  70%  { transform: scale(0.96, 1.08) translateY(-1.5px); }
+  100% { transform: scale(1, 1); }
+}
+
+.season-crab.is-ecstatic {
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.78)) drop-shadow(0 0 6px rgba(255, 175, 204, 0.4));
+}
+
+.season-crab.is-ecstatic .pet-tail,
+.season-crab.is-ecstatic .pet-wing-l,
+.season-crab.is-ecstatic .pet-wing-r {
+  animation-duration: 0.9s;
+}
+
+.season-crab.is-shy {
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.78)) saturate(0.84) brightness(0.94);
+}
+
+.season-pet-zzz {
+  position: absolute;
+  top: -12px;
+  left: 56%;
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 1px;
+  font-size: 9px;
+  font-weight: 700;
+  color: rgba(205, 226, 255, 0.95);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+  pointer-events: none;
+  opacity: 0;
+}
+
+.season-crab.is-sleep .season-pet-zzz {
+  opacity: 1;
+}
+
+.season-pet-zzz > span {
+  display: inline-block;
+  opacity: 0;
+}
+
+.season-crab.is-sleep .season-pet-zzz > span {
+  animation: kiroPetZzzFloat 2.4s ease-in-out infinite;
+}
+
+.season-crab.is-sleep .season-pet-zzz > span:nth-child(1) {
+  font-size: 8px;
+  animation-delay: 0s;
+}
+
+.season-crab.is-sleep .season-pet-zzz > span:nth-child(2) {
+  font-size: 10px;
+  animation-delay: 0.65s;
+}
+
+.season-crab.is-sleep .season-pet-zzz > span:nth-child(3) {
+  font-size: 8.5px;
+  animation-delay: 1.3s;
+}
+
+@keyframes kiroPetZzzFloat {
+  0%   { transform: translateY(2px) scale(0.8); opacity: 0; }
+  35%  { opacity: 0.95; }
+  100% { transform: translateY(-9px) scale(1.1); opacity: 0; }
+}
+
+.season-pet-nametag {
+  position: absolute;
+  top: -19px;
+  left: 50%;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(14, 16, 22, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f4f6fb;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.season-crab:hover .season-pet-nametag,
+.season-crab.is-happy .season-pet-nametag {
+  opacity: 1;
+}
+
+.season-crab.is-speaking .season-pet-nametag {
+  opacity: 0 !important;
+}
+
+.season-pet-speech {
+  position: absolute;
+  top: -24px;
+  left: 50%;
+  padding: 2px 7px;
+  border-radius: 9px;
+  background: rgba(16, 18, 26, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f7f8fc;
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.48);
+  transition: opacity 0.18s ease;
 }

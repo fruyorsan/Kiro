@@ -1,5 +1,5 @@
 :root {
-  --cw-bg: rgba(10, 10, 15, 0.75);
+  --cw-bg: rgba(14, 14, 20, 0.94);
   --cw-bar: rgba(255, 255, 255, 0.02);
   --cw-bar-line: rgba(255, 255, 255, 0.05);
   --cw-title: rgba(255, 255, 255, 0.7);
@@ -10,7 +10,7 @@
 }
 
 .light-mode {
-  --cw-bg: rgba(246, 246, 248, 0.72);
+  --cw-bg: rgba(246, 246, 248, 0.94);
   --cw-line: rgba(0, 0, 0, 0.1);
   --cw-bar: rgba(0, 0, 0, 0.02);
   --cw-bar-line: rgba(0, 0, 0, 0.06);
@@ -43,8 +43,6 @@ button {
   flex-direction: column;
   box-sizing: border-box;
   background: var(--cw-bg);
-  backdrop-filter: blur(25px) saturate(140%);
-  -webkit-backdrop-filter: blur(25px) saturate(140%);
   border-radius: 12px;
   border: 1px solid var(--cw-line);
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);

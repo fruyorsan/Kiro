@@ -52,6 +52,7 @@ mod on_demand_windows;
 #[cfg_attr(not(kiro_windows), path = "unix/wallpaper.rs")]
 mod wallpaper;
 mod defaults;
+mod packs;
 #[cfg_attr(not(kiro_windows), path = "unix/perf.rs")]
 mod perf;
 #[cfg_attr(not(kiro_windows), path = "unix/game_boost.rs")]
@@ -178,6 +179,7 @@ fn main() {
             open_notification_center,
             set_ignore_cursor_events,
             show_pet_follow,
+            stop_pet_follow,
             set_window_height,
             resize_settings_window,
             hide_overlay,
@@ -212,6 +214,11 @@ fn main() {
             polar_deactivate_license,
             licenses_load,
             licenses_save,
+            packs::pack_list_installed,
+            packs::pack_read,
+            packs::pack_read_all,
+            packs::pack_remove,
+            packs::pack_sync_from_server,
             set_dock_hovered,
             set_notch_hovered,
             get_media_info,
@@ -314,7 +321,6 @@ fn main() {
             kill_process,
             export_settings,
             import_settings,
-            reset_settings,
             export_settings_dialog,
             import_settings_dialog,
             updater::check_for_updates,
@@ -458,6 +464,8 @@ fn main() {
                             let result = unsafe { WaitForSingleObject(h_event, INFINITE) };
                             if result == WAIT_OBJECT_0 {
                                 crate::commands::open_settings_window(app_handle.clone());
+                            } else {
+                                break;
                             }
                         }
                     });

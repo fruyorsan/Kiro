@@ -53,6 +53,7 @@ import {
   HardDrive,
   ArrowUpDown,
   Timer,
+  Wind,
 } from "lucide-react";
 import { setVisibleInterval, setRegionInterval } from "./hooks/visibleInterval";
 
@@ -241,6 +242,51 @@ const playTimerChime = () => {
     osc.stop(start + at + 1.5);
     harmonic.stop(start + at + 1.5);
   });
+};
+
+type BreathPhaseKey = "inhale" | "hold" | "exhale" | "rest";
+type BreathPresetKey = "calm" | "box" | "relax";
+
+const BREATH_PRESETS: Record<BreathPresetKey, Array<{ key: BreathPhaseKey; secs: number }>> = {
+  calm: [
+    { key: "inhale", secs: 4 },
+    { key: "hold", secs: 4 },
+    { key: "exhale", secs: 4 },
+  ],
+  box: [
+    { key: "inhale", secs: 4 },
+    { key: "hold", secs: 4 },
+    { key: "exhale", secs: 4 },
+    { key: "rest", secs: 4 },
+  ],
+  relax: [
+    { key: "inhale", secs: 4 },
+    { key: "hold", secs: 7 },
+    { key: "exhale", secs: 8 },
+  ],
+};
+
+const playBreathCue = (phase: BreathPhaseKey) => {
+  const ctx = getTimerChimeCtx();
+  if (!ctx) return;
+  const start = ctx.currentTime + 0.01;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  const freqMap: Record<BreathPhaseKey, number> = {
+    inhale: 528,
+    hold: 440,
+    exhale: 330,
+    rest: 293.66,
+  };
+  osc.type = "sine";
+  osc.frequency.setValueAtTime(freqMap[phase], start);
+  gain.gain.setValueAtTime(0.0001, start);
+  gain.gain.exponentialRampToValueAtTime(0.04, start + 0.04);
+  gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.55);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(start);
+  osc.stop(start + 0.6);
 };
 
 // Simple SVG icons
@@ -647,6 +693,13 @@ function App() {
     }
   }, [batteryLevel, isCharging, lowBatteryThreshold, isReady, notchMode, triggerEventPeek, hasBattery]);
 
+  useEffect(() => {
+    return () => {
+      if (powerPulseTimeoutRef.current) clearTimeout(powerPulseTimeoutRef.current);
+      if (lowBatteryPulseTimeoutRef.current) clearTimeout(lowBatteryPulseTimeoutRef.current);
+    };
+  }, []);
+
   // Weather state (managed by useWeather hook)
 
   // Media state
@@ -657,6 +710,8 @@ function App() {
     is_playing: false,
     has_media: false
   });
+  const mediaInfoRef = useRef<MediaInfo>(mediaInfo);
+  mediaInfoRef.current = mediaInfo;
   const [albumArtUrl, setAlbumArtUrl] = useState<string | null>(null);
   const [albumArtKey, setAlbumArtKey] = useState(0);
   const [musicTheme, setMusicTheme] = useState<ArtTheme>(FALLBACK_THEME);
@@ -672,6 +727,16 @@ function App() {
   const [bluetoothEnabled, setBluetoothEnabled] = useState(true);
   const [settingsLegacyMode, setSettingsLegacyMode] = useState(() => localStorage.getItem("kiro-legacy-mode") === "true");
   const [ccView, setCcView] = useState<'main' | 'wifi' | 'bluetooth' | 'audio'>('main');
+  const [breathOpen, setBreathOpen] = useState(false);
+  const [breathPreset, setBreathPreset] = useState<BreathPresetKey>(() => {
+    const saved = localStorage.getItem("kiro-breath-preset");
+    return saved === "box" || saved === "relax" ? saved : "calm";
+  });
+  const [breathElapsedMs, setBreathElapsedMs] = useState(0);
+  const [breathPaused, setBreathPaused] = useState(false);
+  const [breathSound, setBreathSound] = useState(false);
+  const [breathPinned, setBreathPinned] = useState(false);
+  const lastBreathPhaseRef = useRef<BreathPhaseKey | null>(null);
   const showConnections = !settingsLegacyMode && ccView !== 'main';
   const [lanStatus, setLanStatus] = useState<{ present: boolean; connected: boolean; name: string } | null>(null);
   const showLan = !settingsLegacyMode && !!lanStatus?.connected && !(wifiStatus?.enabled && wifiStatus.connected);
@@ -1182,11 +1247,17 @@ function App() {
       event.preventDefault();
       closeAi();
     };
+    const onBlur = () => {
+      invoke("set_window_keyboard_focus", { enabled: false, restorePrevious: false }).catch(() => {});
+      setAiOpen(false);
+    };
     window.addEventListener("keydown", onKey);
+    window.addEventListener("blur", onBlur);
     return () => {
       clearTimeout(timer);
       window.removeEventListener("keydown", onKey);
-      invoke("set_window_keyboard_focus", { enabled: false }).catch(() => {});
+      window.removeEventListener("blur", onBlur);
+      invoke("set_window_keyboard_focus", { enabled: false, restorePrevious: false }).catch(() => {});
     };
   }, [aiOpen, closeAi]);
 
@@ -1195,20 +1266,23 @@ function App() {
     const updateRect = () => {
       if (kiroRef.current && isNotchWindow) {
         const rect = kiroRef.current.getBoundingClientRect();
-        // A built snowman stands on top of the snow. Where the notch sits at the
-        // bottom-right, its ridge is the pill's top edge, so the snowman lives
-        // in the air just above the pill — outside the rect, which is where the
-        // window stops taking the cursor. Include it so it can be clicked.
-        const snowmen = Array.from(
+        // Use local offsetHeight/fixed headroom instead of live transformed `getBoundingClientRect().top`
+        // on hopping pets so pet bobbing never triggers 500ms `update_notch_rect` IPC churn.
+        const petsOrSnowmen = Array.from(
           kiroRef.current.querySelectorAll<HTMLElement>('.season-snowman[data-live="1"], .season-crab[data-live="1"]')
         );
-        let top = rect.top;
-        let bottom = rect.bottom;
-        for (const snowman of snowmen) {
-          const sr = snowman.getBoundingClientRect();
-          top = Math.min(top, sr.top);
-          bottom = Math.max(bottom, sr.bottom);
+        let liftTop = 0;
+        let liftBottom = 0;
+        for (const node of petsOrSnowmen) {
+          const headroom = Math.max(node.offsetHeight + 4, 34);
+          if (node.classList.contains('season-pet-bottom')) {
+            liftBottom = Math.max(liftBottom, headroom);
+          } else {
+            liftTop = Math.max(liftTop, headroom);
+          }
         }
+        const top = rect.top - liftTop;
+        const bottom = rect.bottom + liftBottom;
         const next = {
           x: Math.round(rect.x),
           y: Math.round(top),
@@ -1224,19 +1298,26 @@ function App() {
 
     updateRect();
     window.addEventListener('resize', updateRect);
-    // The snowman is only built some time after the page settles, and its
-    // clickable box has to grow the notch's rect the moment it appears.
     window.addEventListener('kiro-snowman-change', updateRect);
     const observer = new ResizeObserver(updateRect);
     if (kiroRef.current) observer.observe(kiroRef.current);
 
-    const poll = setRegionInterval(updateRect, 500);
+    let transitionTimer: ReturnType<typeof setInterval> | undefined;
+    let ticks = 0;
+    transitionTimer = setRegionInterval(() => {
+      updateRect();
+      ticks += 1;
+      if (ticks >= 4 && transitionTimer !== undefined) {
+        clearInterval(transitionTimer);
+        transitionTimer = undefined;
+      }
+    }, 150);
 
     return () => {
       window.removeEventListener('resize', updateRect);
       window.removeEventListener('kiro-snowman-change', updateRect);
       observer.disconnect();
-      clearInterval(poll);
+      if (transitionTimer !== undefined) clearInterval(transitionTimer);
     };
   }, [isExpanded, isHidden, windowLabel, scale]);
 
@@ -1252,18 +1333,24 @@ function App() {
     }
 
     const proceedWithStartup = () => {
+      let stopped = false;
+      let interval: ReturnType<typeof setInterval> | undefined;
+      let startTimer1: ReturnType<typeof setTimeout> | undefined;
+      let startTimer2: ReturnType<typeof setTimeout> | undefined;
       const checkVisibility = async () => {
         try {
           const win = getCurrentWebviewWindow();
           const visible = await win.isVisible();
-          if (visible) {
+          if (visible && !stopped) {
+            stopped = true;
+            if (interval !== undefined) clearInterval(interval);
             setStartupAnimating(true);
             setIsReady(true);
-            setTimeout(() => {
+            startTimer1 = setTimeout(() => {
               setIsImpacted(true);
               setIsExpanded(true);
             }, 240);
-            setTimeout(() => setStartupAnimating(false), 1500);
+            startTimer2 = setTimeout(() => setStartupAnimating(false), 1500);
             return true;
           }
         } catch { }
@@ -1271,27 +1358,30 @@ function App() {
       };
 
       let attempts = 0;
-      const interval = setVisibleInterval(async () => {
+      interval = setVisibleInterval(async () => {
         attempts++;
-        // Back off to one check every 5s after the first 5s so a notch window
-        // that never becomes visible cannot keep waking the runtime at 1Hz.
         if (attempts > 50 && attempts % 50 !== 0) return;
-        if (await checkVisibility()) clearInterval(interval);
+        if (await checkVisibility() && interval !== undefined) clearInterval(interval);
       }, 100);
 
-      checkVisibility();
-      return interval;
+      void checkVisibility();
+      return () => {
+        stopped = true;
+        if (interval !== undefined) clearInterval(interval);
+        if (startTimer1 !== undefined) clearTimeout(startTimer1);
+        if (startTimer2 !== undefined) clearTimeout(startTimer2);
+      };
     };
 
     const DOCK_SYNC_DELAY_MS = 400;
     const waitForSplash = () => {
       let started = false;
-      let interval: any;
+      let stopStartup: (() => void) | undefined;
       let syncTimer: any;
       const begin = () => {
         if (started) return;
         started = true;
-        syncTimer = setTimeout(() => { interval = proceedWithStartup(); }, DOCK_SYNC_DELAY_MS);
+        syncTimer = setTimeout(() => { stopStartup = proceedWithStartup(); }, DOCK_SYNC_DELAY_MS);
       };
       const unlistenSplash = listen("splash-done", () => {
         begin();
@@ -1304,7 +1394,7 @@ function App() {
       return () => {
         clearTimeout(safetyTimer);
         clearTimeout(syncTimer);
-        if (interval) clearInterval(interval);
+        stopStartup?.();
         unlistenSplash.then(fn => fn());
       };
     };
@@ -1392,9 +1482,16 @@ function App() {
   // re-renders often enough that a plain interval is cheaper than polling.
   const [todayDate, setTodayDate] = useState(() => new Date());
   useEffect(() => {
-    // Hidden windows and the game perf mode do not show the pill, so the minute
-    // tick does not need to wake the renderer there.
-    const id = setVisibleInterval(() => setTodayDate(new Date()), 60_000);
+    const id = setVisibleInterval(() => {
+      const now = new Date();
+      setTodayDate((prev) =>
+        prev.getDate() === now.getDate() &&
+        prev.getMonth() === now.getMonth() &&
+        prev.getFullYear() === now.getFullYear()
+          ? prev
+          : now
+      );
+    }, 60_000);
     return () => clearInterval(id);
   }, []);
   const [ccLayout, setCcLayout] = useState(() => parseCcLayout(localStorage.getItem("kiro-cc-layout")));
@@ -1565,18 +1662,12 @@ function App() {
           await invoke("sync_appbar");
         };
 
-        const dockEnabled = getVal("kiro-dock-enabled", "true") === "true";
         const runDockInit = () => {
           // 1. Snappy initial sync
-          setTimeout(syncWindows, 400);
-          // 2. Safety-net dock retry
-          if (dockEnabled) {
-            setTimeout(() => invoke("init_dock", { mode: dockMode }).catch(() => {}), 1500);
-          }
-          // 3. Layout corrections
-          setTimeout(() => invoke("sync_appbar"), 1000);
-          setTimeout(() => invoke("sync_appbar"), 2500);
-          setTimeout(() => invoke("sync_appbar"), 5000);
+          setTimeout(syncWindows, 350);
+          // 2. Layout corrections (single follow-up after startup settles)
+          setTimeout(() => invoke("sync_appbar"), 1200);
+          setTimeout(() => invoke("sync_appbar"), 3500);
         };
 
         const runDockInitAfterSplash = () => {
@@ -1851,7 +1942,7 @@ function App() {
   // and it expires by itself (see `startLaunchPreview`).
   useEffect(() => {
     if (windowLabel !== "main" || !isReady) return;
-    const id = window.setTimeout(() => startLaunchPreview(), 1200);
+    const id = window.setTimeout(() => startLaunchPreview(), 3200);
     return () => window.clearTimeout(id);
   }, [windowLabel, isReady]);
 
@@ -1867,7 +1958,55 @@ function App() {
 
   useEffect(() => {
     if (ccView !== 'main' && (!isHovered || kiroMode !== 'command-center')) setCcView('main');
-  }, [ccView, isHovered, kiroMode]);
+    if (breathOpen && ((!isHovered && !breathPinned) || kiroMode !== 'command-center')) {
+      setBreathOpen(false);
+      setBreathPinned(false);
+    }
+  }, [ccView, breathOpen, breathPinned, isHovered, kiroMode]);
+
+  useEffect(() => {
+    if (!breathOpen) {
+      setBreathElapsedMs(0);
+      setBreathPaused(false);
+      lastBreathPhaseRef.current = null;
+      return;
+    }
+    if (breathPaused) return;
+    const id = window.setInterval(() => setBreathElapsedMs((ms) => ms + 100), 100);
+    return () => window.clearInterval(id);
+  }, [breathOpen, breathPaused]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("kiro-breath-preset", breathPreset);
+    } catch {
+      /* storage unavailable */
+    }
+  }, [breathPreset]);
+
+  useEffect(() => {
+    if (!breathOpen || breathPaused || !breathSound) {
+      lastBreathPhaseRef.current = null;
+      return;
+    }
+    const phases = BREATH_PRESETS[breathPreset];
+    const totalMs = phases.reduce((acc, p) => acc + p.secs * 1000, 0);
+    const posMs = breathElapsedMs % totalMs;
+    let cursor = 0;
+    let activePhase: BreathPhaseKey = phases[0].key;
+    for (const step of phases) {
+      const dur = step.secs * 1000;
+      if (posMs < cursor + dur) {
+        activePhase = step.key;
+        break;
+      }
+      cursor += dur;
+    }
+    if (lastBreathPhaseRef.current !== activePhase) {
+      lastBreathPhaseRef.current = activePhase;
+      playBreathCue(activePhase);
+    }
+  }, [breathOpen, breathPaused, breathSound, breathPreset, breathElapsedMs]);
   const caldav = useCaldav();
 
   // Window height is now kept constant to prevent rendering layout lag and sharp corners
@@ -2261,19 +2400,6 @@ function App() {
     return () => { unlisten.then(fn => fn()); };
   }, []);
 
-  // Re-read the live values whenever the panel opens. The mount-time fetch can
-  // race the backend's own first poll and leave the slider showing its default
-  // (50%) until something actually changes the level, and an external change
-  // (monitor buttons) never emits an event. Reading the cached values on open
-  // keeps the panel honest without polling.
-  useEffect(() => {
-    if (!isExpanded) return;
-    invoke<number>("get_brightness").then(setCurrentBrightness).catch(() => { });
-    invoke<{ volume: number; is_muted: boolean }>("get_volume_state")
-      .then((state) => { setVolume(state.volume); setIsMuted(state.is_muted); })
-      .catch(() => { });
-  }, [isExpanded]);
-
   const [mediaSessions, setMediaSessions] = useState<MediaSession[]>([]);
   useEffect(() => {
     const unlisten = listen<typeof mediaSessions>("media-sessions", (event) => setMediaSessions(event.payload ?? []));
@@ -2303,41 +2429,37 @@ function App() {
   useEffect(() => {
     const applyMedia = (info: MediaInfo | null | undefined) => {
       if (!info) return;
+      const prev = mediaInfoRef.current;
+      const prevArt = prev.artwork?.[0];
+      const nextArt = info.artwork?.[0];
+      const artChanged = prevArt !== nextArt;
 
-      setMediaInfo(prev => {
-        // Find if artwork changed by checking the first element
-        const prevArt = prev.artwork?.[0];
-        const nextArt = info.artwork?.[0];
-        const artChanged = prevArt !== nextArt;
+      if (
+        prev.title === info.title &&
+        prev.artist === info.artist &&
+        prev.is_playing === info.is_playing &&
+        prev.has_media === info.has_media &&
+        !artChanged &&
+        prev.position_ms === info.position_ms &&
+        prev.duration_ms === info.duration_ms
+      ) {
+        return;
+      }
 
-        if (prev.title === info.title &&
-          prev.artist === info.artist &&
-          prev.is_playing === info.is_playing &&
-          prev.has_media === info.has_media &&
-          !artChanged &&
-          prev.position_ms === info.position_ms &&
-          prev.duration_ms === info.duration_ms) {
-          return prev;
+      const nextInfo = info.artwork && info.artwork.length > 0 ? info : { ...info, artwork: prev.artwork };
+      mediaInfoRef.current = nextInfo;
+      setMediaInfo(nextInfo);
+      setIsPlaying(info.is_playing);
+
+      if (info.artwork && info.artwork.length > 0) {
+        const newArt = info.artwork[0];
+        if (prevArt !== newArt) {
+          setAlbumArtUrl(newArt);
+          setAlbumArtKey(k => k + 1);
         }
-
-        // Update playing state separately for the hook triggers
-        setIsPlaying(info.is_playing);
-
-        if (info.artwork && info.artwork.length > 0) {
-          const newArt = info.artwork[0];
-          setAlbumArtUrl(prev => {
-            if (prev !== newArt) {
-              setAlbumArtKey(k => k + 1);
-              return newArt;
-            }
-            return prev;
-          });
-        } else if (prev.title !== info.title || prev.artist !== info.artist) {
-          setAlbumArtUrl(null);
-        }
-
-        return info.artwork && info.artwork.length > 0 ? info : { ...info, artwork: prev.artwork };
-      });
+      } else if (prev.title !== info.title || prev.artist !== info.artist) {
+        setAlbumArtUrl(null);
+      }
     };
     const unlisten = listen<MediaInfo>("media-update", (event) => applyMedia(event.payload));
     invoke<MediaInfo | null>("get_media_info").then(applyMedia).catch(() => { });
@@ -2792,7 +2914,9 @@ function App() {
    * So a pointer that is over the snowman is not treated as "on the notch".
    */
   const pointerOnSnowman = (event: { clientX: number; clientY: number }) => {
-    const els = kiroRef.current?.querySelectorAll<HTMLElement>('.season-snowman[data-live="1"]');
+    const els = kiroRef.current?.querySelectorAll<HTMLElement>(
+      '.season-snowman[data-live="1"], .season-crab[data-live="1"]'
+    );
     if (!els || els.length === 0) return false;
     const pad = 4;
     for (const el of Array.from(els)) {
@@ -2869,11 +2993,13 @@ function App() {
   const agentNeedsYou = !!agentActivity && isNotchWindow;
   const agentWings = !!agentActivity && isNotchWindow && !isHovered && (kiroMode === 'status' || isMusicMode);
 
-  // The AI panel only owns the notch while it is actually on screen.
+  // The AI and Breathing panels only own the notch while they are actually on screen.
   const aiVisible = aiOpen && isExpanded && isHovered && !isHidden && kiroMode === 'command-center';
+  const breathVisible = breathOpen && isExpanded && (isHovered || breathPinned) && !isHidden && kiroMode === 'command-center';
 
   const getDynamicWidth = () => {
     if (aiVisible) return 470;
+    if (breathVisible) return 420;
     if (kiroMode === 'tour') return 380;
     if (kiroMode === 'whats-new') return 420;
     if (kiroMode === 'agent') return 340;
@@ -2913,6 +3039,7 @@ function App() {
     // reply after a few lines, which read as a truncated conversation. The
     // notch window is 420 px tall, so 320 still fits.
     if (aiVisible) return aiAnswer || aiError ? 320 : 250;
+    if (breathVisible) return 242;
     if (kiroMode === 'tour') return 210;
     if (kiroMode === 'whats-new') return 272;
     if (kiroMode === 'agent') return agentActivity?.ask ? 184 : agentActivity?.detail ? 160 : 130;
@@ -3034,7 +3161,7 @@ function App() {
           if (pointerOnSnowman(e)) return;
           clearTimeout(shelfCollapseTimer.current);
           setIsHovered(true);
-          if (aiOpen) return;
+          if (aiOpen || (breathOpen && breathPinned)) return;
           // An update card that has not been dismissed yet owns the first
           // reveal: it is the reason the user is looking at the notch.
           if (whatsNewOpen && kiroMode !== 'whats-new') {
@@ -3071,7 +3198,7 @@ function App() {
           if (e && pointerOnSnowman(e)) return;
           // Keep the notch open while the AI conversation is on screen so the
           // user can type and read without the panel collapsing under them.
-          if (aiOpen) return;
+          if (aiOpen || (breathOpen && breathPinned)) return;
           // "Fixed" is a notch that does not hide itself. A stopwatch or timer
           // the user is actually running is part of that promise: it stays on
           // screen when the pointer leaves instead of collapsing mid-count.
@@ -3856,7 +3983,163 @@ function App() {
                       </div>
                     )}
 
-                    {showConnections && !aiVisible && (
+                    {breathVisible && !aiVisible && (() => {
+                      const phases = BREATH_PRESETS[breathPreset];
+                      const totalMs = phases.reduce((acc, p) => acc + p.secs * 1000, 0);
+                      const posMs = breathElapsedMs % totalMs;
+                      let cursor = 0;
+                      let phaseIdx = 0;
+                      let phasePosMs = 0;
+                      for (let i = 0; i < phases.length; i++) {
+                        const dur = phases[i].secs * 1000;
+                        if (posMs < cursor + dur) {
+                          phaseIdx = i;
+                          phasePosMs = posMs - cursor;
+                          break;
+                        }
+                        cursor += dur;
+                      }
+                      const currentStep = phases[phaseIdx];
+                      const stepDurMs = currentStep.secs * 1000;
+                      const stepProg = Math.min(1, Math.max(0, phasePosMs / stepDurMs));
+                      const left = Math.max(1, Math.ceil((stepDurMs - phasePosMs) / 1000));
+                      const cycles = Math.floor(breathElapsedMs / totalMs);
+                      const totalSecs = Math.floor(breathElapsedMs / 1000);
+                      const mm = String(Math.floor(totalSecs / 60)).padStart(2, "0");
+                      const ss = String(totalSecs % 60).padStart(2, "0");
+                      const ringR = 34;
+                      const ringC = 2 * Math.PI * ringR;
+                      const dashOffset = ringC * (1 - stepProg);
+                      const orbScale =
+                        currentStep.key === "inhale"
+                          ? 0.84 + 0.28 * stepProg
+                          : currentStep.key === "hold"
+                          ? 1.12
+                          : currentStep.key === "exhale"
+                          ? 1.12 - 0.28 * stepProg
+                          : 0.84;
+
+                      return (
+                        <div className={`cc-breath-card is-${currentStep.key}`} onClick={(e) => e.stopPropagation()}>
+                          <div className="cc-breath-header">
+                            <span className="cc-breath-title">{t("cc.breathTitle")}</span>
+                            <div className="cc-breath-presets">
+                              {(["calm", "box", "relax"] as BreathPresetKey[]).map((key) => (
+                                <button
+                                  key={key}
+                                  type="button"
+                                  className={`cc-breath-preset-btn ${breathPreset === key ? "active" : ""}`}
+                                  onClick={() => {
+                                    setBreathPreset(key);
+                                    setBreathElapsedMs(0);
+                                    lastBreathPhaseRef.current = null;
+                                  }}
+                                >
+                                  {t(`cc.breath.preset.${key}`)}
+                                </button>
+                              ))}
+                            </div>
+                            <div className="cc-breath-actions">
+                              <button
+                                type="button"
+                                className={`cc-breath-icon-btn ${breathPinned ? "active" : ""}`}
+                                title={breathPinned ? t("cc.breath.unpin") : t("cc.breath.pin")}
+                                onClick={() => setBreathPinned((v) => !v)}
+                              >
+                                {breathPinned ? t("cc.breath.unpin") : t("cc.breath.pin")}
+                              </button>
+                              <button
+                                type="button"
+                                className={`cc-breath-icon-btn ${breathSound ? "active" : ""}`}
+                                title={t("cc.breath.sound")}
+                                onClick={() => setBreathSound((v) => !v)}
+                              >
+                                {breathSound ? "♪" : "♪̸"}
+                              </button>
+                              <button
+                                type="button"
+                                className="cc-breath-close"
+                                onClick={() => {
+                                  setBreathOpen(false);
+                                  setBreathPinned(false);
+                                }}
+                              >
+                                {t("cc.breathClose")}
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="cc-breath-body">
+                            <div className="cc-breath-ring-wrap">
+                              <div
+                                className={`cc-breath-aura is-${currentStep.key}`}
+                                style={{ transform: `scale(${(orbScale * 1.08).toFixed(3)})` }}
+                              />
+                              <svg className="cc-breath-ring-svg" viewBox="0 0 80 80" aria-hidden="true">
+                                <circle className="cc-breath-ring-track" cx="40" cy="40" r={ringR} />
+                                <circle
+                                  className={`cc-breath-ring-prog is-${currentStep.key}`}
+                                  cx="40"
+                                  cy="40"
+                                  r={ringR}
+                                  strokeDasharray={ringC}
+                                  strokeDashoffset={dashOffset}
+                                />
+                              </svg>
+                              <div
+                                className={`cc-breath-orb is-${currentStep.key}`}
+                                style={{ transform: `scale(${orbScale.toFixed(3)})` }}
+                              >
+                                <span className="cc-breath-count">{left}</span>
+                              </div>
+                            </div>
+
+                            <div className="cc-breath-meta">
+                              <span className="cc-breath-phase">{t(`cc.breath.${currentStep.key}`)}</span>
+                              <div className="cc-breath-steps">
+                                {phases.map((st, idx) => (
+                                  <span
+                                    key={`${st.key}-${idx}`}
+                                    className={`cc-breath-step-pill ${idx === phaseIdx ? "active" : idx < phaseIdx ? "done" : ""}`}
+                                  >
+                                    {st.secs}s
+                                  </span>
+                                ))}
+                              </div>
+                              <span className="cc-breath-cycles">
+                                {t("cc.breathCycles", { count: cycles })} · {mm}:{ss}
+                              </span>
+                              <span className="cc-breath-tip">
+                                {cycles >= 2 ? t("cc.breath.great") : t("cc.breath.tip")}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="cc-breath-footer">
+                            <button
+                              type="button"
+                              className="cc-breath-ctrl-btn"
+                              onClick={() => setBreathPaused((p) => !p)}
+                            >
+                              {breathPaused ? t("cc.breath.resume") : t("cc.breath.pause")}
+                            </button>
+                            <button
+                              type="button"
+                              className="cc-breath-ctrl-btn"
+                              onClick={() => {
+                                setBreathElapsedMs(0);
+                                setBreathPaused(false);
+                                lastBreathPhaseRef.current = null;
+                              }}
+                            >
+                              {t("cc.breath.reset")}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {showConnections && !aiVisible && !breathOpen && (
                       <ConnectionsView
                         kind={ccView}
                         onBack={() => setCcView('main')}
@@ -3864,7 +4147,7 @@ function App() {
                       />
                     )}
 
-                    <div style={{ display: showConnections || aiVisible ? 'none' : 'contents' }}>
+                    <div style={{ display: showConnections || aiVisible || breathOpen ? 'none' : 'contents' }}>
                     {/* Pills Grid */}
                     <div className="cc-pills-grid" style={ccResolved.tiles.length ? undefined : { display: 'none' }}>
                       {/* Wi-Fi Pill */}
@@ -3953,6 +4236,13 @@ function App() {
                         }}
                       >
                         <AiProviderIcon provider={aiProvider} />
+                      </button>
+                      <button
+                        className={`cc-circular-btn ${breathOpen ? 'active' : ''}`}
+                        {...tip(t("cc.breathTitle"))}
+                        onClick={(e) => { e.stopPropagation(); setBreathOpen((v) => !v); }}
+                      >
+                        <Wind size={15} strokeWidth={1.9} />
                       </button>
                       <button
                         className={`cc-circular-btn ${dndActive ? 'active' : ''}`}

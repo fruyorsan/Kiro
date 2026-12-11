@@ -328,12 +328,18 @@ export function DockSearch({ scale, bottom, pinned, running, onClose, onLaunch, 
     };
   }, []);
 
+  const launchingRef = useRef(false);
+
   useEffect(() => {
     invoke("set_window_keyboard_focus", { enabled: true })
       .catch(() => {})
       .finally(() => inputRef.current?.focus());
     return () => {
-      invoke("set_window_keyboard_focus", { enabled: false }).catch(() => {});
+      // On app launch, never hand focus back to the previous app before the new one activates.
+      invoke("set_window_keyboard_focus", {
+        enabled: false,
+        restorePrevious: !launchingRef.current,
+      }).catch(() => {});
     };
   }, []);
 
@@ -460,6 +466,7 @@ export function DockSearch({ scale, bottom, pinned, running, onClose, onLaunch, 
   };
 
   const launch = (app: SearchApp) => {
+    launchingRef.current = true;
     recordRecent(app);
     onLaunch(app);
     onClose();
@@ -495,6 +502,7 @@ export function DockSearch({ scale, bottom, pinned, running, onClose, onLaunch, 
         }
         const action = actionResults[appIndex - results.length];
         if (action) {
+          launchingRef.current = true;
           action.run();
           onClose();
         }

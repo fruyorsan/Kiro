@@ -75,7 +75,7 @@ pub fn mark_interaction() {
     // already dropped, which is the stutter the old code avoided by trimming
     // rarely.
     if LOW_PRIORITY.swap(false, Ordering::Relaxed) {
-        set_tree_priority(false);
+        std::thread::spawn(|| set_tree_priority(false));
     }
 }
 
@@ -240,10 +240,10 @@ fn trim_pid(pid: u32) -> bool {
     }
 }
 
-pub fn trim_tree() -> usize {
+fn trim_tree_pids(pids: &[u32]) -> usize {
     let mut trimmed = 0;
     let me = std::process::id();
-    for pid in tree_pids() {
+    for &pid in pids {
         // Never trim our own process. It owns the low-level mouse and keyboard
         // hooks, and Windows blocks the whole machine's input queue until those
         // callbacks return: paging the hook thread's code out of the working set
@@ -258,6 +258,11 @@ pub fn trim_tree() -> usize {
         }
     }
     trimmed
+}
+
+pub fn trim_tree() -> usize {
+    let pids = tree_pids();
+    trim_tree_pids(&pids)
 }
 
 /// Memory priority is the per-process hint Windows' trimmer uses when RAM gets
@@ -307,9 +312,9 @@ fn set_priority_pid(pid: u32, low: bool) -> bool {
     }
 }
 
-fn set_tree_priority(low: bool) {
+fn set_tree_priority_pids(pids: &[u32], low: bool) {
     let me = std::process::id();
-    for pid in tree_pids() {
+    for &pid in pids {
         // Same reason as `trim_tree`: the process that owns the input hooks
         // stays at NORMAL memory priority so the hook thread can never be the
         // page the trimmer picks while a game is running.
@@ -318,6 +323,11 @@ fn set_tree_priority(low: bool) {
         }
         set_priority_pid(pid, low);
     }
+}
+
+fn set_tree_priority(low: bool) {
+    let pids = tree_pids();
+    set_tree_priority_pids(&pids, low);
 }
 
 fn ram_saver_enabled(app: &tauri::AppHandle) -> bool {
@@ -357,11 +367,11 @@ pub fn start_reclaim_worker(app: tauri::AppHandle) {
                     continue;
                 }
 
-                // A fullscreen game owns the screen: paging our renderers out now
-                // would only fight it for disk I/O when the user comes back, so
-                // check far less often instead of waking every second.
+                // A fullscreen game owns the screen: do not trim or wake renderers
+                // back to NORMAL priority while the game is active.
                 if crate::perf::active() {
-                    mark_interaction();
+                    LAST_INTERACTION_MS.store(now, Ordering::Relaxed);
+                    TRIM_SOON.store(false, Ordering::Relaxed);
                     std::thread::sleep(Duration::from_millis(2_000));
                     continue;
                 }
@@ -419,11 +429,12 @@ pub fn start_reclaim_worker(app: tauri::AppHandle) {
                 // Back off while the user stays away. Capped, so a returning
                 // user is never more than RETRIM_MAX_MS behind a fresh trim.
                 backoff_ms = (backoff_ms * 2).min(RETRIM_MAX_MS);
-                let trimmed = trim_tree();
+                let pids = tree_pids();
+                let trimmed = trim_tree_pids(&pids);
                 // Sweep every time: a settings window or a new renderer may
                 // have appeared since the last trim and would otherwise keep
                 // normal priority forever.
-                set_tree_priority(true);
+                set_tree_priority_pids(&pids, true);
                 LOW_PRIORITY.store(true, Ordering::Relaxed);
                 crate::diagnostics::log(&format!(
                     "idle reclaim: trimmed {trimmed} processes"

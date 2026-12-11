@@ -15,6 +15,23 @@ export const POLAR_ORG_ID = "83a9dc1f-acea-444f-b417-ca61aef90c25";
  */
 export const CUSTOMER_PORTAL_URL = "https://polar.sh/kiro-themes/portal";
 
+/**
+ * Optional Cloudflare Worker base URL for downloading `.kiropack` bundles
+ * after license activation. Leave empty or override via localStorage
+ * (`kiro-pack-server-url`) before publishing your Worker endpoint.
+ */
+export const DEFAULT_PACK_SERVER_URL = "https://kiro-packs-worker.furknn-jpg.workers.dev";
+
+export function getPackServerUrl(): string {
+  try {
+    const override = localStorage.getItem("kiro-pack-server-url")?.trim();
+    if (override) return override;
+  } catch {
+    /* storage unavailable */
+  }
+  return DEFAULT_PACK_SERVER_URL;
+}
+
 /** Themes that are sold. Every other theme stays free for everyone. */
 export const PREMIUM_THEMES: SeasonEffect[] = [
   "venom",
@@ -26,6 +43,8 @@ export const PREMIUM_THEMES: SeasonEffect[] = [
   "marble",
   "rdr",
   "minecraft",
+  "christmas",
+  "arcane",
 ];
 
 export function isPremiumTheme(season: string | null | undefined): season is SeasonEffect {
@@ -160,6 +179,34 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     allAccess: false,
     includesPets: false,
   },
+  {
+    id: "0fb18cbb-3054-4147-a02d-a1c9b0a027af",
+    benefitId: "13571e22-2bae-44ad-a237-3c2f321e0aee",
+    kind: "theme",
+    nameKey: "store.product.christmas",
+    descKey: "store.product.christmas.desc",
+    price: "₺99",
+    usd: "~$2.99",
+    doner: "≈ 1 döner 🥙",
+    checkoutUrl: "https://buy.polar.sh/polar_cl_eGQVhTCh61VBRsS4Fj4B2t0xURZttsli4KYPR0woVTz",
+    themes: ["christmas"],
+    allAccess: false,
+    includesPets: false,
+  },
+  {
+    id: "f27e1837-e6ce-4c80-bc21-0ec775229752",
+    benefitId: "0747db33-ef10-46b1-9f8f-b4fe96c7a22f",
+    kind: "theme",
+    nameKey: "store.product.arcane",
+    descKey: "store.product.arcane.desc",
+    price: "₺99",
+    usd: "~$2.99",
+    doner: "≈ 1 döner 🥙",
+    checkoutUrl: "https://buy.polar.sh/polar_cl_kuFFobZyTXwd9KYETNs5pjDYdmsDbGLozIAAM0gVRjD",
+    themes: ["arcane"],
+    allAccess: false,
+    includesPets: false,
+  },
 ];
 
 export const PETS_PRODUCT: StoreProduct = {
@@ -168,9 +215,9 @@ export const PETS_PRODUCT: StoreProduct = {
   kind: "pets",
   nameKey: "store.product.pets",
   descKey: "store.product.pets.desc",
-  price: "₺129",
-  usd: "~$3.99",
-  doner: "≈ 1¼ döner 🥙",
+  price: "₺149",
+  usd: "~$4.49",
+  doner: "≈ 1½ döner 🥙",
   checkoutUrl: "https://buy.polar.sh/polar_cl_ZST4Ai37S0giE8ZmHReJZlHWohVaptHNqsiV51i0OYw",
   themes: [],
   allAccess: false,
@@ -183,9 +230,9 @@ export const LIFETIME_PRODUCT: StoreProduct = {
   kind: "bundle",
   nameKey: "store.product.lifetime",
   descKey: "store.product.lifetime.desc",
-  price: "₺199",
+  price: "₺230",
   usd: "~$6.99",
-  doner: "≈ 2 döner 🥙",
+  doner: "≈ 1 zurna 🌯",
   checkoutUrl: "https://buy.polar.sh/polar_cl_qHZCqyazjtSRRg3WBf0TW1gYZqC9G97Dy934f4c9x9W",
   themes: PREMIUM_THEMES,
   allAccess: true,

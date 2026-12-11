@@ -47,19 +47,27 @@ static PREV_FOREGROUND: std::sync::atomic::AtomicIsize = std::sync::atomic::Atom
 
 #[cfg(kiro_windows)]
 #[tauri::command]
-pub fn set_window_keyboard_focus(window: Window, enabled: bool) {
+pub fn set_window_keyboard_focus(window: Window, enabled: bool, restore_previous: Option<bool>) {
     use windows::Win32::UI::WindowsAndMessaging::{
         GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, IsWindow,
         SetForegroundWindow, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE,
     };
+    let Ok(hwnd) = window.hwnd() else { return };
+    let hwnd_val = hwnd.0 as isize;
     if let Ok(mut label) = crate::state::KEYBOARD_FOCUS_LABEL.lock() {
         if enabled {
             *label = Some(window.label().to_string());
+            crate::state::KEYBOARD_FOCUS_HWND.store(hwnd_val, Ordering::Relaxed);
         } else if label.as_deref() == Some(window.label()) {
             *label = None;
+            let _ = crate::state::KEYBOARD_FOCUS_HWND.compare_exchange(
+                hwnd_val,
+                0,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            );
         }
     }
-    let Ok(hwnd) = window.hwnd() else { return };
     unsafe {
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as usize;
         let noactivate = WS_EX_NOACTIVATE.0 as usize;
@@ -76,12 +84,12 @@ pub fn set_window_keyboard_focus(window: Window, enabled: bool) {
             let _ = SetForegroundWindow(hwnd);
         } else {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (ex | noactivate) as isize);
-            // Give the keyboard back. Without this the dock keeps activation
-            // and every keystroke goes to an invisible always-on-top window.
             let prev = PREV_FOREGROUND.swap(0, Ordering::Relaxed);
-            if prev != 0 {
+            // Only hand activation back to the previous app when dismissing without
+            // launching/Alt-Tabbing, AND only while our window still actually holds focus.
+            if restore_previous.unwrap_or(true) && prev != 0 {
                 let current = GetForegroundWindow();
-                if current.0.is_null() || current == hwnd {
+                if current == hwnd {
                     let target = HWND(prev as *mut _);
                     if IsWindow(Some(target)).as_bool() {
                         let _ = SetForegroundWindow(target);
@@ -224,20 +232,28 @@ pub async fn init_dock(app: AppHandle, mode: String) {
 #[cfg(kiro_windows)]
 pub async fn init_dock_window(app: &AppHandle, dock_win: tauri::WebviewWindow, mode: &str) {
     let label = dock_win.label().to_string();
+    let was_visible = dock_win.is_visible().unwrap_or(false);
 
-    // 1. Always show first - idempotent, required before any positioning
-    if !dock_win.is_visible().unwrap_or(false) {
-        let _ = dock_win.set_position(tauri::PhysicalPosition::new(-32000, -32000));
+    // 1. Only park off-screen and pre-show when the window is unmeasured; if it
+    // already has a valid outer_size, position it BEFORE showing so it never
+    // starts its opening animation off-screen or jumps after appearing.
+    if !was_visible {
+        let ph = dock_win.outer_size().map(|s| s.height as i32).unwrap_or(0);
+        if ph <= 10 {
+            let _ = dock_win.set_position(tauri::PhysicalPosition::new(-32000, -32000));
+            let _ = dock_win.show();
+        }
     }
-    let _ = dock_win.show();
     if let Ok(hwnd) = dock_win.hwnd() { re_assert_topmost(hwnd); }
 
     // 2. Register as appbar (fixed) or manually position (auto-hide)
     if mode == "fixed" {
-        // register_dock_appbar calls show() internally too, and handles retries
+        // register_dock_appbar positions, shows, and emits "dock-positioned"
         register_dock_appbar(dock_win.clone());
     } else {
         let dock_clone = dock_win.clone();
+        let app_clone = app.clone();
+        let label_clone = label.clone();
         tauri::async_runtime::spawn(async move {
             for attempt in 0..20 {
                 // Wait for monitor and window dimensions to be available.
@@ -252,9 +268,12 @@ pub async fn init_dock_window(app: &AppHandle, dock_win: tauri::WebviewWindow, m
                 if hwnd_val != 0 {
                     if let Some((m_size, m_pos)) = monitor_info {
                         if ph <= 10 {
-                            // outer_size() not ready yet - retry next tick
+                            if !dock_clone.is_visible().unwrap_or(false) {
+                                let _ = dock_clone.set_position(tauri::PhysicalPosition::new(-32000, -32000));
+                                let _ = dock_clone.show();
+                            }
                             if attempt < 19 {
-                                tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
+                                tokio::time::sleep(tokio::time::Duration::from_millis(120)).await;
                             }
                             continue;
                         }
@@ -271,15 +290,16 @@ pub async fn init_dock_window(app: &AppHandle, dock_win: tauri::WebviewWindow, m
                                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED
                             );
                         }
-                        // Re-assert topmost after repositioning
                         if let Ok(hwnd) = dock_clone.hwnd() { re_assert_topmost(hwnd); }
-                        // Ensure visible after positioning
-                        let _ = dock_clone.show();
+                        if !dock_clone.is_visible().unwrap_or(false) {
+                            let _ = dock_clone.show();
+                        }
+                        let _ = app_clone.emit_to(label_clone.as_str(), "dock-positioned", true);
                         break;
                     }
                 }
                 if attempt < 19 {
-                    tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
+                    tokio::time::sleep(tokio::time::Duration::from_millis(120)).await;
                 }
             }
         });
@@ -290,9 +310,12 @@ pub async fn init_dock_window(app: &AppHandle, dock_win: tauri::WebviewWindow, m
     NATIVE_TASKBAR_HIDDEN.store(true, Ordering::Relaxed);
     crate::tray_icons::schedule_taskbar_layout_refresh();
 
-    // 4. Reset overlap state so the overlap thread re-syncs cleanly
-    crate::state::set_overlap(crate::state::dock_overlap(), &label, 0);
-    let _ = app.emit_to(label.as_str(), "dock-overlap", false);
+    // 4. Only reset overlap state on initial reveal; re-running init on an
+    // already-visible dock must not flash dock-overlap:false then true again.
+    if !was_visible {
+        crate::state::set_overlap(crate::state::dock_overlap(), &label, 0);
+        let _ = app.emit_to(label.as_str(), "dock-overlap", false);
+    }
     // Sync the maximized state so the adaptive dock expands right away.
     if label == "dock" {
         let _ = app.emit_to(label.as_str(), "dock-maximized", CURRENT_FOREGROUND_MAXIMIZED.load(Ordering::Relaxed));
@@ -1272,12 +1295,69 @@ pub async fn get_active_windows() -> Vec<AppInfo> {
 }
 
 #[cfg(kiro_windows)]
-unsafe fn force_set_foreground(hwnd: HWND) {
-    use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+unsafe fn is_window_cloaked(hwnd: HWND) -> bool {
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+    let mut cloaked = 0u32;
+    DwmGetWindowAttribute(
+        hwnd,
+        DWMWA_CLOAKED,
+        &mut cloaked as *mut _ as *mut _,
+        std::mem::size_of::<u32>() as u32,
+    )
+    .is_ok()
+        && cloaked != 0
+}
 
+#[cfg(kiro_windows)]
+unsafe fn force_set_foreground(hwnd: HWND) {
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP, VK_MENU};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
+        SetForegroundWindow, ShowWindow, SwitchToThisWindow, SW_RESTORE,
+    };
+
+    if IsIconic(hwnd).as_bool() {
+        let _ = ShowWindow(hwnd, SW_RESTORE);
+    }
+
+    let _ = BringWindowToTop(hwnd);
     let _ = SetForegroundWindow(hwnd);
 
-    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsIconic, SwitchToThisWindow};
+    if GetForegroundWindow() != hwnd {
+        let fg = GetForegroundWindow();
+        let fg_tid = if !fg.is_invalid() {
+            GetWindowThreadProcessId(fg, None)
+        } else {
+            0
+        };
+        let target_tid = GetWindowThreadProcessId(hwnd, None);
+        let current_tid = GetCurrentThreadId();
+        let attached_fg =
+            fg_tid != 0 && fg_tid != current_tid && AttachThreadInput(current_tid, fg_tid, true).as_bool();
+        let attached_target = target_tid != 0
+            && target_tid != current_tid
+            && target_tid != fg_tid
+            && AttachThreadInput(current_tid, target_tid, true).as_bool();
+
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+
+        if attached_target {
+            let _ = AttachThreadInput(current_tid, target_tid, false);
+        }
+        if attached_fg {
+            let _ = AttachThreadInput(current_tid, fg_tid, false);
+        }
+    }
+
+    if GetForegroundWindow() != hwnd || IsIconic(hwnd).as_bool() {
+        keybd_event(VK_MENU.0 as u8, 0, Default::default(), 0);
+        keybd_event(VK_MENU.0 as u8, 0, KEYEVENTF_KEYUP, 0);
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+    }
+
     if GetForegroundWindow() != hwnd || IsIconic(hwnd).as_bool() {
         SwitchToThisWindow(hwnd, true);
     }
@@ -1368,31 +1448,12 @@ pub async fn focus_window(hwnd: isize) {
             let _ = ShowWindow(hwnd, SW_RESTORE);
             force_set_foreground(hwnd);
         } else {
+            use windows::Win32::UI::WindowsAndMessaging::{GetWindow, GW_OWNER};
             let fg = GetForegroundWindow();
-            let mut should_minimize = false;
-
-            if !fg.is_invalid() && fg == hwnd {
-                should_minimize = true;
-            } else if !fg.is_invalid() {
-                let mut fg_pid = 0u32;
-                let mut target_pid = 0u32;
-                GetWindowThreadProcessId(fg, Some(&mut fg_pid));
-                GetWindowThreadProcessId(hwnd, Some(&mut target_pid));
-                if fg_pid == target_pid && fg_pid != 0 && fg_pid != my_pid {
-                    should_minimize = true;
-                }
-            }
-
-            if !should_minimize {
-                let now = crate::utils::get_now_ms();
-                should_minimize = if let Some(map) = crate::state::FOCUS_TIMESTAMPS.get() {
-                    if let Ok(guard) = map.lock() {
-                        guard.get(&(hwnd.0 as *mut () as isize))
-                            .map(|ts| now - ts < 2000)
-                            .unwrap_or(false)
-                    } else { false }
-                } else { false };
-            }
+            // Only minimize when the exact target window (or an owned popup/dialog of it)
+            // already owns focus; never false-minimize another window after Alt-Tab.
+            let should_minimize = !fg.is_invalid()
+                && (fg == hwnd || GetWindow(fg, GW_OWNER).ok() == Some(hwnd));
 
             if should_minimize {
                 let _ = ShowWindow(hwnd, SW_MINIMIZE);
@@ -1437,31 +1498,35 @@ pub async fn activate_app(app: AppInfo) -> Result<(), String> {
     // dock still knows the handles it polled (all_hwnds). Falling straight through
     // to a launch made an already-running app look dead: packaged apps only honour
     // their exact AUMID, so a guessed one opened nothing at all.
-    let hwnd = app
-        .hwnd
-        .filter(|value| *value != 0)
-        .or_else(|| {
-            app.all_hwnds
-                .as_ref()?
-                .iter()
-                .map(|(handle, _)| *handle)
-                .find(|handle| *handle != 0)
-        });
-
-    if let Some(hwnd) = hwnd {
-        let alive = unsafe {
-            use windows::Win32::Foundation::HWND;
-            use windows::Win32::UI::WindowsAndMessaging::{IsWindow, IsWindowVisible};
-            let handle = HWND(hwnd as *mut _);
-            IsWindow(Some(handle)).as_bool() && IsWindowVisible(handle).as_bool()
-        };
-        if alive {
-            focus_window(hwnd).await;
-            return Ok(());
+    let mut candidates: Vec<isize> = Vec::new();
+    if let Some(h) = app.hwnd.filter(|value| *value != 0) {
+        candidates.push(h);
+    }
+    if let Some(ref all) = app.all_hwnds {
+        for (h, _) in all {
+            if *h != 0 && !candidates.contains(h) {
+                candidates.push(*h);
+            }
         }
+    }
+
+    let live_hwnd = candidates.into_iter().find(|&hwnd| unsafe {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{IsWindow, IsWindowVisible};
+        let handle = HWND(hwnd as *mut _);
+        IsWindow(Some(handle)).as_bool()
+            && IsWindowVisible(handle).as_bool()
+            && !is_window_cloaked(handle)
+    });
+
+    if let Some(hwnd) = live_hwnd {
+        focus_window(hwnd).await;
+        return Ok(());
+    }
+    if app.hwnd.is_some_and(|v| v != 0) {
         crate::diagnostics::log(&format!(
-            "activate: stale hwnd {hwnd} for {} -> launching by path",
-            app.name
+            "activate: stale/cloaked hwnd {:?} for {} -> launching by path",
+            app.hwnd, app.name
         ));
     }
 
@@ -1490,17 +1555,27 @@ pub async fn focus_app_windows(hwnds: Vec<isize>) {
     }
     tauri::async_runtime::spawn_blocking(move || unsafe {
         use windows::Win32::UI::WindowsAndMessaging::{
-            GetForegroundWindow, IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindow,
-            SW_RESTORE, SW_SHOW,
+            GetForegroundWindow, IsIconic, IsWindow, IsWindowVisible, ShowWindow, SW_RESTORE, SW_SHOW,
         };
-        let Some(&most_recent) = hwnds.first() else {
+        // Keep incoming recency order and drop dead/cloaked handles so Alt-Tab + cycling works cleanly.
+        let live: Vec<isize> = hwnds
+            .into_iter()
+            .filter(|&h| {
+                if h == 0 {
+                    return false;
+                }
+                let hwnd = HWND(h as *mut _);
+                IsWindow(Some(hwnd)).as_bool()
+                    && IsWindowVisible(hwnd).as_bool()
+                    && !is_window_cloaked(hwnd)
+            })
+            .collect();
+        let Some(&most_recent) = live.first() else {
             return;
         };
         let foreground = GetForegroundWindow().0 as isize;
-        let mut ring = hwnds.clone();
-        ring.sort_unstable();
-        let target = match ring.iter().position(|&h| h == foreground) {
-            Some(i) => ring[(i + 1) % ring.len()],
+        let target = match live.iter().position(|&h| h == foreground) {
+            Some(i) => live[(i + 1) % live.len()],
             None => most_recent,
         };
 
@@ -1511,7 +1586,7 @@ pub async fn focus_app_windows(hwnds: Vec<isize>) {
         if IsIconic(hwnd).as_bool() {
             let _ = ShowWindow(hwnd, SW_RESTORE);
         }
-        let _ = SetForegroundWindow(hwnd);
+        force_set_foreground(hwnd);
     })
     .await
     .unwrap_or_default();
@@ -3041,10 +3116,24 @@ pub fn hide_overlay(app: AppHandle) {
 /// perch loop is already `kiro_windows`-only, so the follower is too: on Linux
 /// the pet stays in the dock instead of the command being compiled out and the
 /// frontend getting "command not found" when the pet is double-clicked.
+/// Desktop pet follower triggered by rapid clicks (3x) on the dock/notch pet.
+#[cfg(kiro_windows)]
+static PET_FOLLOW_CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(not(kiro_windows))]
 #[tauri::command]
 pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
     let _ = (app, duration_ms);
+}
+
+#[cfg(not(kiro_windows))]
+#[tauri::command]
+pub fn stop_pet_follow() {}
+
+#[cfg(kiro_windows)]
+#[tauri::command]
+pub fn stop_pet_follow() {
+    PET_FOLLOW_CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
 #[cfg(kiro_windows)]
@@ -3057,39 +3146,164 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
     if RUNNING.swap(true, Ordering::SeqCst) {
         return;
     }
-    let dur = duration_ms.unwrap_or(10_000).clamp(1_500, 30_000);
+    PET_FOLLOW_CANCEL.store(false, Ordering::SeqCst);
+    let dur = duration_ms.unwrap_or(20_000).clamp(1_500, 60_000);
 
     let _ = win.set_ignore_cursor_events(true);
 
     // Hide the dock/notch pet while the desktop follower is active so there is
-    // only one pet on screen — it genuinely leaves the dock to chase the pointer.
+    // only one pet on screen — it genuinely leaves the dock to explore around the cursor.
     PET_FOLLOW_ACTIVE.store(true, Ordering::Relaxed);
     let _ = app.emit("kiro-pet-follow-state", true);
+    let _ = app.emit("kiro-pet-follow-mood", "chase");
 
     let initial = app.cursor_position().unwrap_or(tauri::PhysicalPosition::new(500.0, 500.0));
-    let mut cur_x = initial.x + 28.0 - 75.0;
-    let mut cur_y = initial.y + 90.0 - 85.0;
+    let mut off_x = 34.0_f64;
+    let mut off_y = 22.0_f64;
+    let mut cur_x = initial.x + off_x - 75.0;
+    let mut cur_y = initial.y + off_y - 85.0;
     let _ = win.set_position(tauri::PhysicalPosition::new(cur_x as i32, cur_y as i32));
     let _ = win.show();
 
     std::thread::spawn(move || {
+        // Give a freshly-shown hidden WebView2 a brief beat and re-emit state so it
+        // never misses the transition out of `.is-resting`.
+        std::thread::sleep(std::time::Duration::from_millis(35));
+        if !PET_FOLLOW_CANCEL.load(Ordering::Relaxed) {
+            let _ = app.emit("kiro-pet-follow-state", true);
+            let _ = app.emit("kiro-pet-follow-mood", "chase");
+        }
         let start = std::time::Instant::now();
         let mut last_facing: i8 = 1;
-        while start.elapsed().as_millis() < dur as u128 {
+        let mut last_mood: &'static str = "chase";
+        let mut last_cx = initial.x;
+        let mut last_cy = initial.y;
+        let mut last_cursor_move_at = std::time::Instant::now();
+        let mut next_curious_at_ms: u128 = 900;
+        let mut curious_step: u32 = 0;
+        let mut startle_until_ms: u128 = 0;
+        let mut last_startle_ms: u128 = 0;
+        let mut look_flip_at_ms: u128 = 0;
+        let mut vx = 0.0_f64;
+        let mut vy = 0.0_f64;
+        while start.elapsed().as_millis() < dur as u128
+            && !PET_FOLLOW_CANCEL.load(Ordering::Relaxed)
+            && !crate::perf::active()
+            && !crate::game_boost::active()
+            && !SHUTTING_DOWN.load(Ordering::Relaxed)
+        {
+            let elapsed_ms = start.elapsed().as_millis();
             if let Ok(pos) = app.cursor_position() {
-                let target_x = pos.x + 26.0 - 75.0;
-                let target_y = pos.y + 28.0 - 85.0;
+                let cdx = pos.x - last_cx;
+                let cdy = pos.y - last_cy;
+                let cursor_speed = cdx.hypot(cdy);
+                last_cx = pos.x;
+                last_cy = pos.y;
+                if cursor_speed > 2.2 {
+                    last_cursor_move_at = std::time::Instant::now();
+                    // Trail naturally behind cursor travel direction while staying beside it.
+                    if cursor_speed > 4.0 {
+                        let nx = cdx / cursor_speed;
+                        let ny = cdy / cursor_speed;
+                        off_x = -nx * 44.0 - ny * 14.0;
+                        off_y = -ny * 36.0 + 18.0;
+                    }
+                }
+                let idle_ms = last_cursor_move_at.elapsed().as_millis();
+
+                // Pet center in screen coords relative to cursor: detect quick cursor pokes nearby.
+                let pet_center_x = cur_x + 75.0;
+                let pet_center_y = cur_y + 85.0;
+                let pet_to_cursor = (pos.x - pet_center_x).hypot(pos.y - pet_center_y);
+                if pet_to_cursor < 34.0
+                    && cursor_speed > 10.0
+                    && elapsed_ms.saturating_sub(last_startle_ms) >= 900
+                {
+                    last_startle_ms = elapsed_ms;
+                    startle_until_ms = elapsed_ms + 420;
+                    let away_x = if pet_center_x >= pos.x { 52.0 } else { -52.0 };
+                    let away_y = if pet_center_y >= pos.y { 28.0 } else { -18.0 };
+                    off_x = away_x;
+                    off_y = away_y;
+                }
+
+                // Stationary curious exploration cycle around the cursor.
+                let base_target_x = pos.x + off_x - 75.0;
+                let base_target_y = pos.y + off_y - 85.0;
+                let base_dist = (base_target_x - cur_x).hypot(base_target_y);
+
+                let mood: &'static str = if elapsed_ms < startle_until_ms {
+                    "startle"
+                } else if cursor_speed > 20.0 || base_dist > 125.0 {
+                    next_curious_at_ms = elapsed_ms + 900;
+                    "sprint"
+                } else if idle_ms < 450 || base_dist > 28.0 || (vx.hypot(vy) > 1.4 && idle_ms < 750) {
+                    if idle_ms < 450 {
+                        next_curious_at_ms = elapsed_ms + 900;
+                    }
+                    "chase"
+                } else {
+                    if elapsed_ms >= next_curious_at_ms {
+                        curious_step = curious_step.wrapping_add(1);
+                        let span_ms = 1350 + ((elapsed_ms % 850) as u128);
+                        next_curious_at_ms = elapsed_ms + span_ms;
+                        if curious_step % 3 == 2 {
+                            // Sniff / inspect a slightly new spot near the stationary cursor.
+                            let h1 = ((curious_step.wrapping_mul(1103515245).wrapping_add(12345)) >> 16) & 0xff;
+                            let h2 = ((curious_step.wrapping_mul(214013).wrapping_add(2531011)) >> 16) & 0xff;
+                            let sign_x = if h1 & 1 == 0 { 1.0 } else { -1.0 };
+                            let sign_y = if h2 & 1 == 0 { 1.0 } else { -1.0 };
+                            off_x = sign_x * (36.0 + ((h1 % 23) as f64));
+                            off_y = sign_y * (14.0 + ((h2 % 19) as f64));
+                        } else if curious_step % 3 == 1 {
+                            look_flip_at_ms = elapsed_ms + 720;
+                        }
+                    }
+                    match curious_step % 3 {
+                        0 => "curious",
+                        1 => "look",
+                        _ => "sniff",
+                    }
+                };
+
+                let target_x = pos.x + off_x - 75.0;
+                let target_y = pos.y + off_y - 85.0;
                 let dx = target_x - cur_x;
                 let dy = target_y - cur_y;
+                let stiffness = if mood == "sprint" {
+                    0.17
+                } else if mood == "startle" {
+                    0.20
+                } else if mood == "sniff" {
+                    0.09
+                } else {
+                    0.13
+                };
+                let damping = if mood == "sprint" { 0.68 } else { 0.70 };
+                vx = (vx + dx * stiffness) * damping;
+                vy = (vy + dy * stiffness) * damping;
+                cur_x += vx;
+                cur_y += vy;
 
-                // Smooth spring-like chase so it feels like a living companion
-                // running behind the cursor rather than glued to it.
-                cur_x += dx * 0.16;
-                cur_y += dy * 0.16;
+                if mood != last_mood {
+                    last_mood = mood;
+                    let _ = app.emit("kiro-pet-follow-mood", mood);
+                }
 
-                let new_facing: i8 = if dx > 3.0 {
+                let cur_to_cursor_dx = pos.x - (cur_x + 75.0);
+                let new_facing: i8 = if mood == "curious" || mood == "startle" {
+                    if cur_to_cursor_dx >= 0.0 { 1 } else { -1 }
+                } else if mood == "look" {
+                    if elapsed_ms >= look_flip_at_ms {
+                        if cur_to_cursor_dx >= 0.0 { -1 } else { 1 }
+                    } else if cur_to_cursor_dx >= 0.0 {
+                        1
+                    } else {
+                        -1
+                    }
+                } else if dx > 4.0 {
                     1
-                } else if dx < -3.0 {
+                } else if dx < -4.0 {
                     -1
                 } else {
                     last_facing
@@ -3111,8 +3325,10 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
         if let Some(w) = app.get_webview_window("pet") {
             let _ = w.hide();
         }
+        let _ = app.emit("kiro-pet-follow-mood", "idle");
         let _ = app.emit("kiro-pet-follow-state", false);
         PET_FOLLOW_ACTIVE.store(false, Ordering::Relaxed);
+        PET_FOLLOW_CANCEL.store(false, Ordering::Relaxed);
         RUNNING.store(false, Ordering::SeqCst);
     });
 }
@@ -4155,6 +4371,11 @@ pub fn set_notch_mode_for_window(window: tauri::WebviewWindow, app: AppHandle, m
 
 #[tauri::command]
 pub fn load_settings(app: AppHandle) -> Result<HashMap<String, serde_json::Value>, String> {
+    if let Some(cache) = crate::state::SETTINGS_CACHE.get() {
+        if let Ok(map) = cache.lock() {
+            return Ok(map.clone());
+        }
+    }
     let path = match app.path().app_config_dir() {
         Ok(p) => p.join("settings.json"),
         Err(_) => return Ok(HashMap::new()),
@@ -4894,12 +5115,18 @@ fn perch_watcher(app: AppHandle) {
     while PET_PERCH_ENABLED.load(Ordering::Relaxed) && !SHUTTING_DOWN.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(60));
 
-        if PET_FOLLOW_ACTIVE.load(Ordering::Relaxed) {
+        if crate::perf::active() || PET_FOLLOW_ACTIVE.load(Ordering::Relaxed) {
             if perched_hwnd != 0 {
                 hide(&app);
                 perched_hwnd = 0;
                 cooldown_until = Some(Instant::now() + COOLDOWN);
             }
+            std::thread::sleep(Duration::from_millis(440));
+            continue;
+        }
+
+        if perched_hwnd == 0 && cooldown_until.is_some_and(|t| Instant::now() < t) {
+            std::thread::sleep(Duration::from_millis(440));
             continue;
         }
 
@@ -5146,7 +5373,7 @@ pub fn get_network_speed() -> Result<(u64, u64), String> {
         .as_millis() as u64;
 
     let last_check = LAST_CHECK.load(Ordering::Relaxed);
-    let elapsed = if last_check > 0 { (now - last_check).max(1) } else { 1000 };
+    let elapsed = if last_check > 0 { now.saturating_sub(last_check).max(1) } else { 1000 };
 
     let (mut total_in, mut total_out) = (0u64, 0u64);
     unsafe {
@@ -5939,8 +6166,20 @@ fn license_fallback_path(app: &AppHandle) -> Option<std::path::PathBuf> {
 /// file instead — so both are read and the newer copy wins. Without the
 /// timestamp a stale keychain entry kept overriding a newer file forever, which
 /// looked like "I removed my key and it came back".
+static LICENSES_MEM_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<Option<String>>>> =
+    std::sync::OnceLock::new();
+
+fn licenses_mem_cache() -> &'static std::sync::Mutex<Option<Option<String>>> {
+    LICENSES_MEM_CACHE.get_or_init(|| std::sync::Mutex::new(None))
+}
+
 #[tauri::command]
 pub fn licenses_load(app: AppHandle) -> Option<String> {
+    if let Ok(guard) = licenses_mem_cache().lock() {
+        if let Some(cached) = guard.as_ref() {
+            return cached.clone();
+        }
+    }
     let from_keychain = keyring::Entry::new(LICENSE_KEYRING_SERVICE, LICENSE_KEYRING_USER)
         .ok()
         .and_then(|entry| entry.get_password().ok())
@@ -5949,20 +6188,27 @@ pub fn licenses_load(app: AppHandle) -> Option<String> {
         .and_then(|path| std::fs::read_to_string(path).ok())
         .filter(|value| !value.is_empty());
 
-    let chosen = match (&from_keychain, &from_file) {
+    let result = match (&from_keychain, &from_file) {
         (Some(keychain), Some(file)) => {
             if license_stamp(file) > license_stamp(keychain) { Some(file) } else { Some(keychain) }
         }
         (Some(keychain), None) => Some(keychain),
         (None, Some(file)) => Some(file),
         (None, None) => None,
-    }?;
-    crate::diagnostics::log(if from_file.as_ref() == Some(chosen) {
-        "licences: loaded from fallback file"
-    } else {
-        "licences: loaded from keychain"
+    }
+    .map(|chosen| {
+        crate::diagnostics::log(if from_file.as_ref() == Some(chosen) {
+            "licences: loaded from fallback file"
+        } else {
+            "licences: loaded from keychain"
+        });
+        license_body(chosen)
     });
-    Some(license_body(chosen))
+
+    if let Ok(mut guard) = licenses_mem_cache().lock() {
+        *guard = Some(result.clone());
+    }
+    result
 }
 
 /// When the record was written, in milliseconds. Records saved before this
@@ -5992,7 +6238,7 @@ pub fn licenses_save(app: AppHandle, data: String) -> Result<(), String> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as u64)
         .unwrap_or(0);
-    let blob = serde_json::json!({ "savedAt": stamp, "data": data }).to_string();
+    let blob = serde_json::json!({ "savedAt": stamp, "data": &data }).to_string();
     if let Ok(entry) = keyring::Entry::new(LICENSE_KEYRING_SERVICE, LICENSE_KEYRING_USER) {
         if entry.set_password(&blob).is_ok() {
             crate::diagnostics::log("licences: saved to keychain");
@@ -6000,6 +6246,9 @@ pub fn licenses_save(app: AppHandle, data: String) -> Result<(), String> {
             // keychain does not resurrect a stale record.
             if let Some(path) = license_fallback_path(&app) {
                 let _ = std::fs::remove_file(path);
+            }
+            if let Ok(mut guard) = licenses_mem_cache().lock() {
+                *guard = Some(Some(data));
             }
             return Ok(());
         }
@@ -6009,19 +6258,30 @@ pub fn licenses_save(app: AppHandle, data: String) -> Result<(), String> {
         let _ = std::fs::create_dir_all(parent);
     }
     std::fs::write(&path, blob).map_err(|error| error.to_string())?;
+    if let Ok(mut guard) = licenses_mem_cache().lock() {
+        *guard = Some(Some(data));
+    }
     crate::diagnostics::log("licences: saved to fallback file (no keychain)");
     Ok(())
 }
+
+static POLAR_HTTP_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
 
 async fn polar_post(
     endpoint: &str,
     body: serde_json::Value,
     activating: bool,
 ) -> Result<serde_json::Value, String> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
-        .build()
-        .map_err(|_| "network".to_string())?;
+    let client = if let Some(c) = POLAR_HTTP_CLIENT.get() {
+        c
+    } else {
+        let built = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(20))
+            .build()
+            .map_err(|_| "network".to_string())?;
+        let _ = POLAR_HTTP_CLIENT.set(built);
+        POLAR_HTTP_CLIENT.get().ok_or_else(|| "network".to_string())?
+    };
     let url = format!("https://api.polar.sh/v1/customer-portal/license-keys/{endpoint}");
     let response = client
         .post(url)

@@ -35,7 +35,7 @@ level and boosts the game instead of competing with it.
 
 <img src="docs/screenshots/season-winter.webp" alt="Kiro's notch, dock and Control Center with the Snow &amp; Ice seasonal effect over a fullscreen game" />
 
-<div align="center"><sub>Snow &amp; Ice on the notch rim and the dock edge — one of twelve seasonal themes, each with its own rim decoration, falling particles and pet. Go fullscreen and it all steps aside at the OS level, so the game keeps its direct-to-screen flip.</sub></div>
+<div align="center"><sub>Snow &amp; Ice on the notch rim and the dock edge — one of seventeen seasonal themes, each with its own rim decoration, falling particles and pet. Go fullscreen and it all steps aside at the OS level, so the game keeps its direct-to-screen flip.</sub></div>
 
 ## Why Kiro
 
@@ -49,7 +49,7 @@ out of the way the moment a game goes fullscreen.
   battery, weather, calendar and timers live in the notch.
 - **A dock that behaves like a dock.** Real icons, real window previews, pinned
   apps, running apps and notification dots, without the taskbar.
-- **Dressed for the season.** Twelve seasonal themes curl around the notch and dock
+- **Dressed for the season.** Seventeen seasonal themes curl around the notch and dock
   edges, four surface styles go from solid to liquid glass, and the accent, presets,
   opacity and mascot are yours.
 - **AI without a browser tab.** Seven assistants answer inside the notch —
@@ -78,7 +78,7 @@ out of the way the moment a game goes fullscreen.
 
 ## Themes and seasons
 
-Kiro ships four surfaces and twelve seasonal themes that work together. Everything
+Kiro ships four surfaces and seventeen seasonal themes that work together. Everything
 lives in **Settings › Appearance**, behind a live preview of the notch and dock.
 
 <div align="center">
@@ -102,9 +102,10 @@ and brightness sliders. Screen corners and a UI &amp; font scale round it out.
 **Seasons.** **Snow &amp; Ice** frosts the rim and hangs icicles you can break —
 they shatter into shards and slowly grow back. **Rain Ivy** grows stems,
 dew and wet leaves. **Autumn** hangs leaves and berries. **Blossom** adds petals
-and closed buds. Free alongside them: **Marble Ivy**, **Gilded**, **Black
-Eclipse**, **Solar Halo** and **Great Wave**; the store adds Venom, Blood and
-Black Tentacles. Each theme brings its own pet. **Automatic** follows the
+and closed buds. Free alongside them: **Aurora**, **Gilded**, **Black
+Eclipse** and **Solar Halo**; the store adds **Venom**, **Blood**, **Black
+Tentacles**, **Great Wave**, **Marble Ivy**, **RDR Frontier**, **Minecraft
+Lantern**, **Christmas** and **Wizarding**. Each theme brings its own pet. **Automatic** follows the
 calendar month, or pin one effect, or turn the layer off. The effect is about
 twenty composited spans per window — no canvas, no timers, no per-frame React
 work — so it costs no measurable memory, and
@@ -117,25 +118,31 @@ splash and Settings at once.
 
 ## Premium themes and pets
 
-Kiro ships with nine free seasonal themes (Snow &amp; Ice, Rain Ivy, Autumn,
-Blossom, Marble Ivy, Gilded, Black Eclipse, Solar Halo, Great Wave). The store
-adds three more, sold individually or as one lifetime bundle:
+Kiro ships with eight free seasonal themes (Snow &amp; Ice, Aurora, Rain Ivy,
+Autumn, Blossom, Gilded, Black Eclipse, Solar Halo). The store adds nine more,
+delivered as signed external `.kiropack` bundles — sold individually or as one
+lifetime bundle:
 
 - **Venom** — toxic green, spider pet
 - **Blood** — deep crimson, raven pet
 - **Black Tentacles** — dark violet, octopus pet
+- **Great Wave** — Hokusai ocean crest, crab pet
+- **Marble Ivy** — warm veined marble &amp; gold leaves, cat pet
+- **RDR Frontier** — Wild West sunset ridge, rolling tumbleweeds, Mustang horse pet
+- **Minecraft Lantern** — pixel vines &amp; warm glowing lanterns, bee pet
+- **Christmas** — pine garland, holly berries, fairy lights &amp; gingerbread/reindeer charms
+- **Wizarding** — midnight indigo, brass stars, glowing parchment &amp; owl/cat charms
 
-Pets are their own pack: **Kiro Pets** (₺129) unlocks every pet on both the dock
-and the notch — the snowman, rabbit, cat, crab, frog, spider, raven, octopus and
-anything added later, including new pet features and interactions at no extra
-cost. The theme decides which one walks the edge.
+Pets are their own pack: **Kiro Pets** (₺149) unlocks every pet on both the dock
+and the notch — including cursor-following companions, petting, and every pet
+added later at no extra cost. The theme decides which one walks the edge.
 
-**Kiro Themes Lifetime** — ₺199 unlocks every
-premium theme *and* every pet, including everything released later, plus
-**Kiro Boost+** (the forced GPU profile, Game DVR off and a higher process
-priority while you play). Single themes are ₺99 each and the pets pack is ₺129.
-Prices follow your region: ₺99 / ₺129 / ₺199 in Türkiye, $2.99 / $3.99 / $6.99
-everywhere else. Keys are issued by Polar and pasted in Settings → Store.
+**Kiro Themes Lifetime** — ₺230 unlocks every premium theme *and* every pet,
+including everything released later, plus **Kiro Boost+** (the forced GPU
+profile, Game DVR off and a higher process priority while you play). Single
+themes are ₺99 each and the pets pack is ₺149. Prices follow your region:
+₺99 / ₺149 / ₺230 in Türkiye, $2.99 / $4.49 / $6.99 everywhere else. Keys are
+issued by Polar and pasted in Settings → Store.
 
 A key is activated on the machine it is pasted on: Kiro asks Polar for a
 device activation, keeps the verified record in the system keychain
@@ -399,54 +406,27 @@ bun run tauri dev
 
 `bun run tauri build` makes a release build. Before a pull request, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## What's new in 1.10.18
+## What's new in 1.10.20
 
-Bug fixes only. No feature changes.
-
-- **Notch opening no longer stutters.** Re-asserting topmost ran on every
-  hover and issued a window-style write each time, which made WebView2 rebuild
-  its composition surface. The window is now left alone unless it has actually
-  lost topmost.
-- **Dock window previews work on Windows 10.** The capture path treated a
-  missing border-requirement API as a missing capability and turned off
-  hardware capture on every Windows 10 machine, so previews came up as black
-  boxes. It also took the first frame a capture session delivers, which is
-  blank; it now waits for a painted frame.
-- **The dock no longer clips its own icons or the preview tooltip.** A
-  9-icon row was cut at the last icon, and the preview bubble was sliced in
-  half when it extended past the pill.
-- **Dock popups are readable.** The dock is a transparent layered window, so
-  `backdrop-filter` had nothing to blur but the desktop; the context menu and
-  the add-app panel let the wallpaper and any window text straight through.
-  They now use an opaque panel fill derived from the active theme.
-- **The show-desktop control is the thin divider bar again.** It briefly became
-  an icon-sized button, which added a second row of glyphs at the end of the
-  dock. The bar is back; only its invisible hit area is wider, so it stays easy
-  to click.
-- **The control center reports the real brightness on first open.** It read
-  the value once at startup, before the first sensor poll had run, so the
-  slider sat at 50% until something changed the level.
-- **The panel background keeps up with the panel.** The glass behind the notch
-  and the dock was clipped to the previous frame's silhouette, so while the
-  panel grew the rows spilled past their own background and the theme's edge
-  decorations looked torn off and floating. The clip and the outline are now
-  written in the same frame as the box that changed.
-- **Settings opens in front of the app you are using.** The window was created
-  and focused, but Windows refused the foreground switch for a process that did
-  not own it, so it could stay behind a maximized window. It now takes the
-  foreground hint, briefly raises itself, and checks whether it actually made it
-  to the front.
-
-## Linux build fixes
-
-- The Linux build did not compile: the pet follower used a Windows-only
-  static, so `cargo build` failed with `cannot find value PET_FOLLOW_ACTIVE`.
-  The follower is now a Windows-only path with a Linux no-op, matching the
-  perch loop it pairs with.
-- The overlay no longer asks the GTK backend for the monitor from a worker
-  thread. That query is not thread-safe and could fail or corrupt the display
-  connection; it goes through the same main-thread wrapper the rest of the
-  monitor code uses.
+- **External `.kiropack` theme &amp; pet delivery.** Premium themes and pets now
+  sync directly as external `.kiropack` packs once a Polar licence key is
+  activated in **Settings → Store**, while Kiro's core and all eight built-in
+  seasonal themes remain free and open source.
+- **RDR Frontier overhaul &amp; Aurora polish.** RDR Frontier now features a Wild
+  West sunset ridge silhouette, outlaw &amp; frontier charms, and live rolling
+  tumbleweeds along the dock edge; Aurora and Minecraft Lantern visuals were
+  refined as well.
+- **Natural cursor-following pets &amp; richer interactions.** Triple-click a pet on
+  the dock or notch to invite it beside your cursor with smooth grounded
+  movement, curious head-tilts, sniffing, and idle animations.
+- **Improved breathing break in the notch.** Smoother phase cues and calmer
+  visual pacing during guided breathing sessions.
+- **Frame-synced dock &amp; notch spring animations.** Seasonal perimeter overlays
+  and glass edges now stay locked to the panel box on every frame of opening and
+  closing without right-edge tearing or post-animation pops.
+- **Windows 10 drag &amp; focus stability.** Fixed modal-drag cursor freezes on
+  Notepad, Calendar, and Settings, prevented dock/notch click-through hijacks
+  during Alt+Tab or window moves, and kept drag regions responsive everywhere.
 
 ## Roadmap
 
