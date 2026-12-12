@@ -33,9 +33,9 @@ level and boosts the game instead of competing with it.
 
 </div>
 
-<img src="docs/screenshots/season-winter.webp" alt="Kiro's notch, dock and Control Center with the Snow &amp; Ice seasonal effect over a fullscreen game" />
+<img src="docs/screenshots/desktop.webp" alt="The Kiro desktop: the notch at the top, the dock at the bottom and a seasonal theme curling along both edges" />
 
-<div align="center"><sub>Snow &amp; Ice on the notch rim and the dock edge — one of seventeen seasonal themes, each with its own rim decoration, falling particles and pet. Go fullscreen and it all steps aside at the OS level, so the game keeps its direct-to-screen flip.</sub></div>
+<div align="center"><sub>A seasonal theme on the notch rim and the dock edge — one of seventeen, each with its own rim decoration, falling particles and pet. Go fullscreen and it all steps aside at the OS level, so the game keeps its direct-to-screen flip.</sub></div>
 
 ## Why Kiro
 
@@ -85,7 +85,7 @@ lives in **Settings › Appearance**, behind a live preview of the notch and doc
 <img src="docs/screenshots/season-snow-frost.webp" height="104" alt="The notch with the Snow &amp; Ice theme: frost spreading over the rim, hanging icicles and a snowman on the snow bank" />
 <img src="docs/screenshots/season-blossom.webp" height="104" alt="The notch with the Blossom seasonal effect" />
 <img src="docs/screenshots/season-wave.webp" height="104" alt="The notch with the Great Wave seasonal effect and its crab pet" />
-<img src="docs/screenshots/season-tentacle.webp" height="104" alt="The notch with the Black Tentacles seasonal effect and its octopus pet" />
+<img src="docs/screenshots/season-tentacle.webp" height="104" alt="The notch in a dark seasonal theme" />
 <img src="docs/screenshots/season-eclipse.webp" height="104" alt="The notch with the Black Eclipse seasonal effect and its owl pet" />
 </div>
 
@@ -215,6 +215,13 @@ Read the full design in [docs/fps-boost.md](docs/fps-boost.md).
 
 <div align="center">
 
+<img src="docs/screenshots/desktop-night.webp" alt="The Kiro desktop at night with a warm accent theme on the notch and the dock" />
+<br />
+<sub><b>The whole desktop</b> — notch, dock and theme, with nothing else on the screen.</sub>
+
+<br />
+<br />
+
 <img src="docs/screenshots/control-center.webp" width="560" alt="Control Center" />
 <br />
 <sub><b>Control Center</b> — Wi-Fi, Bluetooth, sound and light in one card you arrange yourself.</sub>
@@ -239,6 +246,20 @@ Read the full design in [docs/fps-boost.md](docs/fps-boost.md).
 <img src="docs/screenshots/dock-menu.webp" width="280" alt="Dock right-click menu" />
 <br />
 <sub><b>Dock menu</b> — pin, add an app, open Settings or toggle FPS Boost.</sub>
+
+<br />
+<br />
+
+<img src="docs/screenshots/season-christmas.webp" alt="The Kiro dock with the Christmas garland and warm lights along the dock edge" />
+<br />
+<sub><b>Christmas</b> — a garland of pine, red baubles and warm fairy lights around the dock and the clock.</sub>
+
+<br />
+<br />
+
+<img src="docs/screenshots/season-night.webp" alt="The Kiro dock at night, the rim lit in cold silver under a moon" />
+<br />
+<sub><b>Night</b> — the rim lit in cold silver under a full moon.</sub>
 
 <br />
 <br />
