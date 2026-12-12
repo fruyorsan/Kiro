@@ -1,6 +1,8 @@
 <div align="center">
 
-https://github.com/user-attachments/assets/326a7438-c71c-4e00-9520-74821749dbf5
+<a href="https://fruyorsan.github.io/Kiro/media/kiro-demo.mp4" target="_blank" rel="noopener"><img src="docs/media/poster.webp" alt="Kiro in 68 seconds — the notch, live panels, seventeen effects, AI in the notch and the dock. Click to watch." width="820" /></a>
+
+<sub><b>▶ Watch the 68-second tour</b> — the notch, live panels, seventeen effects, AI in the notch and the dock.</sub>
 
 <br />
 
