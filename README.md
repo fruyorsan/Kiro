@@ -72,6 +72,7 @@ out of the way the moment a game goes fullscreen.
 | **Made for your setup** | Every monitor, one monitor, or a specific one. English and Turkish. Every option lives in a plain `settings.json`. |
 | **Light on the system** | Audio capture, cursor tracking and thumbnail work pause themselves when nothing needs them. Seasonal particles are compositor-only and stop in games. Memory Saver hands unused RAM back to Windows. |
 | **Notes with pictures** | A small notebook in the dock: name a note, give it a colour, attach up to six pictures and export it as text. Pictures are downscaled so the notebook stays light. |
+| **Focus, without a timer app** | Pomodoro and guided breathing live in the notch: 25/5, 50/10 and 15/3 presets or your own, pause and restart, break alerts, 4-4-4, box and 4-7-8 breathing, and Do Not Disturb switched on for you while a session runs. |
 | **Automatic Performance Mode** | When a fullscreen game or app is in front, Kiro stops capturing previews/icons, slows background polling, disables blur and animation work, stops trimming memory, and hides its always-on-top windows at the OS level so the game keeps direct-to-screen flip. Everything returns on exit. |
 
 <div align="center"><sub>Kiro's core is free and open source. Optional premium themes and pets are sold as one-time purchases; sponsoring or a star keeps the weekly releases coming.</sub></div>
