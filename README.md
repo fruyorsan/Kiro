@@ -33,7 +33,7 @@ level and boosts the game instead of competing with it.
 
 </div>
 
-<img src="docs/screenshots/desktop.webp" alt="The Kiro desktop: the notch at the top, the dock at the bottom and a seasonal theme curling along both edges" />
+<img src="docs/screenshots/season-winter.webp" alt="Kiro's notch, dock and Control Center with the Snow &amp; Ice seasonal effect over a fullscreen game" />
 
 <div align="center"><sub>A seasonal theme on the notch rim and the dock edge — one of seventeen, each with its own rim decoration, falling particles and pet. Go fullscreen and it all steps aside at the OS level, so the game keeps its direct-to-screen flip.</sub></div>
 
