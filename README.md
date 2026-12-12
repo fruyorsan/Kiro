@@ -33,9 +33,9 @@ level and boosts the game instead of competing with it.
 
 </div>
 
-<img src="docs/screenshots/season-winter.webp" alt="Kiro's notch, dock and Control Center with the Snow &amp; Ice seasonal effect over a fullscreen game" />
+<img src="docs/screenshots/season-winter.webp" alt="Kiro over Red Dead Redemption 2: the notch at the top, the Control Center and the dock on top of the game" />
 
-<div align="center"><sub>A seasonal theme on the notch rim and the dock edge — one of seventeen, each with its own rim decoration, falling particles and pet. Go fullscreen and it all steps aside at the OS level, so the game keeps its direct-to-screen flip.</sub></div>
+<div align="center"><sub>The notch, the Control Center and the dock over Red Dead Redemption 2, with the Snow &amp; Ice seasonal effect on the rim. Go fullscreen and it all steps aside at the OS level, so the game keeps its direct-to-screen flip.</sub></div>
 
 ## Why Kiro
 
