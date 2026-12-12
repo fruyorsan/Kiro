@@ -176,7 +176,7 @@ API instead. If the CLI is missing or logged out, the request falls through to
 another provider whose key you have saved, so the panel does not just sit there
 thinking.
 
-<img src="docs/screenshots/ai.webp" width="560" alt="Asking an AI model from the notch" />
+<img src="docs/screenshots/season-christmas-notch.webp" width="484" alt="The notch clock with the Christmas garland, red baubles and warm lights curling along its edge" />
 
 Provider keys stay in your local settings and are only sent to the provider you
 chose. The model is yours to pick, and Kiro remembers the one that worked last —
