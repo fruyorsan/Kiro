@@ -113,11 +113,16 @@ function SettingsApp() {
   useEffect(() => {
     const root = document.getElementById("settings-main-scroll");
     if (!root) return;
+    if (normalizedQuery.length <= 1) {
+      const highlighted = root.querySelectorAll<HTMLElement>(".setting-item.search-highlight");
+      for (const row of highlighted) row.classList.remove("search-highlight");
+      return;
+    }
     const rows = Array.from(root.querySelectorAll<HTMLElement>(".setting-item"));
     let firstMatch: HTMLElement | null = null;
     for (const row of rows) {
       const text = (row.textContent ?? "").toLowerCase();
-      const hit = normalizedQuery.length > 1 && text.includes(normalizedQuery);
+      const hit = text.includes(normalizedQuery);
       row.classList.toggle("search-highlight", hit);
       if (hit && !firstMatch) firstMatch = row;
     }
@@ -143,7 +148,7 @@ function SettingsApp() {
   }, [settings.scale]);
 
   return (
-    <div className="settings-container" style={{ zoom: settings.scale }}>
+    <div className="settings-container" style={settings.scale !== 1 ? { zoom: settings.scale } : undefined}>
       <div className="title-bar" data-tauri-drag-region>
         <div className="title-brand">
           <img className="title-mark" src={kiroLogo} alt="" aria-hidden draggable={false} />

@@ -1042,19 +1042,23 @@ pub fn fps_boost_state() -> BoostState {
 }
 
 #[tauri::command]
-pub fn fps_boost_profiles(app: AppHandle) -> Vec<ProfileInfo> {
-    let mut profiles: Vec<ProfileInfo> = load_profiles(&app)
-        .profiles
-        .into_iter()
-        .map(|p| ProfileInfo {
-            name: file_name(&p.exe),
-            exe: p.exe,
-            applied: p.applied,
-            seen: p.seen,
-        })
-        .collect();
-    profiles.sort_by_key(|entry| std::cmp::Reverse(entry.seen));
-    profiles
+pub async fn fps_boost_profiles(app: AppHandle) -> Result<Vec<ProfileInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut profiles: Vec<ProfileInfo> = load_profiles(&app)
+            .profiles
+            .into_iter()
+            .map(|p| ProfileInfo {
+                name: file_name(&p.exe),
+                exe: p.exe,
+                applied: p.applied,
+                seen: p.seen,
+            })
+            .collect();
+        profiles.sort_by_key(|entry| std::cmp::Reverse(entry.seen));
+        profiles
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// Write the graphics profile for one game. Explicit user action only.
@@ -1130,8 +1134,10 @@ fn gaming_tweaks_active() -> bool {
 }
 
 #[tauri::command]
-pub fn fps_boost_system_tweaks_active() -> bool {
-    gaming_tweaks_active()
+pub async fn fps_boost_system_tweaks_active() -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(gaming_tweaks_active)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Puts every tweak back to the value in the backup. Used both for a normal

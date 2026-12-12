@@ -1,6 +1,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::Duration;
+use tauri::Manager;
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -379,7 +380,10 @@ pub fn start_reclaim_worker(app: tauri::AppHandle) {
                 let busy = BUSY.load(Ordering::Relaxed)
                     || crate::state::MENU_IS_OPEN.load(Ordering::Relaxed)
                     || crate::state::DOCK_IS_DRAGGING.load(Ordering::Relaxed)
-                    || crate::state::OVERLAY_IN_SPLASH.load(Ordering::Relaxed);
+                    || crate::state::OVERLAY_IN_SPLASH.load(Ordering::Relaxed)
+                    || app
+                        .get_webview_window("settings")
+                        .is_some_and(|w| w.is_visible().unwrap_or(false));
 
                 if busy {
                     mark_interaction();

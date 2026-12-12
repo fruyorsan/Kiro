@@ -422,7 +422,7 @@ pub async fn caldav_connect(
         ("kiro-caldav-username", username),
         ("kiro-caldav-enabled", "true".to_string()),
     ] {
-        crate::commands::save_setting(app.clone(), key.to_string(), serde_json::Value::String(value))?;
+        crate::commands::save_setting_sync(app.clone(), key.to_string(), serde_json::Value::String(value))?;
     }
 
     calendar_sync::put_source(
@@ -446,7 +446,7 @@ pub fn caldav_disconnect(app: AppHandle) -> Result<calendar_sync::CalendarState,
         }
     }
     calendar_sync::drop_source(&app, ACCOUNT_KEY);
-    crate::commands::save_setting(
+    crate::commands::save_setting_sync(
         app.clone(),
         "kiro-caldav-enabled".to_string(),
         serde_json::Value::String("false".to_string()),

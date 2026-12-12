@@ -42,9 +42,67 @@ export interface PerimeterHelpers {
 
 const fmt = (n: number) => n.toFixed(1);
 
+// Values substituted into a template always land inside an attribute (a colour,
+// a number, a class or an id). Neutralising quotes and angle brackets keeps a
+// hostile pack value from breaking out and adding attributes or elements, so
+// the markup the engine emits stays as safe as the sanitized templates it is
+// composed from.
+const UNSAFE_VALUE = /["'<>]/g;
+
+/** Escapes only when the value actually contains something to escape. */
+function safeValue(v: string | number): string {
+  const s = typeof v === "string" ? v : String(v);
+  if (s.indexOf('"') < 0 && s.indexOf("'") < 0 && s.indexOf("<") < 0 && s.indexOf(">") < 0) {
+    return s;
+  }
+  return s.replace(UNSAFE_VALUE, "");
+}
+
+/**
+ * A template split once into literals and placeholders.
+ *
+ * The garland is rebuilt from the same handful of templates on every frame of
+ * the open/close spring, so running a regex replace (allocating a match array
+ * and a closure) per element per frame was a large part of the repaint cost.
+ */
+interface CompiledTemplate {
+  lits: string[];
+  keys: string[];
+}
+
+const TEMPLATE_CACHE = new Map<string, CompiledTemplate>();
+const PLACEHOLDER = /\{\{(\w+)\}\}/g;
+
+function compileTemplate(tpl: string): CompiledTemplate {
+  const lits: string[] = [];
+  const keys: string[] = [];
+  let last = 0;
+  PLACEHOLDER.lastIndex = 0;
+  let m = PLACEHOLDER.exec(tpl);
+  while (m) {
+    lits.push(tpl.slice(last, m.index));
+    keys.push(m[1]);
+    last = m.index + m[0].length;
+    m = PLACEHOLDER.exec(tpl);
+  }
+  lits.push(tpl.slice(last));
+  return { lits, keys };
+}
+
 function interpolate(tpl: string | undefined, vars: Record<string, string | number>): string {
   if (!tpl) return "";
-  return tpl.replace(/\{\{(\w+)\}\}/g, (_m, k: string) => (k in vars ? String(vars[k]) : ""));
+  let compiled = TEMPLATE_CACHE.get(tpl);
+  if (compiled === undefined) {
+    compiled = compileTemplate(tpl);
+    TEMPLATE_CACHE.set(tpl, compiled);
+  }
+  const { lits, keys } = compiled;
+  let out = lits[0];
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    out += (key in vars ? safeValue(vars[key]) : "") + lits[i + 1];
+  }
+  return out;
 }
 
 function renderTentacleArms(

@@ -236,6 +236,13 @@ Read the full design in [docs/fps-boost.md](docs/fps-boost.md).
 <br />
 <br />
 
+<img src="docs/screenshots/pomodoro.webp" width="660" alt="Pomodoro focus timer in the notch, with Focus and Breathing tabs, a preset row and a pause button" />
+<br />
+<sub><b>Pomodoro &amp; Breathing</b> — a focus timer in the notch: presets, a pause, a restart, a running clock and optional do-not-disturb while a session runs.</sub>
+
+<br />
+<br />
+
 <img src="docs/screenshots/notes.webp" width="560" alt="Notes" />
 <br />
 <sub><b>Notes</b> — a small notebook with colours, pictures and export.</sub>

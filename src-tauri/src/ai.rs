@@ -1681,7 +1681,7 @@ async fn ask_one(
                             }
                         }
                         if replaced_configured && current != model {
-                            let _ = crate::commands::save_setting(
+                            let _ = crate::commands::save_setting_sync(
                                 app.clone(),
                                 "kiro-ai-model-gemini".into(),
                                 serde_json::Value::String(current.clone()),

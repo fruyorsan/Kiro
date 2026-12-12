@@ -1,6 +1,6 @@
 import { motion, AnimatePresence, useAnimation } from "framer-motion";
 import { useEffect, useState, useCallback, useRef, useMemo, memo } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -28,6 +28,9 @@ import { t as translate, useT, dateLocale } from "./i18n";
 import { NotchShelf, useShelf } from "./components/NotchShelf";
 import { parseCcLayout, parsePanelOrder, resolveCcLayout, type CcKind } from "./panelOrder";
 import { NotchProgressBorder } from "./components/NotchProgressBorder";
+import { WellbeingHubIcon, WellbeingHubPanel, type WellbeingTab } from "./components/FocusPomodoroPanel";
+import { usePomodoro, type PomodoroPhase } from "./hooks/usePomodoro";
+import { PET_PLAY_EVENT } from "./petBehaviour";
 import { SurfaceShape } from "./components/SurfaceShape";
 import { SeasonLayer } from "./components/SeasonLayer";
 import { startLaunchPreview } from "./season";
@@ -53,7 +56,6 @@ import {
   HardDrive,
   ArrowUpDown,
   Timer,
-  Wind,
 } from "lucide-react";
 import { setVisibleInterval, setRegionInterval } from "./hooks/visibleInterval";
 
@@ -727,7 +729,22 @@ function App() {
   const [bluetoothEnabled, setBluetoothEnabled] = useState(true);
   const [settingsLegacyMode, setSettingsLegacyMode] = useState(() => localStorage.getItem("kiro-legacy-mode") === "true");
   const [ccView, setCcView] = useState<'main' | 'wifi' | 'bluetooth' | 'audio'>('main');
-  const [breathOpen, setBreathOpen] = useState(false);
+  const [wellbeingOpen, setWellbeingOpen] = useState(false);
+  const [wellbeingTab, setWellbeingTab] = useState<WellbeingTab>(() => {
+    try {
+      return localStorage.getItem("kiro-wellbeing-tab") === "breath" ? "breath" : "pomodoro";
+    } catch {
+      return "pomodoro";
+    }
+  });
+  const selectWellbeingTab = useCallback((next: WellbeingTab) => {
+    setWellbeingTab(next);
+    try {
+      localStorage.setItem("kiro-wellbeing-tab", next);
+    } catch {
+      /* ignore */
+    }
+  }, []);
   const [breathPreset, setBreathPreset] = useState<BreathPresetKey>(() => {
     const saved = localStorage.getItem("kiro-breath-preset");
     return saved === "box" || saved === "relax" ? saved : "calm";
@@ -885,10 +902,11 @@ function App() {
   // The bottom-right layout is a floating pill, not an edge strip: it stays
   // visible and only gets out of the way for a fullscreen app (or a window
   // actually covering that corner, handled by the smart-mode overlap check).
+  const [pomoAlert, setPomoAlert] = useState<{ finishedPhase: PomodoroPhase; nextMin: number } | null>(null);
   const notchIdleHidden = notchBottomRight
-    ? (notchMode === 'smart' && isOverlapped && interactionState === 'none')
-    : ((notchMode === 'smart' && isOverlapped && interactionState === 'none') ||
-       (notchMode === 'peek' && interactionState === 'none' && !eventPeek));
+    ? (notchMode === 'smart' && isOverlapped && interactionState === 'none' && !pomoAlert)
+    : ((notchMode === 'smart' && isOverlapped && interactionState === 'none' && !pomoAlert) ||
+       (notchMode === 'peek' && interactionState === 'none' && !eventPeek && !pomoAlert));
   // The bottom-right layout is a floating pill: it sits over the corner where
   // fullscreen video players put their controls, so it gets out of the way
   // whenever an app owns the whole screen, whatever the notch mode.
@@ -931,19 +949,22 @@ function App() {
       .catch(() => { });
   }, [isExpanded, isVisible, isHidden, isNotchWindow]);
 
-  const toggleDnd = useCallback(async () => {
-    if (dndBusy) return;
+  const applyDnd = useCallback(async (enabled: boolean) => {
     setDndBusy(true);
-    const next = !dndActive;
     try {
-      const applied = await invoke<boolean>("set_dnd_enabled", { enabled: next });
+      const applied = await invoke<boolean>("set_dnd_enabled", { enabled });
       setDndActive(applied);
     } catch (error) {
       console.error("do not disturb:", error);
     } finally {
       setDndBusy(false);
     }
-  }, [dndActive, dndBusy]);
+  }, []);
+
+  const toggleDnd = useCallback(async () => {
+    if (dndBusy) return;
+    await applyDnd(!dndActive);
+  }, [applyDnd, dndActive, dndBusy]);
 
   const openAiSetup = useCallback((provider: string) => {
     setAiSetup(true);
@@ -1956,16 +1977,18 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    if (ccView !== 'main' && (!isHovered || kiroMode !== 'command-center')) setCcView('main');
-    if (breathOpen && ((!isHovered && !breathPinned) || kiroMode !== 'command-center')) {
-      setBreathOpen(false);
-      setBreathPinned(false);
-    }
-  }, [ccView, breathOpen, breathPinned, isHovered, kiroMode]);
+  const breathActive = wellbeingOpen && wellbeingTab === "breath";
 
   useEffect(() => {
-    if (!breathOpen) {
+    if (ccView !== 'main' && (!isHovered || kiroMode !== 'command-center')) setCcView('main');
+    if (wellbeingOpen && ((!isHovered && !(wellbeingTab === "breath" && breathPinned)) || kiroMode !== 'command-center')) {
+      setWellbeingOpen(false);
+      setBreathPinned(false);
+    }
+  }, [ccView, wellbeingOpen, wellbeingTab, breathPinned, isHovered, kiroMode]);
+
+  useEffect(() => {
+    if (!breathActive) {
       setBreathElapsedMs(0);
       setBreathPaused(false);
       lastBreathPhaseRef.current = null;
@@ -1974,7 +1997,7 @@ function App() {
     if (breathPaused) return;
     const id = window.setInterval(() => setBreathElapsedMs((ms) => ms + 100), 100);
     return () => window.clearInterval(id);
-  }, [breathOpen, breathPaused]);
+  }, [breathActive, breathPaused]);
 
   useEffect(() => {
     try {
@@ -1985,7 +2008,7 @@ function App() {
   }, [breathPreset]);
 
   useEffect(() => {
-    if (!breathOpen || breathPaused || !breathSound) {
+    if (!breathActive || breathPaused || !breathSound) {
       lastBreathPhaseRef.current = null;
       return;
     }
@@ -2006,7 +2029,7 @@ function App() {
       lastBreathPhaseRef.current = activePhase;
       playBreathCue(activePhase);
     }
-  }, [breathOpen, breathPaused, breathSound, breathPreset, breathElapsedMs]);
+  }, [breathActive, breathPaused, breathSound, breathPreset, breathElapsedMs]);
   const caldav = useCaldav();
 
   // Window height is now kept constant to prevent rendering layout lag and sharp corners
@@ -2087,6 +2110,48 @@ function App() {
   );
 
   const stopwatch = useStopwatch();
+
+  const pomo = usePomodoro({
+    dndActive,
+    setDnd: applyDnd,
+    onPhaseComplete: useCallback((finishedPhase: PomodoroPhase, nextDurationSec: number) => {
+      if (settingsTimerSoundEnabled) playTimerChime();
+      setPomoAlert({ finishedPhase, nextMin: Math.max(1, Math.round(nextDurationSec / 60)) });
+      if (notchMode === 'peek') triggerEventPeek(8000);
+      if (localStorage.getItem("kiro-pet-enabled") !== "false") {
+        if (finishedPhase === "focus") {
+          emit("kiro-pet-sleep-now", false).catch(() => {});
+          emit(PET_PLAY_EVENT).catch(() => {});
+        } else {
+          emit("kiro-pet-notify").catch(() => {});
+        }
+      }
+    }, [settingsTimerSoundEnabled, notchMode, triggerEventPeek]),
+  });
+
+  const petSleepingForPomoRef = useRef(false);
+  useEffect(() => {
+    const shouldCalmPet = pomo.running && pomo.phase === "focus" && localStorage.getItem("kiro-pet-enabled") !== "false";
+    if (shouldCalmPet && !petSleepingForPomoRef.current) {
+      petSleepingForPomoRef.current = true;
+      emit("kiro-pet-sleep-now", true).catch(() => {});
+    } else if (!shouldCalmPet && petSleepingForPomoRef.current) {
+      petSleepingForPomoRef.current = false;
+      emit("kiro-pet-sleep-now", false).catch(() => {});
+    }
+  }, [pomo.running, pomo.phase]);
+
+  useEffect(() => {
+    if (!pomoAlert || isHovered) return;
+    const id = window.setTimeout(() => setPomoAlert(null), 7500);
+    return () => window.clearTimeout(id);
+  }, [pomoAlert, isHovered]);
+
+  const pomoProgressRatio = pomo.totalSec > 0
+    ? Math.min(1, Math.max(0, (pomo.totalSec - pomo.remainingSec) / pomo.totalSec))
+    : 0;
+  const pomoProgressPercent = Math.round(pomoProgressRatio * 1000) / 10;
+  const isPomoNotchBadge = pomo.hasStarted && !isCompactTimerVisible && !isTimerFinished;
 
   useEffect(() => {
     if (!settingsTimerEnabled) resetTimer();
@@ -2993,13 +3058,15 @@ function App() {
   const agentNeedsYou = !!agentActivity && isNotchWindow;
   const agentWings = !!agentActivity && isNotchWindow && !isHovered && (kiroMode === 'status' || isMusicMode);
 
-  // The AI and Breathing panels only own the notch while they are actually on screen.
+  // The AI and Pomodoro/Breath hub only own the notch while they are actually on screen.
   const aiVisible = aiOpen && isExpanded && isHovered && !isHidden && kiroMode === 'command-center';
-  const breathVisible = breathOpen && isExpanded && (isHovered || breathPinned) && !isHidden && kiroMode === 'command-center';
+  const wellbeingVisible = wellbeingOpen && isExpanded && (isHovered || (wellbeingTab === "breath" && breathPinned)) && !isHidden && kiroMode === 'command-center';
+  const pomoAlertVisible = !!pomoAlert && isExpanded && !isHidden && !aiVisible && !wellbeingVisible && kiroMode !== 'tour' && kiroMode !== 'whats-new' && kiroMode !== 'shelf' && kiroMode !== 'calendar';
 
   const getDynamicWidth = () => {
     if (aiVisible) return 470;
-    if (breathVisible) return 420;
+    if (wellbeingVisible) return 420;
+    if (pomoAlertVisible) return 396;
     if (kiroMode === 'tour') return 380;
     if (kiroMode === 'whats-new') return 420;
     if (kiroMode === 'agent') return 340;
@@ -3019,6 +3086,7 @@ function App() {
     let w = 140 + dualClockExtra + (agentWings ? (isMusicMode ? 24 : 34) : 0);
     // "17:19:42" needs a little more room than "17:19" in the collapsed pill.
     if (clockSeconds) w += 34;
+    if (isPomoNotchBadge) w += 68;
     if (isMusicMode) {
       if (settingsVisualizerEnabled && isPlaying) w += 30;
       if (settingsAlbumArtEnabled) w += 30;
@@ -3039,7 +3107,10 @@ function App() {
     // reply after a few lines, which read as a truncated conversation. The
     // notch window is 420 px tall, so 320 still fits.
     if (aiVisible) return aiAnswer || aiError ? 320 : 250;
-    if (breathVisible) return 242;
+    if (wellbeingVisible) {
+      return wellbeingTab === "breath" ? 280 : (pomo.preset === "custom" ? 256 : 224);
+    }
+    if (pomoAlertVisible) return 86;
     if (kiroMode === 'tour') return 210;
     if (kiroMode === 'whats-new') return 272;
     if (kiroMode === 'agent') return agentActivity?.ask ? 184 : agentActivity?.detail ? 160 : 130;
@@ -3161,7 +3232,7 @@ function App() {
           if (pointerOnSnowman(e)) return;
           clearTimeout(shelfCollapseTimer.current);
           setIsHovered(true);
-          if (aiOpen || (breathOpen && breathPinned)) return;
+          if (aiOpen || (breathActive && breathPinned) || pomoAlert) return;
           // An update card that has not been dismissed yet owns the first
           // reveal: it is the reason the user is looking at the notch.
           if (whatsNewOpen && kiroMode !== 'whats-new') {
@@ -3198,7 +3269,11 @@ function App() {
           if (e && pointerOnSnowman(e)) return;
           // Keep the notch open while the AI conversation is on screen so the
           // user can type and read without the panel collapsing under them.
-          if (aiOpen || (breathOpen && breathPinned)) return;
+          if (aiOpen || (breathActive && breathPinned)) return;
+          if (pomoAlert) {
+            setIsHovered(false);
+            return;
+          }
           // "Fixed" is a notch that does not hide itself. A stopwatch or timer
           // the user is actually running is part of that promise: it stays on
           // screen when the pointer leaves instead of collapsing mid-count.
@@ -3282,7 +3357,71 @@ function App() {
             >
               {/* Faster Waiting Transition Area */}
               <AnimatePresence mode="wait">
-                {isHovered && isMusicMode && !isCalendarMode ? (
+                {pomoAlertVisible && pomoAlert ? (
+                  <motion.div
+                    key="pomo-alert-view"
+                    className={`pomo-transition-card is-${pomoAlert.finishedPhase}`}
+                    initial={{ opacity: 0, y: -6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.18 }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="pomo-transition-top">
+                      <span className="pomo-transition-badge">
+                        <span className={`pomo-notch-dot pulsing is-${pomoAlert.finishedPhase === "focus" ? "break" : "focus"}`} />
+                        <span>
+                          {pomoAlert.finishedPhase === "focus"
+                            ? t("cc.pomo.alert.focusDone", { min: pomoAlert.nextMin })
+                            : t("cc.pomo.alert.breakDone", { min: pomoAlert.nextMin })}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        className="pomo-transition-dismiss"
+                        onClick={() => setPomoAlert(null)}
+                        aria-label={t("ai.close")}
+                      >
+                        ×
+                      </button>
+                    </div>
+                    <div className="pomo-transition-bottom">
+                      <span className="pomo-transition-tip">
+                        {pomoAlert.finishedPhase === "focus"
+                          ? t("cc.pomo.alert.focusDoneTip")
+                          : t("cc.pomo.alert.breakDoneTip")}
+                      </span>
+                      <div className="pomo-transition-actions">
+                        <button
+                          type="button"
+                          className="pomo-transition-btn"
+                          onClick={() => {
+                            pomo.extendPhase(pomoAlert.finishedPhase, 5);
+                            setPomoAlert(null);
+                          }}
+                        >
+                          {t("cc.pomo.alert.plus5")}
+                        </button>
+                        <button
+                          type="button"
+                          className={`pomo-transition-btn primary is-${pomoAlert.finishedPhase}`}
+                          onClick={() => {
+                            if (pomoAlert.finishedPhase === "focus") {
+                              pomo.skipPhase();
+                            } else if (!pomo.running) {
+                              pomo.startOrPause();
+                            }
+                            setPomoAlert(null);
+                          }}
+                        >
+                          {pomoAlert.finishedPhase === "focus"
+                            ? t("cc.pomo.alert.skipBreak")
+                            : t("cc.pomo.alert.startFocus")}
+                        </button>
+                      </div>
+                    </div>
+                  </motion.div>
+                ) : isHovered && isMusicMode && !isCalendarMode ? (
                   <motion.div
                     key="expanded-music"
                     className="expanded-music-container"
@@ -3596,6 +3735,24 @@ function App() {
                                   )}
                                 </AnimatePresence>
                               </div>
+                              {isPomoNotchBadge && (
+                                <button
+                                  type="button"
+                                  className={`pomo-side-chip is-${pomo.phase}${pomo.running ? '' : ' is-paused'}`}
+                                  data-tooltip={t("cc.wellbeing.tabPomodoro")}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setAiOpen(false);
+                                    setCcView('main');
+                                    selectWellbeingTab("pomodoro");
+                                    setWellbeingOpen(true);
+                                    setKiroMode('command-center');
+                                  }}
+                                >
+                                  <span className={`pomo-notch-dot is-${pomo.phase}${pomo.running ? ' pulsing' : ''}`} />
+                                  <span>{formatTimerTime(pomo.remainingSec)}</span>
+                                </button>
+                              )}
                               {isHovered && !isCompactTimerVisible && !isTimerFinished &&
                                 (notchBottomRight || (!isMusicMode && !isCalendarMode)) && (
                                 <div
@@ -3712,7 +3869,7 @@ function App() {
 
               {/* Command Center Panel */}
               <AnimatePresence>
-                {kiroMode === 'command-center' && (
+                {kiroMode === 'command-center' && !pomoAlertVisible && (
                   <motion.div
                     className="command-center-content-minimal"
                     onClick={e => e.stopPropagation()}
@@ -3983,7 +4140,17 @@ function App() {
                       </div>
                     )}
 
-                    {breathVisible && !aiVisible && (() => {
+                    {wellbeingVisible && !aiVisible && (
+                      <WellbeingHubPanel
+                        tab={wellbeingTab}
+                        onTabChange={selectWellbeingTab}
+                        pomo={pomo}
+                        onClose={() => {
+                          setWellbeingOpen(false);
+                          setBreathPinned(false);
+                        }}
+                        formatTime={formatTimerTime}
+                        breathContent={(() => {
                       const phases = BREATH_PRESETS[breathPreset];
                       const totalMs = phases.reduce((acc, p) => acc + p.secs * 1000, 0);
                       const posMs = breathElapsedMs % totalMs;
@@ -4055,16 +4222,6 @@ function App() {
                                 onClick={() => setBreathSound((v) => !v)}
                               >
                                 {breathSound ? "♪" : "♪̸"}
-                              </button>
-                              <button
-                                type="button"
-                                className="cc-breath-close"
-                                onClick={() => {
-                                  setBreathOpen(false);
-                                  setBreathPinned(false);
-                                }}
-                              >
-                                {t("cc.breathClose")}
                               </button>
                             </div>
                           </div>
@@ -4138,8 +4295,10 @@ function App() {
                         </div>
                       );
                     })()}
+                      />
+                    )}
 
-                    {showConnections && !aiVisible && !breathOpen && (
+                    {showConnections && !aiVisible && !wellbeingVisible && (
                       <ConnectionsView
                         kind={ccView}
                         onBack={() => setCcView('main')}
@@ -4147,7 +4306,7 @@ function App() {
                       />
                     )}
 
-                    <div style={{ display: showConnections || aiVisible || breathOpen ? 'none' : 'contents' }}>
+                    <div style={{ display: showConnections || aiVisible || wellbeingVisible ? 'none' : 'contents' }}>
                     {/* Pills Grid */}
                     <div className="cc-pills-grid" style={ccResolved.tiles.length ? undefined : { display: 'none' }}>
                       {/* Wi-Fi Pill */}
@@ -4227,6 +4386,8 @@ function App() {
                         {...tip(t("ai.open"))}
                         onClick={(e) => {
                           e.stopPropagation();
+                          setWellbeingOpen(false);
+                          setBreathPinned(false);
                           setAiOpen(true);
                           setAiError(null);
                           // Prime DNS + TLS now: the user is about to type, and
@@ -4238,17 +4399,34 @@ function App() {
                         <AiProviderIcon provider={aiProvider} />
                       </button>
                       <button
-                        className={`cc-circular-btn ${breathOpen ? 'active' : ''}`}
-                        {...tip(t("cc.breathTitle"))}
-                        onClick={(e) => { e.stopPropagation(); setBreathOpen((v) => !v); }}
+                        className={`cc-circular-btn ${pomo.hasStarted ? `pomo-btn-active is-${pomo.phase}` : ''} ${wellbeingOpen ? 'active' : ''}`}
+                        {...tip(t("cc.wellbeingTip"))}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setAiOpen(false);
+                          setCcView('main');
+                          setWellbeingOpen((v) => {
+                            if (v) setBreathPinned(false);
+                            return !v;
+                          });
+                        }}
                       >
-                        <Wind size={15} strokeWidth={1.9} />
+                        <WellbeingHubIcon
+                          active={pomo.hasStarted}
+                          running={pomo.running}
+                          phase={pomo.phase}
+                          progress={pomoProgressRatio}
+                        />
                       </button>
                       <button
                         className={`cc-circular-btn ${dndActive ? 'active' : ''}`}
                         style={ccStyle("buttons", "dnd")}
                         {...tip(t("cc.dnd"))}
-                        onClick={(e) => { e.stopPropagation(); void toggleDnd(); }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          pomo.notifyManualDndToggle();
+                          void toggleDnd();
+                        }}
                       >
                         <MoonIcon />
                       </button>
@@ -4497,6 +4675,19 @@ function App() {
             paused={!isTimerRunning}
             finished={isTimerFinished}
             title={`${formatTimerTime(timerSeconds)} (${Math.round(timerProgressRatio * 100)}%)`}
+          />
+        )}
+
+        {!showTimerProgressBar && settingsTimerProgressEnabled && pomo.hasStarted && (
+          <NotchProgressBorder
+            progress={pomoProgressPercent}
+            topRadius={isImpacted && !notchBottomRight ? 0 : 18}
+            flare={notchBottomRight ? 0 : (isImpacted ? 13 : 0)}
+            bottomRadius={isCalendarMode ? 28 : 18}
+            paused={!pomo.running}
+            finished={false}
+            variant={pomo.phase === 'focus' ? 'pomo-focus' : 'pomo-break'}
+            title={`${pomo.phase === 'focus' ? t("cc.pomo.phaseFocus") : t("cc.pomo.phaseBreak")} · ${formatTimerTime(pomo.remainingSec)}`}
           />
         )}
 

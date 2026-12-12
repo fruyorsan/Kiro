@@ -164,7 +164,7 @@ pub fn set_mode_for_label(app: &AppHandle, kind: WindowKind, label: &str, mode: 
         .unwrap_or_default();
     map.insert(monitor_id, mode.to_string());
     let json = serde_json::to_string(&map).map_err(|e| e.to_string())?;
-    crate::commands::save_setting(app.clone(), map_key.to_string(), serde_json::Value::String(json))
+    crate::commands::save_setting_sync(app.clone(), map_key.to_string(), serde_json::Value::String(json))
 }
 
 pub fn list_monitors(app: &AppHandle) -> Vec<MonitorInfo> {

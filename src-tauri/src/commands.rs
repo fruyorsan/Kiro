@@ -4288,8 +4288,7 @@ fn write_settings_atomic(path: &std::path::Path, content: &str) -> std::io::Resu
     }
 }
 
-#[tauri::command]
-pub fn save_setting(app: AppHandle, key: String, value: serde_json::Value) -> Result<(), String> {
+pub fn save_setting_sync(app: AppHandle, key: String, value: serde_json::Value) -> Result<(), String> {
     let path = app.path().app_config_dir().map_err(|e| e.to_string())?.join("settings.json");
     if let Some(parent) = path.parent() { let _ = std::fs::create_dir_all(parent); }
     // Hold the lock for the whole read-modify-write so concurrent saves queue up
@@ -4344,6 +4343,13 @@ pub fn save_setting(app: AppHandle, key: String, value: serde_json::Value) -> Re
 }
 
 #[tauri::command]
+pub async fn save_setting(app: AppHandle, key: String, value: serde_json::Value) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || save_setting_sync(app, key, value))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub fn get_monitors(app: AppHandle) -> Vec<crate::types::MonitorInfo> {
     crate::monitors::list_monitors(&app)
 }
@@ -4370,18 +4376,22 @@ pub fn set_notch_mode_for_window(window: tauri::WebviewWindow, app: AppHandle, m
 
 
 #[tauri::command]
-pub fn load_settings(app: AppHandle) -> Result<HashMap<String, serde_json::Value>, String> {
+pub async fn load_settings(app: AppHandle) -> Result<HashMap<String, serde_json::Value>, String> {
     if let Some(cache) = crate::state::SETTINGS_CACHE.get() {
         if let Ok(map) = cache.lock() {
             return Ok(map.clone());
         }
     }
-    let path = match app.path().app_config_dir() {
-        Ok(p) => p.join("settings.json"),
-        Err(_) => return Ok(HashMap::new()),
-    };
-    if let Some(settings) = crate::utils::read_settings_map(&path) { return Ok(settings); }
-    Ok(HashMap::new())
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = match app.path().app_config_dir() {
+            Ok(p) => p.join("settings.json"),
+            Err(_) => return Ok(HashMap::new()),
+        };
+        if let Some(settings) = crate::utils::read_settings_map(&path) { return Ok(settings); }
+        Ok(HashMap::new())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -4760,7 +4770,7 @@ pub async fn set_battery_saver(app: tauri::AppHandle, enabled: bool) -> Result<b
         if enabled {
             if let Some(current) = active_overlay_guid() {
                 if current != OVERLAY_BEST_EFFICIENCY && current != OVERLAY_BALANCED {
-                    let _ = save_setting(app.clone(), PREV.into(), serde_json::json!(current));
+                    let _ = save_setting_sync(app.clone(), PREV.into(), serde_json::json!(current));
                 }
             }
             run_powercfg(&["/overlaysetactive", OVERLAY_BEST_EFFICIENCY]);

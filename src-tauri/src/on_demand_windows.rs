@@ -129,14 +129,20 @@ fn build(app: &AppHandle, spec: &Spec) -> Option<WebviewWindow> {
 
     let win = window.clone();
     window.on_window_event(move |event| {
-        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-            api.prevent_close();
-            let _ = win.hide();
-            if win.label() != SETTINGS {
-                set_memory_level(&win, true);
-                set_suspended(&win, true);
-                crate::memory_saver::trim_soon();
+        match event {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
+                api.prevent_close();
+                let _ = win.hide();
+                if win.label() != SETTINGS {
+                    set_memory_level(&win, true);
+                    set_suspended(&win, true);
+                    crate::memory_saver::trim_soon();
+                }
             }
+            tauri::WindowEvent::Focused(true) => {
+                crate::memory_saver::mark_interaction();
+            }
+            _ => {}
         }
     });
 

@@ -1942,6 +1942,7 @@ static MH_LAST_LEFT_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
 static MH_LAST_RIGHT_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
 static MH_DOCK_EXPIRY_MS: AtomicI64 = AtomicI64::new(0);
 static MH_TOPBAR_EXPIRY_MS: AtomicI64 = AtomicI64::new(0);
+static MH_TOPBAR_OPEN_GRACE_MS: AtomicI64 = AtomicI64::new(0);
 static MH_LEFT_EXPIRY_MS: AtomicI64 = AtomicI64::new(0);
 static MH_LEFT_ENTER_MS: AtomicI64 = AtomicI64::new(0);
 static MH_RIGHT_ENTER_MS: AtomicI64 = AtomicI64::new(0);
@@ -3067,9 +3068,7 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                     // interactive too. Without this a click on a visibly open dock
                     // could fall through while the rect was still the old, smaller
                     // one - "I click the dock and nothing happens".
-                    if (is_hovered || now < MH_DOCK_EXPIRY_MS.load(Ordering::Relaxed))
-                        && !dock_fg_fs && !shell_focused
-                    {
+                    if is_hovered && !dock_fg_fs && !shell_focused {
                         if let (Some((span_left, span_right)), Some((win_pos, win_size))) = (dock_span, dock_rect_val) {
                             let bottom = win_pos.y + win_size.height as i32;
                             let band = (140.0 * scale) as i32;
@@ -3077,6 +3076,12 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                                 is_click_interactive = true;
                             }
                         }
+                    }
+
+                    // Once the cursor leaves the dock, its menu, and the bottom edge,
+                    // drop the expiry immediately so underlying windows don't wait 500ms.
+                    if !is_hovered && !is_click_interactive && !MENU_IS_OPEN.load(Ordering::Relaxed) {
+                        MH_DOCK_EXPIRY_MS.store(0, Ordering::Relaxed);
                     }
 
                     let final_dock_hover = is_hovered || now < MH_DOCK_EXPIRY_MS.load(Ordering::Relaxed);
@@ -3140,6 +3145,9 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
 
                         if notch_fs {
                             MH_TOPBAR_EXPIRY_MS.store(0, Ordering::Relaxed);
+                        }
+                        if at_top_edge {
+                            MH_TOPBAR_OPEN_GRACE_MS.store(now + 450, Ordering::Relaxed);
                         }
                         if at_top_edge || in_notch_hover {
                             is_notch_hovered = true;
@@ -3212,25 +3220,32 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                                         }
                                     }
 
-                                    // While the notch is hovered (or inside the grace
-                                    // window after the edge trigger) the whole window is
-                                    // the notch. The panel grows over a few frames and the
-                                    // reported rect lags it; requiring the cursor to be
-                                    // inside the old rect made the window click-through
-                                    // right when the panel appeared, so the hover never
-                                    // reached the page: the notch opened, paused, and slid
-                                    // away again. The grace is bounded and the hover flag
-                                    // clears as soon as the pointer leaves the panel.
-                                    if hover_active && !notch_fs
-                                        && cursor.x >= win_pos.x
-                                        && cursor.x <= win_pos.x + win_size.width as i32
-                                        && cursor.y >= win_pos.y
-                                        && cursor.y <= win_pos.y + win_size.height as i32
-                                    {
-                                        is_click_interactive = true;
+                                    // While the notch is actively hovered (or during its brief 450ms
+                                    // edge-open grace), claim a bounded expansion margin around the
+                                    // notch rect so a growing panel isn't clicked through before
+                                    // `update_notch_rect` arrives — never the full 1920px window!
+                                    let open_grace = now < MH_TOPBAR_OPEN_GRACE_MS.load(Ordering::Relaxed);
+                                    if (in_notch_hover || open_grace) && !notch_fs {
+                                        let expand_x = (160.0 * scale) as i32;
+                                        let expand_y = (80.0 * scale) as i32;
+                                        let ex_left = (rx - expand_x).max(win_pos.x);
+                                        let ex_right = (rx + rw + expand_x).min(win_pos.x + win_size.width as i32);
+                                        let ex_top = (ry_top - expand_y).max(win_pos.y);
+                                        let ex_bottom = (ry_bottom + expand_y).min(win_pos.y + win_size.height as i32);
+                                        if cursor.x >= ex_left && cursor.x <= ex_right && cursor.y >= ex_top && cursor.y <= ex_bottom {
+                                            is_click_interactive = true;
+                                        }
                                     }
                                 }
                             }
+                        }
+
+                        // Once the pointer leaves the notch box and is not at the trigger edge,
+                        // drop the hover expiry immediately so the 1920x420 window goes
+                        // click-through on the very first frame instead of swallowing clicks.
+                        if !is_notch_hovered && !is_click_interactive {
+                            MH_TOPBAR_EXPIRY_MS.store(0, Ordering::Relaxed);
+                            MH_TOPBAR_OPEN_GRACE_MS.store(0, Ordering::Relaxed);
                         }
 
                         let final_notch_hover = is_notch_hovered || now < MH_TOPBAR_EXPIRY_MS.load(Ordering::Relaxed);
@@ -3385,15 +3400,21 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                     let nh = (196.0 * sc) as i32;
                     let ny = mon_y + (mon_h / 2) - (nh / 2);
 
-                    let over_left = in_mixer || {
+                    let vol_vis = MH_LAST_LEFT_EDGE_HOVER.load(Ordering::Relaxed) != 0;
+                    let bright_vis = MH_LAST_RIGHT_EDGE_HOVER.load(Ordering::Relaxed) != 0;
+                    let left_card_visible = (!volume_right && vol_vis) || (!brightness_right && bright_vis);
+                    let right_card_visible = (volume_right && vol_vis) || (brightness_right && bright_vis);
+                    let splash_active = crate::state::OVERLAY_IN_SPLASH.load(Ordering::Relaxed);
+
+                    let over_left = splash_active || in_mixer || (left_card_visible && {
                         let nx = mon_x;
                         cursor.x >= nx && cursor.x <= nx + nw && cursor.y >= ny && cursor.y <= ny + nh
-                    };
+                    });
 
-                    let over_right = {
+                    let over_right = splash_active || (right_card_visible && {
                         let nx = mon_x + mon_w - nw;
                         cursor.x >= nx && cursor.x <= nx + nw && cursor.y >= ny && cursor.y <= ny + nh
-                    };
+                    });
 
                     let should_ignore = !(over_left || over_right);
                     let prev = MH_LAST_OV_IGNORE.load(Ordering::Relaxed);
@@ -3511,7 +3532,7 @@ fn hit_test_extra_dock_windows(app_handle: &AppHandle, cursor: windows::Win32::F
         // pill is pinned to the bottom of its window, so claim the bottom strip
         // of the window within the pill's span.
         let expiry = crate::state::get_i64(crate::state::dock_extra_expiry_ms(), &label, 0);
-        if (is_hovered || now < expiry) && !fg_fs {
+        if is_hovered && !fg_fs {
             if let (Some((span_left, span_right)), Some((win_pos, win_size))) = (dock_span, dock_rect_val) {
                 let bottom = win_pos.y + win_size.height as i32;
                 let band = (140.0 * scale) as i32;
@@ -3519,6 +3540,9 @@ fn hit_test_extra_dock_windows(app_handle: &AppHandle, cursor: windows::Win32::F
                     is_click_interactive = true;
                 }
             }
+        }
+        if !is_hovered && !is_click_interactive && !MENU_IS_OPEN.load(Ordering::Relaxed) {
+            crate::state::set_i64(crate::state::dock_extra_expiry_ms(), &label, 0);
         }
 
         let final_dock_hover = is_hovered || now < expiry;
@@ -3592,6 +3616,9 @@ fn hit_test_extra_notch_windows(app_handle: &AppHandle, cursor: windows::Win32::
         if notch_fs {
             crate::state::set_i64(crate::state::notch_extra_expiry_ms(), &label, 0);
         }
+        if at_top_edge {
+            crate::state::set_i64(crate::state::notch_extra_open_grace_ms(), &label, now + 450);
+        }
         if at_top_edge || in_notch_hover {
             is_notch_hovered = true;
             // Same 1.5 s reveal grace as the primary notch.
@@ -3636,19 +3663,24 @@ fn hit_test_extra_notch_windows(app_handle: &AppHandle, cursor: windows::Win32::
                     }
                 }
 
-                // Same full-window claim as the primary notch: while the panel is
-                // hovered or inside the reveal grace, the rect may still be the
-                // collapsed one and the window would be click-through right when
-                // the open panel appears.
-                if hover_active && !notch_fs
-                    && cursor.x >= win_pos.x
-                    && cursor.x <= win_pos.x + win_size.width as i32
-                    && cursor.y >= win_pos.y
-                    && cursor.y <= win_pos.y + win_size.height as i32
-                {
-                    is_click_interactive = true;
+                let open_grace = now < crate::state::get_i64(crate::state::notch_extra_open_grace_ms(), &label, 0);
+                if (in_notch_hover || open_grace) && !notch_fs {
+                    let expand_x = (160.0 * scale) as i32;
+                    let expand_y = (80.0 * scale) as i32;
+                    let ex_left = (rx - expand_x).max(win_pos.x);
+                    let ex_right = (rx + rw + expand_x).min(win_pos.x + win_size.width as i32);
+                    let ex_top = (ry_top - expand_y).max(win_pos.y);
+                    let ex_bottom = (ry_bottom + expand_y).min(win_pos.y + win_size.height as i32);
+                    if cursor.x >= ex_left && cursor.x <= ex_right && cursor.y >= ex_top && cursor.y <= ex_bottom {
+                        is_click_interactive = true;
+                    }
                 }
             }
+        }
+
+        if !is_notch_hovered && !is_click_interactive {
+            crate::state::set_i64(crate::state::notch_extra_expiry_ms(), &label, 0);
+            crate::state::set_i64(crate::state::notch_extra_open_grace_ms(), &label, 0);
         }
 
         let expiry = crate::state::get_i64(crate::state::notch_extra_expiry_ms(), &label, 0);

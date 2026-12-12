@@ -17,7 +17,6 @@ import {
 } from "./clumpSim";
 import { DEV_UNLOCK, entitlementHasTheme, useEntitlements } from "../store/entitlements";
 import { isPremiumTheme } from "../store/catalog";
-import { sanitizeSvgMarkup } from "../packs/sanitize";
 import {
   addHappiness,
   broadcastPetState,
@@ -280,6 +279,39 @@ const PILE_SPREAD = 44;
 const PILE_HEIGHT = 9.5;
 const DRIFT_BIN_PX = 2;
 const PERIM_PAD = 18;
+
+/**
+ * How far the box has to move before the garland is rebuilt.
+ *
+ * The garland is generated from the box size, so the opening spring used to
+ * rebuild all ~1500 nodes (220 KB of markup) *and* resize the SVG's viewBox on
+ * every single frame — including the long decelerating tail, where the box
+ * creeps along by a fraction of a pixel and that work costs more than the
+ * motion it describes. Below this threshold the markup on screen is kept as is;
+ * the vine still hugs the border because it is drawn PERIM_PAD outside it and
+ * the error never exceeds this value. The settle pass repaints the exact box
+ * afterwards, so nothing stale survives the end of the animation.
+ */
+const PERIM_STEP = 1.5;
+
+/**
+ * Sampling rate of the garland's ambient loops.
+ *
+ * A pack's twinkles and sways are 4–8 second drifts on ornaments a few pixels
+ * across. Handing them to the compositor means the whole ornament SVG — well
+ * over a thousand nodes — is invalidated on every display frame, which measured
+ * at more than half a core while the notch was open. Stepping them by hand at
+ * this rate paints them a dozen times a second instead of a hundred and twenty;
+ * at these speeds nothing about the motion changes to the eye.
+ */
+const AMBIENT_STEP_MS = 1000 / 12;
+
+/**
+ * How long the box has to be still before the ambient animations are taken over.
+ * Capturing them means walking the whole ornament tree, which must not happen
+ * while the open/close spring is rebuilding that tree every frame.
+ */
+const AMBIENT_SETTLE_MS = 180;
 
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -1878,6 +1910,25 @@ export function SeasonLayer({
     pileDirty: boolean;
     lastPerimPaintAt: number;
     lastPerimKey: string;
+    lastFrostKey: string;
+    /** Box the markup currently on screen was generated for. */
+    lastPaintW: number;
+    lastPaintH: number;
+    /** Theme/shape inputs of that markup, without the box size. */
+    lastPerimShape: string;
+    /** Last box the ResizeObserver reported, as a float. */
+    liveW: number;
+    liveH: number;
+    /** Generation of the garland markup, bumped on every rebuild. */
+    perimGen: number;
+    /** When the garland markup was last replaced (`performance.now()`). */
+    perimPaintAt: number;
+    /** Garland ambient animations currently being stepped by hand. */
+    ornaments: Animation[];
+    /** `perimGen` the captured `ornaments` belong to. */
+    ornGen: number;
+    /** Time of the last ambient step, in ms. */
+    ornAt: number;
     layerRect: DOMRect | null;
     wakeRaf: (() => void) | null;
     w: number;
@@ -2028,6 +2079,17 @@ export function SeasonLayer({
     pileDirty: true,
     lastPerimPaintAt: 0,
     lastPerimKey: "",
+    lastFrostKey: "",
+    lastPaintW: -1,
+    lastPaintH: -1,
+    lastPerimShape: "",
+    liveW: 0,
+    liveH: 0,
+    perimGen: 0,
+    perimPaintAt: 0,
+    ornaments: [] as Animation[],
+    ornGen: -1,
+    ornAt: 0,
     layerRect: null as DOMRect | null,
     wakeRaf: null as (() => void) | null,
     w: 0,
@@ -2115,7 +2177,7 @@ export function SeasonLayer({
   // Repaint the ornaments for a box measured right now, synchronously, without
   // waiting for React. Used on every ResizeObserver tick so the perimeter/snow
   // stays pixel-locked to Framer Motion springs during open/close animations.
-  const paintLive = (w: number, h: number, hostCorners?: CornerRadii) => {
+  const paintLive = (w: number, h: number, hostCorners?: CornerRadii, force = false) => {
     const sim = simRef.current;
     sim.w = w;
     sim.h = h;
@@ -2127,6 +2189,43 @@ export function SeasonLayer({
     sim.pileDirty = true;
 
     const perimSvg = perimeterSvgRef.current;
+    // Everything except the box size: a theme/pack/edge/radius/dock change must
+    // always repaint, however little the box itself moved. Corner radii are
+    // quantised to 2 px so the sub-pixel drift of a spring does not count.
+    const perimShape = `${season}|${edge}|${openBottom ? 1 : 0}|${packVer}|${revision}|${Math.round(sim.corners.tl / 2)},${Math.round(sim.corners.tr / 2)},${Math.round(sim.corners.br / 2)},${Math.round(sim.corners.bl / 2)}`;
+    const perimMoved =
+      Math.abs(w - sim.lastPaintW) >= PERIM_STEP || Math.abs(h - sim.lastPaintH) >= PERIM_STEP;
+    // Nothing to do this frame: the garland on screen was generated for a box
+    // within PERIM_STEP of this one. Touching the SVG at all — even just moving
+    // its viewBox — re-lays out all ~1500 nodes, which in the decelerating tail
+    // cost more than the motion it described.
+    if (
+      !!season &&
+      !isSnowSurface(season) &&
+      perimSvg &&
+      w > 0 &&
+      h > 0 &&
+      sim.lastPaintW > 0 &&
+      sim.lastPaintH > 0 &&
+      !perimMoved &&
+      perimShape === sim.lastPerimShape
+    ) {
+      if (force) {
+        // Settle pass after the spring ends: align the SVG box to the exact
+        // final dimensions without replacing innerHTML, which would restart all
+        // CSS animations and reset lantern angles ("tık" snap after close).
+        perimSvg.style.opacity = "1";
+        perimSvg.setAttribute("preserveAspectRatio", "none");
+        perimSvg.setAttribute(
+          "viewBox",
+          `${-PERIM_PAD} ${-PERIM_PAD} ${sim.lastPaintW + PERIM_PAD * 2} ${sim.lastPaintH + PERIM_PAD * 2}`
+        );
+        perimSvg.style.width = `${w + PERIM_PAD * 2}px`;
+        perimSvg.style.height = `${h + PERIM_PAD * 2}px`;
+      }
+      return;
+    }
+
     if (perimSvg) {
       perimSvg.style.opacity = w > 0 && h > 0 ? "1" : "0";
       if (w > 0 && h > 0) {
@@ -2156,7 +2255,11 @@ export function SeasonLayer({
         sim.dirtyDrift = false;
       }
       if (frostSpreadEnabled) {
-        drawFrostSpread(frostCanvasRef.current, w, h, sim.corners, sim.ridgeEdge, openBottom);
+        const frostKey = `${Math.round(w)}|${Math.round(h)}|${sim.corners.tl},${sim.corners.tr},${sim.corners.br},${sim.corners.bl}|${sim.ridgeEdge}|${openBottom ? 1 : 0}`;
+        if (frostKey !== sim.lastFrostKey) {
+          sim.lastFrostKey = frostKey;
+          drawFrostSpread(frostCanvasRef.current, w, h, sim.corners, sim.ridgeEdge, openBottom);
+        }
       }
       if (sim.ridgeEdge === "bottom" && sim.settledH > 0) {
         const dy = (h - sim.settledH).toFixed(1);
@@ -2171,16 +2274,26 @@ export function SeasonLayer({
         return;
       }
       sim.lastPerimKey = perimKey;
-      perimeterGroupRef.current.innerHTML = sanitizeSvgMarkup(
-        buildPerimeterMarkup(
-          season,
-          w,
-          h,
-          sim.corners,
-          { closed: false, edge, openBottom },
-          uid
-        )
+      // A new generation of animated ornaments was just installed; the ambient
+      // stepper re-captures them once the box has stopped moving.
+      sim.perimGen++;
+      sim.perimPaintAt = performance.now();
+      // The engine only ever composes numbers into templates that packStore has
+      // already sanitized on load, so re-parsing the result through DOMParser on
+      // every frame is redundant — and it was the most expensive step of the
+      // repaint while the notch springs open.
+      perimeterGroupRef.current.innerHTML = buildPerimeterMarkup(
+        season,
+        w,
+        h,
+        sim.corners,
+        { closed: false, edge, openBottom },
+        uid
       );
+      perimSvg?.removeAttribute("preserveAspectRatio");
+      sim.lastPaintW = w;
+      sim.lastPaintH = h;
+      sim.lastPerimShape = perimShape;
       const lanSel = getLoadedPack(season)?.behavior?.lanternSelector;
       if (lanSel) {
         const nodes = Array.from(perimeterGroupRef.current.querySelectorAll<SVGGElement>(lanSel));
@@ -2207,6 +2320,12 @@ export function SeasonLayer({
   // (keeping perimeter/snow frame-synced with Dock & Notch springs without tearing down on pause).
   useLayoutEffect(() => {
     simRef.current.lastPerimKey = "";
+    simRef.current.lastFrostKey = "";
+    simRef.current.lastPerimShape = "";
+    simRef.current.lastPaintW = -1;
+    simRef.current.lastPaintH = -1;
+    simRef.current.liveW = 0;
+    simRef.current.liveH = 0;
     const el = layerRef.current;
     if (!el) return;
     let settleTimer: number | undefined;
@@ -2218,14 +2337,23 @@ export function SeasonLayer({
 
     const commitGeom = (measuredW?: number, measuredH?: number) => {
       settleTimer = undefined;
+      const sim = simRef.current;
       const w = Math.round(measuredW ?? el.clientWidth);
       const h = Math.round(measuredH ?? el.clientHeight);
-      simRef.current.layerRect = el.getBoundingClientRect();
+      sim.layerRect = el.getBoundingClientRect();
       if (w <= 0 || h <= 0) return;
       lastCommittedW = w;
       const hostCorners = readHostCorners(el);
       const isOpen = openBottom || h > 60;
-      paintLive(measuredW ?? w, measuredH ?? h, hostCorners);
+      // Forced, and at the last box the ResizeObserver reported: the spring is
+      // over, so this repaint must land on the exact box the animation ended on
+      // even though it is within PERIM_STEP of the last one.
+      paintLive(
+        measuredW ?? (sim.liveW > 0 ? sim.liveW : w),
+        measuredH ?? (sim.liveH > 0 ? sim.liveH : h),
+        hostCorners,
+        true
+      );
       simRef.current.wakeRaf?.();
       setGeom((prev) => {
         const sameSize = prev.w === w && prev.h === h;
@@ -2245,6 +2373,8 @@ export function SeasonLayer({
       const liveH = box ? box.blockSize : el.clientHeight;
       if (liveW <= 0 || liveH <= 0) return;
       simRef.current.layerRect = el.getBoundingClientRect();
+      simRef.current.liveW = liveW;
+      simRef.current.liveH = liveH;
       if (lastCommittedW === 0) {
         commitGeom(liveW, liveH);
         return;
@@ -2322,7 +2452,11 @@ export function SeasonLayer({
     if (!season || geom.w <= 0) return;
 
     if (isSnowSurface(season) && frostSpreadEnabled) {
-      drawFrostSpread(frostCanvasRef.current, geom.w, geom.h, corners, ridgeEdge, openBottom);
+      const frostKey = `${Math.round(geom.w)}|${Math.round(geom.h)}|${corners.tl},${corners.tr},${corners.br},${corners.bl}|${ridgeEdge}|${openBottom ? 1 : 0}`;
+      if (frostKey !== sim.lastFrostKey) {
+        sim.lastFrostKey = frostKey;
+        drawFrostSpread(frostCanvasRef.current, geom.w, geom.h, corners, ridgeEdge, openBottom);
+      }
     }
 
     syncSnowBinsForWidth(sim, geom.w, season, pile ?? 14);
@@ -2811,10 +2945,51 @@ export function SeasonLayer({
           rafId = 0;
         }
       } else {
+        // Time did not advance for the paused animations while hidden.
+        simRef.current.ornAt = 0;
         wakeRaf();
       }
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
+
+    /**
+     * Advances the garland's ambient CSS animations at AMBIENT_STEP_MS instead of
+     * letting them invalidate the ornament SVG on every display frame. The pet is
+     * a sibling element, not part of this SVG, so it keeps the compositor clock.
+     */
+    const stepAmbient = (now: number) => {
+      const sim = simRef.current;
+      const svg = perimeterSvgRef.current;
+      if (!svg) return;
+      if (sim.ornGen !== sim.perimGen) {
+        // While the open/close spring is running the markup is replaced every
+        // frame or two. Capturing the brand new animations there means walking
+        // all ~1500 nodes per frame for loops nobody can see yet, so wait until
+        // the box has been still for a moment.
+        if (now - sim.perimPaintAt < AMBIENT_SETTLE_MS) return;
+        const found = svg.getAnimations({ subtree: true });
+        sim.ornaments = found;
+        sim.ornGen = sim.perimGen;
+        sim.ornAt = 0;
+        for (const a of found) a.pause();
+        return;
+      }
+      if (sim.ornAt === 0) {
+        sim.ornAt = now;
+        return;
+      }
+      const dt = now - sim.ornAt;
+      if (dt < AMBIENT_STEP_MS) return;
+      sim.ornAt = now;
+      // A stale list means the markup was replaced under us; keep the objects and
+      // let the gen check above re-capture on the next rebuild.
+      for (let i = 0; i < sim.ornaments.length; i++) {
+        const a = sim.ornaments[i];
+        if (a.playState !== "paused") continue;
+        const t = a.currentTime;
+        if (typeof t === "number") a.currentTime = t + dt;
+      }
+    };
 
     const step = (now: number) => {
       rafId = 0;
@@ -2827,6 +3002,8 @@ export function SeasonLayer({
       if (sim.w <= 0 || sim.h <= 0) {
         return;
       }
+
+      if (!isSnowSurface(sim.season)) stepAmbient(now);
 
       const seasonPack = getLoadedPack(sim.season);
       const seasonBeh = seasonPack?.behavior;

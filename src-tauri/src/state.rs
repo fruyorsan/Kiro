@@ -63,6 +63,7 @@ label_map!(dock_extra_last_edge_hover, i32);
 label_map!(notch_extra_last_edge_hover, i32);
 label_map!(dock_extra_expiry_ms, i64);
 label_map!(notch_extra_expiry_ms, i64);
+label_map!(notch_extra_open_grace_ms, i64);
 
 #[cfg(kiro_windows)]
 pub fn get_flag(map: &'static Mutex<HashMap<String, bool>>, label: &str) -> bool {
@@ -132,6 +133,7 @@ pub fn clear_window_state(label: &str) {
     if let Ok(mut m) = notch_extra_last_edge_hover().lock() { m.remove(label); }
     if let Ok(mut m) = dock_extra_expiry_ms().lock() { m.remove(label); }
     if let Ok(mut m) = notch_extra_expiry_ms().lock() { m.remove(label); }
+    if let Ok(mut m) = notch_extra_open_grace_ms().lock() { m.remove(label); }
 }
 
 pub fn dock_label_for_monitor(monitor_id: &str) -> String {
