@@ -27,6 +27,12 @@ level and boosts the game instead of competing with it.
 [![Sponsor](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/fruyorsan)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/fruyorsan)
 
+<br />
+
+[![Instagram](https://img.shields.io/badge/Instagram-kirotaskbar-E4405F?style=for-the-badge&logo=instagram&logoColor=white)](https://www.instagram.com/kirotaskbar/)
+[![TikTok](https://img.shields.io/badge/TikTok-@kirotaskbar-000000?style=for-the-badge&logo=tiktok&logoColor=white)](https://www.tiktok.com/@kirotaskbar)
+[![YouTube](https://img.shields.io/badge/YouTube-@Fruyorsans-FF0000?style=for-the-badge&logo=youtube&logoColor=white)](https://www.youtube.com/@Fruyorsans)
+
 <a href="https://fruyorsan.github.io/Kiro/" target="_blank" rel="noopener"><strong>Download</strong></a> &nbsp;·&nbsp; [Features](#features) &nbsp;·&nbsp; [Themes](#themes-and-seasons) &nbsp;·&nbsp; [AI](#ai-in-the-notch) &nbsp;·&nbsp; [FPS Boost](#fps-boost) &nbsp;·&nbsp; [Screenshots](#screenshots) &nbsp;·&nbsp; [Install](#install) &nbsp;·&nbsp; [Settings](SETTINGS.md) &nbsp;·&nbsp; [Press](PRESS.md) &nbsp;·&nbsp; [Support](#support) &nbsp;·&nbsp; [Report a bug](https://github.com/fruyorsan/Kiro/issues/new/choose)
 
 <br />
@@ -495,6 +501,17 @@ feature ships to everyone, sponsored or not.
 
 If you would rather help without money, a star, a bug report and a screenshot of
 your setup help just as much.
+
+## Contact
+
+There is no support inbox, so pick whichever fits:
+
+| Where | For |
+| --- | --- |
+| [Issues](https://github.com/fruyorsan/Kiro/issues) | bugs, build problems, feature requests |
+| [Instagram](https://www.instagram.com/kirotaskbar/) | quick questions, screenshots of your setup |
+| [TikTok](https://www.tiktok.com/@kirotaskbar) | short clips and replies |
+| [YouTube](https://www.youtube.com/@Fruyorsans) | longer demos and walkthroughs |
 
 ## Forks
 
