@@ -285,7 +285,7 @@ Read the full design in [docs/fps-boost.md](docs/fps-boost.md).
 <br />
 <br />
 
-<img src="docs/screenshots/season-rdr.webp" alt="The Kiro dock with the RDR Frontier seasonal effect over a running game" />
+<img src="docs/screenshots/season-rdr.webp" alt="The Kiro dock with the RDR Frontier seasonal effect" />
 <br />
 <sub><b>RDR Frontier</b> — tumbleweeds and desert dust rolling along the dock edge.</sub>
 

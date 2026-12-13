@@ -166,6 +166,17 @@ fn hide_new(app: &AppHandle, game_monitor: Option<(i32, i32)>) {
     }
 }
 
+/// Show the windows the boost hid, right now, and reset its timers.
+///
+/// Called when the user explicitly asked for the desktop (Win+D / Minimize
+/// All): whatever was fullscreen is gone, so the UI has to come back without
+/// waiting for the release hold. A dock that stays hidden until the next
+/// click is indistinguishable from a broken dock.
+pub fn release_now(app: &AppHandle) {
+    release(app);
+    clear_timers();
+}
+
 /// True while a fullscreen game has actually taken the dock and notch off
 /// screen. The mouse hit test may only be suspended in this state: perf mode
 /// on its own (manual or throttled) leaves the surfaces visible and freezing

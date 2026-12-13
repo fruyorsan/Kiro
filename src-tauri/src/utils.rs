@@ -734,6 +734,50 @@ pub fn re_assert_topmost(hwnd: HWND) {
 }
 
 #[cfg(kiro_windows)]
+/// Put an already-topmost window back into the topmost band and repaint it.
+///
+/// Show Desktop (Win+D) and Minimize All (Win+M) re-composite the whole
+/// session in one step. Kiro's dock and notch are transparent.
+/// DirectComposition windows that sit above everything, so DWM has no reason
+/// to redraw them - and WebView2's visual is not a GDI surface, so nothing
+/// invalidates it either. The window keeps `WS_EX_TOPMOST` and stays
+/// `IsWindowVisible`/`IsIconic` == false, yet its pixels are gone until the
+/// next hover forces a frame. That is the "dock/notch disappeared after
+/// Win+D" bug.
+///
+/// Unlike `re_assert_topmost` this deliberately re-issues the z-order call
+/// even when the flag is already set: re-inserting the window into the
+/// topmost band is what makes DWM rebuild its composition surface, and that
+/// rebuild is exactly what brings the pixels back. `RedrawWindow` covers the
+/// non-composition parts (the tray flyout child windows) and `DwmFlush`
+/// pushes the result out before the caller returns.
+pub fn refresh_topmost_surface(hwnd: HWND) {
+    unsafe {
+        use windows::Win32::Graphics::Dwm::DwmFlush;
+        use windows::Win32::Graphics::Gdi::{
+            RedrawWindow, RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RDW_UPDATENOW,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOSENDCHANGING,
+        };
+
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING,
+        );
+        let _ = RedrawWindow(
+            Some(hwnd),
+            None,
+            None,
+            RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW | RDW_FRAME | RDW_ERASE,
+        );
+        let _ = DwmFlush();
+    }
+}
+
+#[cfg(kiro_windows)]
 pub(crate) fn mostly_painted(pixels: &[u8]) -> bool {
     pixels.as_chunks::<4>().0.iter().step_by(7).filter(|c| c[0] != 0 || c[1] != 0 || c[2] != 0).count() * 50 > pixels.len() / 28
 }

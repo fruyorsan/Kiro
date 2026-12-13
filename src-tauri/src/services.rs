@@ -1320,6 +1320,16 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 let raw_is_shell_launcher = raw_foreground_visible
                     && is_windows_shell_launcher_window(raw_foreground);
 
+                // Show Desktop (Win+D) and Minimize All (Win+M) hand the
+                // foreground to the desktop. Detect the transition once per
+                // Show Desktop and put the dock/notch back on screen.
+                let desktop_focused = raw_foreground_visible && is_desktop_window(raw_foreground);
+                if desktop_focused != DESKTOP_FOREGROUND.swap(desktop_focused, Ordering::Relaxed)
+                    && desktop_focused
+                {
+                    schedule_show_desktop_repair(&handle_visibility);
+                }
+
                 // Checked every tick, the foreground hwnd doesn't change on maximize so the adaptive dock
                 // would wait for the 3s refresh.
                 let fg_is_maximized = !hwnd.is_invalid() && IsZoomed(hwnd).as_bool();
@@ -2024,6 +2034,107 @@ fn is_capture_ui_present() -> bool {
         let _ = EnumWindows(Some(capture_ui_enum_proc), LPARAM(&mut found as *mut bool as isize));
     }
     found
+}
+
+/// True for the desktop itself (`Progman`) or the wallpaper host (`WorkerW`).
+/// Both become the foreground window the moment Show Desktop (Win+D) or
+/// Minimize All (Win+M) runs.
+fn is_desktop_window(hwnd: HWND) -> bool {
+    let mut class = [0u8; 64];
+    let len = unsafe {
+        windows::Win32::UI::WindowsAndMessaging::GetClassNameA(hwnd, &mut class)
+    }
+    .max(0) as usize;
+    let name = std::str::from_utf8(&class[..len.min(class.len())]).unwrap_or("");
+    matches!(name, "Progman" | "WorkerW")
+}
+
+/// Set for as long as the desktop owns the foreground window, so the repair
+/// below runs once per Show Desktop instead of on every 150 ms tick.
+static DESKTOP_FOREGROUND: AtomicBool = AtomicBool::new(false);
+
+/// Bring the dock and notch back after Show Desktop / Minimize All.
+///
+/// Win+D re-composites the entire session. Two things go wrong for an
+/// always-on-top, transparent WebView2 window in that moment:
+///
+/// * WebView2's DirectComposition visual is not invalidated, so the window
+///   keeps reporting "visible" while painting nothing. Hovering it forces a
+///   frame, which is why the dock used to come back only when the user went
+///   looking for it.
+/// * The frontend watches `dock-overlap` / `dock-fullscreen` /
+///   `notch-overlap` / `notch-fullscreen` / `dock-shell-surface`. A value
+///   latched just before the transition (a maximized window was covering the
+///   dock, a fullscreen app was up) stays latched, and the frontend keeps the
+///   surface translated off screen.
+///
+/// So: clear the latched hide state, re-insert the windows into the topmost
+/// band and repaint them. It is run three times because the minimize
+/// animation finishes after the foreground change, and the second pass has to
+/// catch a surface that went blank again mid-animation.
+fn repair_after_show_desktop(app: &AppHandle) {
+    if SHUTTING_DOWN.load(Ordering::Relaxed) || CAPTURE_UI_ACTIVE.load(Ordering::Relaxed) {
+        return;
+    }
+
+    // A fullscreen game that was only moved out of the way (not minimized)
+    // still owns the screen; the boost hides and restores those windows itself.
+    if crate::game_boost::active() {
+        crate::game_boost::release_now(app);
+    }
+
+    for (label, win) in app.webview_windows() {
+        let is_dock = is_dock_label(&label);
+        if !(is_dock || is_notch_label(&label)) {
+            continue;
+        }
+
+        // Never resurrect a dock the user turned off.
+        if is_dock
+            && crate::utils::get_setting_str(app, "kiro-dock-enabled")
+                .map(|v| v != "true")
+                .unwrap_or(false)
+        {
+            continue;
+        }
+
+        if !win.is_visible().unwrap_or(false) {
+            let _ = win.show();
+        }
+        if let Ok(hwnd) = win.hwnd() {
+            crate::utils::re_assert_topmost(hwnd);
+            crate::utils::refresh_topmost_surface(hwnd);
+        }
+
+        // Nothing can be covering either surface while the desktop is in
+        // front, so clear the latched hide state before the windows repaint.
+        crate::state::set_overlap(if is_dock { crate::state::dock_overlap() } else { crate::state::notch_overlap() }, &label, 0);
+        crate::state::set_flag(crate::state::notch_fullscreen(), &label, false);
+        if is_dock {
+            let _ = app.emit_to(label.as_str(), "dock-overlap", false);
+            let _ = app.emit_to(label.as_str(), "dock-fullscreen", false);
+            let _ = app.emit_to(label.as_str(), "dock-shell-surface", false);
+        } else {
+            let _ = app.emit_to(label.as_str(), "notch-overlap", false);
+            let _ = app.emit_to(label.as_str(), "notch-fullscreen", false);
+        }
+    }
+}
+
+/// Schedule the Show Desktop repair. The first pass lands with the animation,
+/// the later ones catch a surface that went blank while it settled.
+fn schedule_show_desktop_repair(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        crate::diagnostics::log("show desktop: restoring dock/notch surfaces");
+        for delay in [120u64, 650, 1_300] {
+            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+            if SHUTTING_DOWN.load(Ordering::Relaxed) {
+                return;
+            }
+            repair_after_show_desktop(&app);
+        }
+    });
 }
 
 /// Windows 10/11 Alt-Tab and Task View overlays can span the whole monitor
