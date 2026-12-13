@@ -215,6 +215,9 @@ export function useSettings() {
   const [dockMenuShortcuts, setDockMenuShortcuts] = useState<DockMenuShortcut[]>(
     () => parseMenuShortcuts(localStorage.getItem("kiro-dock-menu-shortcuts"))
   );
+  const [dockMenuNative, setDockMenuNative] = useState(
+    () => localStorage.getItem("kiro-dock-menu-native") === "true"
+  );
   const [dockIconOnly, setDockIconOnly] = useState(
     () => localStorage.getItem("kiro-dock-icon-only") === "true"
   );
@@ -376,6 +379,7 @@ export function useSettings() {
       apply(getVal("kiro-dock-drives"), setDockDrives, parseDrives);
       apply(getVal("kiro-dock-menu-hidden"), setDockMenuHidden, parseStringList);
       apply(getVal("kiro-dock-menu-shortcuts"), setDockMenuShortcuts, parseMenuShortcuts);
+      apply(getVal("kiro-dock-menu-native"), setDockMenuNative, readBool);
       apply(getVal("kiro-dock-icon-only"), setDockIconOnly, readBool);
       apply(getVal("kiro-start-icon"), setStartIcon, (v) => v);
       apply(getVal("kiro-dock-adaptive"), setDockAdaptive, readBool);
@@ -1018,6 +1022,23 @@ export function useSettings() {
     saveSetting("kiro-dock-menu-shortcuts", JSON.stringify(next));
   };
 
+  const toggleDockMenuNative = () => {
+    const next = !dockMenuNative;
+    setDockMenuNative(next);
+    saveSetting("kiro-dock-menu-native", String(next));
+  };
+
+  // Everything the user changed about the right-click menu goes back to the
+  // shipped menu in one step.
+  const resetDockMenu = () => {
+    setDockMenuHidden([]);
+    setDockMenuShortcuts([]);
+    setDockMenuNative(false);
+    saveSetting("kiro-dock-menu-hidden", "[]");
+    saveSetting("kiro-dock-menu-shortcuts", "[]");
+    saveSetting("kiro-dock-menu-native", "false");
+  };
+
   const toggleDockCalendar = () => {
     const next = !dockCalendarEnabled;
     setDockCalendarEnabled(next);
@@ -1511,6 +1532,9 @@ export function useSettings() {
     dockMenuShortcuts,
     addDockMenuShortcut,
     removeDockMenuShortcut,
+    dockMenuNative,
+    toggleDockMenuNative,
+    resetDockMenu,
     dockIconOnly,
     toggleDockIconOnly,
     startIcon,

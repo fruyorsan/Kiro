@@ -450,6 +450,9 @@ function SettingsApp() {
               dockMenuShortcuts={settings.dockMenuShortcuts}
               addDockMenuShortcut={settings.addDockMenuShortcut}
               removeDockMenuShortcut={settings.removeDockMenuShortcut}
+              dockMenuNative={settings.dockMenuNative}
+              toggleDockMenuNative={settings.toggleDockMenuNative}
+              resetDockMenu={settings.resetDockMenu}
               dockIconOnly={settings.dockIconOnly}
               toggleDockIconOnly={settings.toggleDockIconOnly}
               dockAdaptive={settings.dockAdaptive}

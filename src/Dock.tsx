@@ -409,6 +409,8 @@ const Dock = memo(function Dock() {
   const [dockDrives, setDockDrives] = useState<string[]>(() => parseDrives(localStorage.getItem("kiro-dock-drives")));
   const [dockMenuHidden, setDockMenuHidden] = useState<string[]>(() => parseDrives(localStorage.getItem("kiro-dock-menu-hidden")));
   const [dockMenuShortcuts, setDockMenuShortcuts] = useState<DockMenuShortcut[]>(() => parseMenuShortcuts(localStorage.getItem("kiro-dock-menu-shortcuts")));
+  // Off by default: Kiro's own menu. On: the app's Windows menu.
+  const [dockMenuNative, setDockMenuNative] = useState(() => localStorage.getItem("kiro-dock-menu-native") === "true");
   const [fpsThrottled, setFpsThrottled] = useState(() => localStorage.getItem("kiro-fps-boost-throttled") === "true");
   useSettingsSync({
     "kiro-fps-boost-throttled": (val) => setFpsThrottled(val === true || val === "true"),
@@ -733,6 +735,7 @@ const Dock = memo(function Dock() {
       setDockDrives(parseDrives(getVal("kiro-dock-drives", "[]")));
       setDockMenuHidden(parseDrives(getVal("kiro-dock-menu-hidden", "[]")));
       setDockMenuShortcuts(parseMenuShortcuts(getVal("kiro-dock-menu-shortcuts", "[]")));
+      setDockMenuNative(getVal("kiro-dock-menu-native", "false") === "true");
 
       const iconOnly = getVal("kiro-dock-icon-only", "false");
       setDockIconOnly(iconOnly === "true");
@@ -833,6 +836,7 @@ const Dock = memo(function Dock() {
       "kiro-dock-drives": (v) => setDockDrives(parseDrives(v)),
       "kiro-dock-menu-hidden": (v) => setDockMenuHidden(parseDrives(v)),
       "kiro-dock-menu-shortcuts": (v) => setDockMenuShortcuts(parseMenuShortcuts(v)),
+      "kiro-dock-menu-native": (v) => setDockMenuNative(v === true || v === "true"),
       "kiro-dock-icon-only": setDockIconOnly,
       "kiro-dock-adaptive": setDockAdaptive,
       "kiro-dock-desktop-persist": (v) => setDockDesktopPersist(v !== false && v !== "false"),
@@ -910,17 +914,20 @@ const Dock = memo(function Dock() {
 
   const iconFlushRafRef = useRef<number>(0);
   const iconRetryTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const iconInflightRef = useRef<Set<string>>(new Set());
   const dockAliveRef = useRef(true);
 
   useEffect(() => {
     dockAliveRef.current = true;
     const retryTimers = iconRetryTimersRef.current;
+    const inflight = iconInflightRef.current;
     return () => {
       dockAliveRef.current = false;
       if (iconFlushRafRef.current) cancelAnimationFrame(iconFlushRafRef.current);
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       for (const timer of retryTimers) clearTimeout(timer);
       retryTimers.clear();
+      inflight.clear();
     };
   }, []);
 
@@ -937,6 +944,23 @@ const Dock = memo(function Dock() {
     const cacheKey = isHost && name ? `${path}:${name.toLowerCase()}` : (hwnd ? `${path}-${hwnd}` : path);
 
     if (iconsRef.current[cacheKey] || !dockAliveRef.current) return;
+    // The dock polls running windows every 10s; without this a slow resolve
+    // would be started again and again for the same tile.
+    if (iconInflightRef.current.has(cacheKey)) return;
+    iconInflightRef.current.add(cacheKey);
+
+    // A window that has just appeared may not answer yet, and a browser PWA's
+    // logo is read from its profile. Keep the handle in the retry: retrying
+    // without it lost the only link to the running window.
+    const scheduleRetry = () => {
+      if (retryCount >= 3 || !dockAliveRef.current) return;
+      const timer = setTimeout(() => {
+        iconRetryTimersRef.current.delete(timer);
+        if (dockAliveRef.current) void fetchIcon(path, name, hwnd, retryCount + 1);
+      }, 1500 * (retryCount + 1));
+      iconRetryTimersRef.current.add(timer);
+    };
+
     try {
       const icon = await invoke<string | null>('get_app_icon', { path, name: name || null, hwnd: hwnd || null });
       if (!dockAliveRef.current) return;
@@ -944,22 +968,14 @@ const Dock = memo(function Dock() {
         iconsRef.current[cacheKey] = icon;
         if (!isHost) iconsRef.current[path] = icon;
         scheduleIconsTick();
-      } else if (retryCount < 3 && !hwnd) {
-        const timer = setTimeout(() => {
-          iconRetryTimersRef.current.delete(timer);
-          if (dockAliveRef.current) void fetchIcon(path, name, undefined, retryCount + 1);
-        }, 3000 * (retryCount + 1));
-        iconRetryTimersRef.current.add(timer);
+      } else {
+        scheduleRetry();
       }
     } catch (e) {
       console.error(`Failed to fetch icon for ${path}:`, e);
-      if (retryCount < 3 && !hwnd && dockAliveRef.current) {
-        const timer = setTimeout(() => {
-          iconRetryTimersRef.current.delete(timer);
-          if (dockAliveRef.current) void fetchIcon(path, name, undefined, retryCount + 1);
-        }, 3000 * (retryCount + 1));
-        iconRetryTimersRef.current.add(timer);
-      }
+      scheduleRetry();
+    } finally {
+      iconInflightRef.current.delete(cacheKey);
     }
   };
 
@@ -1131,6 +1147,46 @@ const Dock = memo(function Dock() {
     setShowSearch(false);
     setContextMenuHeight(0);
     setContextMenuWidth(0);
+
+    // The app's own Windows menu, when the user asked for it. Anything that
+    // isn't a real app (Kiro's own entries, the Start button) keeps Kiro's menu.
+    const isKiroEntry = !app || app.path.startsWith("kiro-") || app.path === "start";
+    if (dockMenuNative && app && !isKiroEntry) {
+      // currentTarget is only valid while the event is dispatched, and the
+      // menu call waits for the menu to close, so read the box now.
+      const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+      const clickY = e.clientY;
+      void (async () => {
+        // The menu owns the screen for as long as it's open; keep the dock
+        // alive and interactive until it closes. The flag self-heals after 20s,
+        // so re-confirm it while the promise is pending.
+        const keepOpen = () => invoke('set_menu_open', { open: true, rect: null }).catch(() => {});
+        nativeMenuOpenRef.current = true;
+        await keepOpen();
+        const beat = setInterval(keepOpen, 4000);
+        try {
+          await invoke('show_native_app_menu', { path: app.path, name: app.name || null });
+        } catch (err) {
+          console.error('Native app menu failed, showing the Kiro menu:', err);
+          // Fall back to Kiro's menu at the same spot.
+          const dockRect = dockRef.current?.getBoundingClientRect();
+          setContextMenu({
+            x: box.left + box.width / 2,
+            y: dockRect ? dockRect.top : clickY,
+            app,
+          });
+        } finally {
+          clearInterval(beat);
+          nativeMenuOpenRef.current = false;
+          // Force the effect above to report the closed state again, even when
+          // its dependencies have not changed since the menu opened.
+          lastMenuSentKeyRef.current = "";
+          invoke('set_menu_open', { open: false, rect: null }).catch(() => {});
+        }
+      })();
+      return;
+    }
+
     const dockRect = dockRef.current?.getBoundingClientRect();
     const target = (e.currentTarget as HTMLElement).getBoundingClientRect();
     setContextMenu({
@@ -1170,6 +1226,11 @@ const Dock = memo(function Dock() {
 
   const menuStateRef = useRef<{ open: boolean; rect: { x: number; y: number; width: number; height: number } | null }>({ open: false, rect: null });
   const lastMenuSentKeyRef = useRef<string>("false:");
+  // The app's own Windows menu draws over the screen instead of in the dock, so
+  // it is invisible to `contextMenu`. Without this the effect below (it reruns
+  // when the running-app list polls) would tell the backend that no menu is
+  // open while one is, and the dock would hide out from under it.
+  const nativeMenuOpenRef = useRef(false);
   const anyMenuOpen = Boolean(contextMenu || showAddPopup || showSearch);
 
   useEffect(() => {
@@ -1205,6 +1266,13 @@ const Dock = memo(function Dock() {
       open = true;
     }
 
+    // A native menu is up: report it as open with no rect, so the dock stays
+    // awake while it is on screen and the backend keeps clicks for it.
+    if (nativeMenuOpenRef.current) {
+      open = true;
+      rect = null;
+    }
+
     menuStateRef.current = { open, rect };
     const key = rect ? `${open}:${rect.x},${rect.y},${rect.width},${rect.height}` : `${open}:`;
     if (key === lastMenuSentKeyRef.current) return;
@@ -1212,7 +1280,6 @@ const Dock = memo(function Dock() {
     invoke('set_menu_open', { open, rect }).catch(() => { lastMenuSentKeyRef.current = ""; });
 
   }, [contextMenu, showAddPopup, showSearch, pinnedApps, activeApps, scale]);
-
   // Confirm menu rect every 4s ONLY while a menu/popup/search panel is open.
   useEffect(() => {
     if (!anyMenuOpen) return;

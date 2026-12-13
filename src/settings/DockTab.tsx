@@ -152,6 +152,9 @@ interface DockTabProps {
   dockMenuShortcuts: DockMenuShortcut[];
   addDockMenuShortcut: (label: string, path: string) => void;
   removeDockMenuShortcut: (id: string) => void;
+  dockMenuNative: boolean;
+  toggleDockMenuNative: () => void;
+  resetDockMenu: () => void;
   dockIconOnly: boolean;
   toggleDockIconOnly: () => void;
   dockAdaptive: boolean;
@@ -213,6 +216,9 @@ export function DockTab({
   dockMenuShortcuts,
   addDockMenuShortcut,
   removeDockMenuShortcut,
+  dockMenuNative,
+  toggleDockMenuNative,
+  resetDockMenu,
   dockIconOnly,
   toggleDockIconOnly,
   dockAdaptive,
@@ -500,6 +506,13 @@ export function DockTab({
               </div>
             </div>
 
+            <SettingRow icon={Sparkles} label={t("dock.menu.native")} desc={t("dock.menu.native.desc")}>
+              <label className="toggle-switch">
+                <input type="checkbox" checked={dockMenuNative} onChange={toggleDockMenuNative} />
+                <span className="slider"></span>
+              </label>
+            </SettingRow>
+
             {DOCK_MENU_ITEMS.map((item) => {
               const Icon = item.icon;
               return (
@@ -568,6 +581,24 @@ export function DockTab({
                 </SettingRow>
               ))
             )}
+
+            <SettingRow icon={RotateCcw} label={t("dock.menu.reset")} desc={t("dock.menu.reset.desc")}>
+              <button
+                type="button"
+                onClick={resetDockMenu}
+                style={{
+                  border: "1px solid rgba(255,255,255,0.14)",
+                  background: "rgba(255,255,255,0.06)",
+                  color: "inherit",
+                  borderRadius: 8,
+                  padding: "6px 10px",
+                  fontSize: 12,
+                  cursor: "pointer",
+                }}
+              >
+                {t("dock.menu.reset.action")}
+              </button>
+            </SettingRow>
           </SettingSection>
 
           <SettingSection id="dock-style" title={t("dock.section.style")}>

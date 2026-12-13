@@ -1,7 +1,8 @@
 import { X, Sparkles, Check } from "lucide-react";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { useT } from "../i18n";
+import { currentLanguage, useT } from "../i18n";
+import { RELEASE_NOTES } from "../releaseNotes";
 
 /**
  * The card is written from the release notes of the build the user just got, so
@@ -53,6 +54,20 @@ export function NotchWhatsNew({ version, onClose }: Props) {
 
   useEffect(() => {
     let cancelled = false;
+
+    // Notes written in the repo win: they follow the interface language, which
+    // the published release body (English, written by CI) cannot.
+    const bundled = RELEASE_NOTES[version];
+    if (bundled) {
+      const list = bundled[currentLanguage()] ?? bundled.en;
+      if (list && list.length > 0) {
+        setNotes(parseNotes(list.join("\n")));
+        return () => {
+          cancelled = true;
+        };
+      }
+    }
+
     invoke<string>("release_notes")
       .then((text) => {
         if (cancelled) return;
@@ -64,7 +79,7 @@ export function NotchWhatsNew({ version, onClose }: Props) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [version]);
 
   // Nothing yet from the network: show the local bullets rather than an empty
   // card. The fallback is a `\n`-separated list so it uses the same layout.

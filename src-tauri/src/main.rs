@@ -27,6 +27,8 @@ mod diagnostics;
 mod taskbar_pins;
 #[cfg_attr(not(kiro_windows), path = "unix/tray_icons.rs")]
 mod tray_icons;
+#[cfg_attr(not(kiro_windows), path = "unix/shell_menu.rs")]
+mod shell_menu;
 mod caldav;
 mod calendar_sync;
 mod ics;
@@ -238,6 +240,7 @@ fn main() {
             activate_app,
             open_file_with,
             set_menu_open,
+            show_native_app_menu,
             ai::ai_ask,
             ai::ai_warm,
             ai::ai_open_console,

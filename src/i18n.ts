@@ -110,6 +110,11 @@ export function getLanguagePreference(): string {
   return readPreference();
 }
 
+/** The language actually in use right now: the preference, resolved against the system. */
+export function currentLanguage(): string {
+  return resolve(readPreference());
+}
+
 export function setLanguagePreference(value: string) {
   localStorage.setItem(STORAGE_KEY, value);
   invoke("save_setting", { key: STORAGE_KEY, value }).catch(console.error);

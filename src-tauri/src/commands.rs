@@ -39,6 +39,23 @@ pub async fn set_menu_open(open: bool, rect: Option<IntRect>) {
     }
 }
 
+/// Shows the app's own Windows menu (the one Explorer and the taskbar use)
+/// instead of Kiro's menu. Blocks until the menu closes, so the dock keeps its
+/// "menu is open" flag up while the promise is pending.
+#[tauri::command]
+pub async fn show_native_app_menu(path: String, name: Option<String>) -> Result<(), String> {
+    crate::diagnostics::log(&format!("menu: native menu requested for {path} ({name:?})"));
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        crate::shell_menu::show_app_menu(&path, name.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if let Err(err) = &result {
+        crate::diagnostics::log(&format!("menu: native menu failed: {err}"));
+    }
+    result
+}
+
 #[cfg(kiro_windows)]
 /// The window the user was typing in before Kiro borrowed the keyboard for an
 /// inline input (launcher, timer field, ...). Handed back when the input closes
@@ -2333,6 +2350,21 @@ pub async fn get_app_icon(app: AppHandle, path: String, name: Option<String>, hw
         }
     }
 
+    // A running window can report a shell app id instead of a file: a PWA keeps
+    // its web app id, a browser window or an unpackaged app can put anything in
+    // the window's AUMID. When that id doesn't resolve to a shell item, nothing
+    // below can read an icon from it and the dock fell back to the app's first
+    // letter. The window's process executable always has the real icon.
+    let window_exe = if is_aumid_path(&path) || !std::path::Path::new(&path).exists() {
+        hwnd
+            .and_then(|h| unsafe { window_process_path(HWND(h as *mut _)) })
+            // ApplicationFrameHost only draws the frame; its own icon is a blank
+            // window and would be no better than the letter tile.
+            .filter(|exe| !exe.to_lowercase().ends_with("\\applicationframehost.exe"))
+    } else {
+        None
+    };
+
     // Strategy 2: shell-resolved icons for Store/UWP/PWA ids and exes inside MSIX packages.
     let aumid_opt = if is_aumid_path(&path) {
         Some(path.trim().trim_start_matches("shell:AppsFolder\\").to_string())
@@ -2361,7 +2393,9 @@ pub async fn get_app_icon(app: AppHandle, path: String, name: Option<String>, hw
 
     // Strategy 3: Extract icon from live window HWND
     if let Some(h) = hwnd {
-        let path_owned = path.clone();
+        // A window whose path is a shell id still belongs to a real executable;
+        // use it so browser-host detection (PWA logos) works for those too.
+        let path_owned = window_exe.clone().unwrap_or_else(|| path.clone());
         let result = tauri::async_runtime::spawn_blocking(move || unsafe {
             use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED, CoUninitialize};
             use windows::Win32::UI::WindowsAndMessaging::{GetClassLongPtrW, GCLP_HICON, WM_GETICON, ICON_BIG, SendMessageTimeoutW, SMTO_ABORTIFHUNG};
@@ -2406,7 +2440,13 @@ pub async fn get_app_icon(app: AppHandle, path: String, name: Option<String>, hw
     }
 
     // Strategy 4: Extract icon from file path
-    let path_clone = path.clone();
+    // Read the icon from a path that is really a file; a bare shell id has no
+    // icon of its own, so the window's executable stands in for it.
+    let path_clone = if std::path::Path::new(&path).exists() {
+        path.clone()
+    } else {
+        window_exe.clone().unwrap_or_else(|| path.clone())
+    };
     let ck_clone = cache_key.clone();
     let file_icon = tauri::async_runtime::spawn_blocking(move || unsafe {
         use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED, CoUninitialize};
@@ -2509,6 +2549,12 @@ pub async fn get_app_icon(app: AppHandle, path: String, name: Option<String>, hw
 
     if file_icon.is_some() {
         schedule_icon_cache_save(app);
+    } else {
+        // Worth a line in the log when it happens: a missing icon shows up as a
+        // letter tile, and the path/name here is what a report needs.
+        crate::diagnostics::log(&format!(
+            "icon: no source for path={path} name={name:?} hwnd={hwnd:?} exe={window_exe:?}"
+        ));
     }
     Ok(file_icon)
 }
@@ -3584,6 +3630,18 @@ unsafe fn process_image_path(pid: u32) -> Option<String> {
     let _ = CloseHandle(handle);
     res.ok()?;
     Some(String::from_utf16_lossy(&buf[..size as usize]))
+}
+
+#[cfg(kiro_windows)]
+/// Executable behind a window handle. The last resort for an icon when the
+/// app's path is a shell id (PWA/UWP) or an id the window made up.
+unsafe fn window_process_path(hwnd: windows::Win32::Foundation::HWND) -> Option<String> {
+    let mut pid = 0u32;
+    windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    if pid == 0 {
+        return None;
+    }
+    process_image_path(pid)
 }
 
 #[cfg(kiro_windows)]
