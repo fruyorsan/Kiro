@@ -65,6 +65,11 @@ out of the way the moment a game goes fullscreen.
   included, and a long answer can be stopped mid-sentence.
 - **Frames when they matter.** Kiro stops its own work, hides its windows and
   boosts the game while you play, then puts everything back.
+- **Pictures in, PDF out.** Drop pictures on the shelf and get them back as a
+  single PDF, or as JPG, PNG, WebP and ICO; several images merge in the order
+  you dropped them.
+- **Focus, without a timer app.** Pomodoro and guided breathing live in the
+  notch, with break alerts and Do Not Disturb switched on while a session runs.
 
 ## Features
 
@@ -80,6 +85,7 @@ out of the way the moment a game goes fullscreen.
 | **Made for your setup** | Every monitor, one monitor, or a specific one. English and Turkish. Every option lives in a plain `settings.json`. |
 | **Light on the system** | Audio capture, cursor tracking and thumbnail work pause themselves when nothing needs them. Seasonal particles are compositor-only and stop in games. Memory Saver hands unused RAM back to Windows. |
 | **Notes with pictures** | A small notebook in the dock: name a note, give it a colour, attach up to six pictures and export it as text. Pictures are downscaled so the notebook stays light. |
+| **Pictures in, PDF out** | Drop pictures on the notch and convert them to PDF, JPG, PNG, WebP or ICO. Several images merge into one PDF in the order you dropped them, and the same panel compresses heavy files. |
 | **Focus, without a timer app** | Pomodoro and guided breathing live in the notch: 25/5, 50/10 and 15/3 presets or your own, pause and restart, break alerts, 4-4-4, box and 4-7-8 breathing, and Do Not Disturb switched on for you while a session runs. |
 | **Automatic Performance Mode** | When a fullscreen game or app is in front, Kiro stops capturing previews/icons, slows background polling, disables blur and animation work, stops trimming memory, and hides its always-on-top windows at the OS level so the game keeps direct-to-screen flip. Everything returns on exit. |
 
@@ -239,6 +245,13 @@ Read the full design in [docs/fps-boost.md](docs/fps-boost.md).
 <img src="docs/screenshots/music.webp" width="560" alt="Music" />
 <br />
 <sub><b>Music</b> — album art, playback controls and a live visualizer.</sub>
+
+<br />
+<br />
+
+<img src="docs/screenshots/shelf-convert.webp" width="560" alt="The notch's shelf: drop files on the left, or drop pictures on the right to convert them to PDF, JPG, PNG, WebP or ICO" />
+<br />
+<sub><b>Shelf &amp; convert</b> — drop pictures on the notch and take them back as one PDF, or as JPG, PNG, WebP and ICO; several images merge in the order you dropped them.</sub>
 
 <br />
 <br />
