@@ -1958,9 +1958,10 @@ function App() {
     return () => { cancelled = true; };
   }, [windowLabel, isReady, markWhatsNewSeen]);
 
-  // A one-minute taste of a paid theme and its pet on every launch. Only the
-  // main window starts it; `save_setting` carries it to the dock and the notch,
-  // and it expires by itself (see `startLaunchPreview`).
+  // An optional taste of a paid theme and its pet at launch (Settings >
+  // Appearance, off by default). Only the main window starts it; `save_setting`
+  // carries it to the dock and the notch, and it expires by itself (see
+  // `startLaunchPreview`).
   useEffect(() => {
     if (windowLabel !== "main" || !isReady) return;
     const id = window.setTimeout(() => startLaunchPreview(), 3200);

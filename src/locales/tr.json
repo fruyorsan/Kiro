@@ -935,6 +935,8 @@
   "appearance.season.ember": "Kor",
   "appearance.season.yozakura": "Gece Sakura",
   "appearance.season.off": "Kapalı",
+  "appearance.launchPreview": "Açılışta tema önizlemesi",
+  "appearance.launchPreview.desc": "Kiro açılırken ücretli temalardan birini ve evcil hayvanını 30 saniye gösterir. Varsayılan olarak kapalı.",
   "appearance.fpsBoost": "FPS Tasarrufu & Animasyon Kısıtlama",
   "appearance.fpsBoost.desc": "Mevsim efektlerindeki parçacık animasyonlarını kısıtlar, tam ekranda ve oyunlarda Kiro'nun kaynak tüketimini sıfıra indirir.",
   "appearance.frostSpread": "Buzlanma Yayılması",

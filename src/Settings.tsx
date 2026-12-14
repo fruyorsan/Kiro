@@ -330,6 +330,8 @@ function SettingsApp() {
               handleScaleChange={settings.handleScaleChange}
               fpsThrottled={settings.fpsThrottled}
               toggleFpsThrottled={settings.toggleFpsThrottled}
+              launchThemePreview={settings.launchThemePreview}
+              toggleLaunchThemePreview={settings.toggleLaunchThemePreview}
             />
           )}
           {activeTab === "calendar-sync" && <CalendarSyncPage onBack={() => setActiveTab("notch")} />}

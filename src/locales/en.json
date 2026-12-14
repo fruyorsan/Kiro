@@ -936,6 +936,8 @@
   "appearance.season.ember": "Ember",
   "appearance.season.yozakura": "Yozakura",
   "appearance.season.off": "Off",
+  "appearance.launchPreview": "Preview a theme at launch",
+  "appearance.launchPreview.desc": "Shows one of the paid themes and its pet for 30 seconds when Kiro starts. Off by default.",
   "appearance.fpsBoost": "FPS Saver & Animation Throttling",
   "appearance.fpsBoost.desc": "Throttles seasonal particle animations, reducing Kiro's resource consumption to zero during games and full-screen apps.",
   "appearance.frostSpread": "Frost Crystal Spread",

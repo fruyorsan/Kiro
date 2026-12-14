@@ -12,6 +12,20 @@
  * old behaviour (the published release body), so this file is never required.
  */
 export const RELEASE_NOTES: Record<string, Record<string, string[]>> = {
+  "1.20.25": {
+    en: [
+      "The theme no longer changes by itself when Kiro starts.",
+      "That launch preview is now a switch in Settings > Appearance, off by default.",
+      "Turn it on and one unowned theme (and its pet) still shows for 30 seconds.",
+      "Dock, shelf and icon fixes are unchanged.",
+    ],
+    tr: [
+      "Kiro açılırken tema artık kendiliğinden değişmiyor.",
+      "Açılış önizlemesi artık Ayarlar > Görünüm'de bir anahtar; varsayılan kapalı.",
+      "Açarsan sahip olmadığın bir tema ve evcil hayvanı 30 saniye görünür.",
+      "Dock, raf ve ikon düzeltmeleri aynen duruyor.",
+    ],
+  },
   "1.20.24": {
     en: [
       "Drop images on the notch and convert them to PDF, JPG, PNG, WebP or ICO.",

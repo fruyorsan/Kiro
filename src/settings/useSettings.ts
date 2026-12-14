@@ -154,6 +154,9 @@ export function useSettings() {
   const [fpsThrottled, setFpsThrottled] = useState(
     () => localStorage.getItem("kiro-fps-boost-throttled") === "true"
   );
+  const [launchThemePreview, setLaunchThemePreview] = useState(
+    () => localStorage.getItem("kiro-launch-preview-enabled") === "true"
+  );
   const [tempUnitFahrenheit, setTempUnitFahrenheit] = useState(false);
   const [cityName, setCityName] = useState("");
   const [cityQuery, setCityQuery] = useState("");
@@ -355,6 +358,7 @@ export function useSettings() {
       apply(getVal("kiro-fps-boost"), setFpsBoost, (v) => v !== "false");
       apply(getVal("kiro-boost-plus"), setBoostPlus, (v) => v === "true");
       apply(getVal("kiro-fps-boost-throttled"), setFpsThrottled, readBool);
+      apply(getVal("kiro-launch-preview-enabled"), setLaunchThemePreview, (v) => v === "true");
       apply(getVal("kiro-auto-update"), setAutoUpdate, readBool);
       apply(getVal("kiro-update-channel"), setPrereleaseChannel, (v) => v === "prerelease");
       apply(getVal("kiro-volume-edge-enabled"), setVolumeEdgeEnabled, readBool);
@@ -528,6 +532,7 @@ export function useSettings() {
     "kiro-fps-boost": (v) => setFpsBoost(v !== false && v !== "false"),
     "kiro-boost-plus": (v) => setBoostPlus(v === true || v === "true"),
     "kiro-fps-boost-throttled": (v) => setFpsThrottled(v === true || v === "true"),
+    "kiro-launch-preview-enabled": (v) => setLaunchThemePreview(v === true || v === "true"),
     "kiro-low-battery-threshold": setLowBatteryThreshold,
     "kiro-scale": setScale,
     "kiro-temp-unit": (v) => setTempUnitFahrenheit(v === "fahrenheit"),
@@ -881,6 +886,14 @@ export function useSettings() {
     setFpsThrottled(next);
     saveSetting("kiro-fps-boost-throttled", String(next));
     invoke("set_manual_perf", { enabled: next }).catch(console.error);
+  };
+
+  const toggleLaunchThemePreview = () => {
+    const next = !launchThemePreview;
+    setLaunchThemePreview(next);
+    // `startLaunchPreview` reads it from localStorage on launch, so this write is
+    // what takes effect next time Kiro starts.
+    saveSetting("kiro-launch-preview-enabled", String(next));
   };
 
   const toggleTempUnit = () => {
@@ -1404,6 +1417,8 @@ export function useSettings() {
     toggleBoostPlus,
     fpsThrottled,
     toggleFpsThrottled,
+    launchThemePreview,
+    toggleLaunchThemePreview,
     scale,
     handleScaleChange,
     cornersEnabled,

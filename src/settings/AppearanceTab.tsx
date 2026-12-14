@@ -67,6 +67,8 @@ interface AppearanceTabProps {
   legacyMode: boolean;
   fpsThrottled?: boolean;
   toggleFpsThrottled?: () => void;
+  launchThemePreview: boolean;
+  toggleLaunchThemePreview: () => void;
 }
 
 export function AppearanceTab({
@@ -94,6 +96,8 @@ export function AppearanceTab({
   legacyMode,
   fpsThrottled,
   toggleFpsThrottled,
+  launchThemePreview,
+  toggleLaunchThemePreview,
 }: AppearanceTabProps) {
   const t = useT();
   const kiroLogo = useKiroLogo();
@@ -517,6 +521,20 @@ export function AppearanceTab({
                 </button>
               </div>
             )}
+            <SettingRow
+              icon={Sparkles}
+              label={t("appearance.launchPreview")}
+              desc={t("appearance.launchPreview.desc")}
+            >
+              <label className="toggle-switch">
+                <input
+                  type="checkbox"
+                  checked={launchThemePreview}
+                  onChange={toggleLaunchThemePreview}
+                />
+                <span className="slider"></span>
+              </label>
+            </SettingRow>
             {seasonTheme !== "off" && (
               <>
                 <SettingRow

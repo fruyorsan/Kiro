@@ -233,18 +233,48 @@ export function startPetPreview(pet: SeasonEffect, ms = SEASON_PREVIEW_MAX_MS) {
 }
 
 /**
- * A 30-second taste of a paid theme and its pet, on every launch.
+ * A 30-second taste of a paid theme and its pet, at launch — opt-in only.
  *
  * Started by the main window right after boot. The choice rotates by launch
  * among the themes this user does not own, so the shop is discovered instead of
  * pushed. It is a preview, not a gift: it runs once per launch, expires on its
  * own, never writes the theme/pet settings, and does not touch the store's
  * repeatable 30-second preview buttons.
+ *
+ * Off by default. It used to run for everyone, which turned "open Kiro and the
+ * theme changed by itself" into a bug report: the whole app (dock, notch, pet)
+ * repainted in a theme the user never picked, a few seconds after boot. The
+ * setting lives in Settings > Appearance, next to the theme picker.
  */
+export const LAUNCH_PREVIEW_SETTING = "kiro-launch-preview-enabled";
 export const LAUNCH_PREVIEW_MS = 30 * 1000;
 const LAUNCH_PREVIEW_KEY = "kiro-launch-preview";
 
+/** Whether Kiro may show a theme preview by itself when it starts. */
+export function isLaunchPreviewEnabled(): boolean {
+  try {
+    return localStorage.getItem(LAUNCH_PREVIEW_SETTING) === "true";
+  } catch {
+    return false;
+  }
+}
+
 export function startLaunchPreview(attempt = 0) {
+  // The setting can arrive after boot (settings hydrate from disk), so this is
+  // checked on every attempt rather than once at import. An explicit "off" stops
+  // at once; a value that has not arrived yet gets a few more seconds.
+  let stored: string | null = null;
+  try {
+    stored = localStorage.getItem(LAUNCH_PREVIEW_SETTING);
+  } catch {
+    return;
+  }
+  if (stored !== "true") {
+    if (stored === null && attempt < 6) {
+      window.setTimeout(() => startLaunchPreview(attempt + 1), 1500);
+    }
+    return;
+  }
   try {
     if (sessionStorage.getItem(LAUNCH_PREVIEW_KEY)) return;
   } catch {
