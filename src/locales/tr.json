@@ -289,6 +289,7 @@
   "whatsnew.done": "Anladım",
   "whatsnew.fallback": "- Kar teması: çentik ve dock'ta buzlanma, sarkan buzlar ve kar birikimi.\n- Çentik açılışındaki takılma ve tema animasyonu hataları giderildi.\n- Arama eşleşmesi, Alt+Tab kenarlığı ve Steam/Epic oyun algılama düzeltildi.",
   "about.credits.group": "Katkıda Bulunanlar",
+  "about.credits.role.furkan": "Kiro: çentik, dock, raf, temalar ve site",
   "about.credits.role.halil": "Katman: tam ekran kartları, ses ve parlaklık göstergesi",
   "about.credits.role.william": "Albüm kapağına uyan müzik paleti",
   "about.credits.role.chirayu": "Duvar kağıdı, dikkat noktaları ve çift saat",

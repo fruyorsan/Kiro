@@ -16,6 +16,11 @@ export interface Contributor {
 
 export const CONTRIBUTORS: Contributor[] = [
   {
+    name: "Furkan",
+    github: "https://github.com/fruyorsan",
+    roleKey: "about.credits.role.furkan",
+  },
+  {
     name: "Halil İbrahim Eriş",
     github: "https://github.com/Halilibrahimeris",
     roleKey: "about.credits.role.halil",

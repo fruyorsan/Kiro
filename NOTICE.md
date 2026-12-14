@@ -27,6 +27,7 @@ These people wrote code that is still part of Kiro. The credits are also shown
 in the app (Settings > About > Credits) and on the website, in both the free and
 the paid build.
 
+- Furkan (fruyorsan) - https://github.com/fruyorsan - Kiro: notch, dock, shelf, themes, site
 - Halil İbrahim Eriş - https://github.com/Halilibrahimeris - overlay layer
 - William Salas - https://github.com/wsalas19 - music palette
 - Chirayu Patel - https://github.com/chirayupatel9 - wallpaper, attention dots

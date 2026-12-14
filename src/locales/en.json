@@ -335,6 +335,7 @@
   "whatsnew.done": "Got it",
   "whatsnew.fallback": "- Snow theme: frost spread, icicles and snow drifts across the notch and dock.\n- Fixed the notch opening stutter and theme animation glitches.\n- Fixed search matching, Alt+Tab borders and Steam/Epic game detection.",
   "about.credits.group": "Credits",
+  "about.credits.role.furkan": "Kiro: the notch, the dock, the shelf, the themes and the site",
   "about.credits.role.halil": "Overlay layer: full-screen cards, volume and brightness HUD",
   "about.credits.role.william": "Music palette that follows the album art",
   "about.credits.role.chirayu": "Wallpaper, attention dots and the dual clock",
