@@ -12,6 +12,20 @@
  * old behaviour (the published release body), so this file is never required.
  */
 export const RELEASE_NOTES: Record<string, Record<string, string[]>> = {
+  "1.20.26": {
+    en: [
+      "Fixed: the notch stopped responding when its position was changed.",
+      "A damaged notch/dock mode value could drop the notch behind other windows.",
+      "The notch and the settings now always agree on fixed, smart or peek.",
+      "Settings repairs such a value on its own when it opens.",
+    ],
+    tr: [
+      "Düzeltildi: çentiğin konumu değiştirilince çentik çalışmıyordu.",
+      "Bozulmuş çentik/dock modu değeri çentiği diğer pencerelerin arkasına düşürebiliyordu.",
+      "Çentik ve Ayarlar artık her zaman aynı modu (sabit, akıllı, göz atma) kullanıyor.",
+      "Ayarlar açıldığında böyle bir değeri kendisi onarıyor.",
+    ],
+  },
   "1.20.25": {
     en: [
       "The theme no longer changes by itself when Kiro starts.",

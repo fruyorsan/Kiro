@@ -30,6 +30,19 @@ function readNumber(val: string | null, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+/**
+ * `kiro-notch-mode` / `kiro-dock-mode` is a closed set. An empty or unknown
+ * value (an older settings file, a hand edit) must fall back to the default so
+ * the dropdown shows a real state instead of looking blank — the backend does
+ * the same normalisation before it decides whether to register the appbar.
+ */
+function normalizeMode(val: string | null, fallback: "fixed" | "smart" = "fixed"): string {
+  if (val === "smart" || val === "auto-hide") return "smart";
+  if (val === "peek") return "peek";
+  if (val === "fixed") return "fixed";
+  return fallback;
+}
+
 function parseDrives(val: string | null): string[] {
   try {
     const parsed = JSON.parse(val ?? "[]");
@@ -396,8 +409,20 @@ export function useSettings() {
       apply(getVal("kiro-scale"), setScale, (v) => readNumber(v, 1));
       apply(getVal("kiro-low-battery-threshold"), setLowBatteryThreshold, (v) => readNumber(v, 20));
 
-      apply(getVal("kiro-notch-mode"), setNotchMode, (v) => (v === "auto-hide" ? "smart" : v));
-      apply(getVal("kiro-dock-mode"), setDockMode, (v) => (v === "auto-hide" ? "smart" : v));
+      apply(getVal("kiro-notch-mode"), setNotchMode, (v) => normalizeMode(v, "fixed"));
+      apply(getVal("kiro-dock-mode"), setDockMode, (v) => normalizeMode(v, "smart"));
+
+      // Heal a blank/unknown mode once, so a settings file left in that state by
+      // an older build stops being ambiguous: the notch and the dropdown now
+      // agree on a real value, and the next save keeps it.
+      const healMode = (key: string, fallback: "fixed" | "smart") => {
+        const raw = getVal(key);
+        if (raw === null) return;
+        const fixed = normalizeMode(raw, fallback);
+        if (fixed !== raw) saveSetting(key, fixed);
+      };
+      healMode("kiro-notch-mode", "fixed");
+      healMode("kiro-dock-mode", "smart");
 
       apply(getVal("kiro-dock-monitor-mode"), setDockMonitorMode, (v) => v as MonitorMode);
       apply(getVal("kiro-dock-monitor-id"), setDockMonitorId, (v) => v);
@@ -468,8 +493,8 @@ export function useSettings() {
 
   // ── Sync settings from other windows ──
   useSettingsSync({
-    "kiro-dock-mode": setDockMode,
-    "kiro-notch-mode": setNotchMode,
+    "kiro-dock-mode": (v) => setDockMode(normalizeMode(String(v), "smart")),
+    "kiro-notch-mode": (v) => setNotchMode(normalizeMode(String(v), "fixed")),
     "kiro-dock-monitor-mode": (v) => setDockMonitorMode(v as MonitorMode),
     "kiro-dock-monitor-id": setDockMonitorId,
     "kiro-notch-monitor-mode": (v) => setNotchMonitorMode(v as MonitorMode),

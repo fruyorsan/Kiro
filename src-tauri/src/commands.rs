@@ -249,6 +249,8 @@ pub async fn init_dock(app: AppHandle, mode: String) {
 #[cfg(kiro_windows)]
 pub async fn init_dock_window(app: &AppHandle, dock_win: tauri::WebviewWindow, mode: &str) {
     let label = dock_win.label().to_string();
+    let mode = crate::monitors::normalize_mode(crate::types::WindowKind::Dock, mode);
+    let mode = mode.as_str();
     let was_visible = dock_win.is_visible().unwrap_or(false);
 
     // 1. Only park off-screen and pre-show when the window is unmeasured; if it
@@ -506,6 +508,11 @@ pub async fn change_notch_mode(app: AppHandle, mode: String) {
 #[cfg(kiro_windows)]
 pub async fn init_notch_window(app: &AppHandle, main_win: tauri::WebviewWindow, mode: &str) {
     let label = main_win.label().to_string();
+    // A stale/empty `kiro-notch-mode` must not reach the appbar branch below:
+    // only `"fixed"` registers it, so an empty string silently unregistered
+    // the notch and it stopped responding behind other windows.
+    let mode = crate::monitors::normalize_mode(crate::types::WindowKind::Notch, mode);
+    let mode = mode.as_str();
     crate::services::sync_notch_position_flag(app);
     let bottom_right = crate::services::notch_bottom_right(app);
     // The bottom-right pill is a small floating window, so it always needs the
@@ -4297,8 +4304,16 @@ pub async fn close_window(hwnd: isize) {
 
 #[cfg(kiro_windows)]
 fn re_register_appbars(app: &AppHandle, settings: &HashMap<String, serde_json::Value>) {
-    let notch_fixed = settings.get("kiro-notch-mode").map(|v| v.as_str() == Some("fixed")).unwrap_or(true);
-    let dock_fixed = settings.get("kiro-dock-mode").map(|v| v.as_str() == Some("fixed")).unwrap_or(false);
+    // Read through the same normaliser as everything else: an empty or unknown
+    // mode must not look like "not fixed" and strip the appbar.
+    let notch_fixed = crate::monitors::normalize_mode(
+        crate::types::WindowKind::Notch,
+        settings.get("kiro-notch-mode").and_then(|v| v.as_str()).unwrap_or(""),
+    ) == "fixed";
+    let dock_fixed = crate::monitors::normalize_mode(
+        crate::types::WindowKind::Dock,
+        settings.get("kiro-dock-mode").and_then(|v| v.as_str()).unwrap_or(""),
+    ) == "fixed";
     for (label, win) in app.webview_windows() {
         if crate::state::is_notch_label(&label) && notch_fixed {
             crate::services::register_appbar(win);

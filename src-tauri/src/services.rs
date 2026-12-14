@@ -4694,11 +4694,17 @@ pub fn create_monitor_window(app: &AppHandle, kind: crate::types::WindowKind, la
 
         match kind {
             crate::types::WindowKind::Dock => {
-                let mode = crate::utils::get_setting_str(&app, "kiro-dock-mode").unwrap_or_else(|| "smart".to_string());
+                let mode = crate::monitors::normalize_mode(
+                    crate::types::WindowKind::Dock,
+                    &crate::utils::get_setting_str(&app, "kiro-dock-mode").unwrap_or_default(),
+                );
                 crate::commands::init_dock_window(&app, window, &mode).await;
             }
             crate::types::WindowKind::Notch => {
-                let mode = crate::utils::get_setting_str(&app, "kiro-notch-mode").unwrap_or_else(|| "fixed".to_string());
+                let mode = crate::monitors::normalize_mode(
+                    crate::types::WindowKind::Notch,
+                    &crate::utils::get_setting_str(&app, "kiro-notch-mode").unwrap_or_default(),
+                );
                 crate::commands::init_notch_window(&app, window, &mode).await;
             }
         }

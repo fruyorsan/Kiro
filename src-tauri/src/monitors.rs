@@ -134,22 +134,48 @@ fn mode_setting_keys(kind: WindowKind) -> (&'static str, &'static str) {
     }
 }
 
+/// The mode is a closed set (`fixed`/`smart`/`peek`). A settings file written
+/// by an older build, a hand edit, or a per-monitor entry that was cleared can
+/// leave the key empty or hold an unknown string. That used to travel straight
+/// into `init_notch_window`, where only the literal `"fixed"` registers the
+/// appbar: an empty mode therefore unregistered the notch's appbar/topmost
+/// treatment and the notch stopped responding, sitting behind every other
+/// window. Normalise once, here, so every caller sees a real mode.
+pub fn normalize_mode(kind: WindowKind, mode: &str) -> String {
+    match mode.trim() {
+        "smart" | "auto-hide" => "smart".to_string(),
+        "peek" => "peek".to_string(),
+        "fixed" => "fixed".to_string(),
+        // Fresh installs: smart dock, fixed notch.
+        _ => if matches!(kind, WindowKind::Dock) { "smart" } else { "fixed" }.to_string(),
+    }
+}
+
 /// Resolves which mode (fixed/smart/peek) a specific dock or notch window
 /// should use. Per-monitor overrides live in a JSON map keyed by the same
 /// stable monitor id used elsewhere (`kiro-dock-mode-by-monitor` etc.);
 /// a monitor without an entry falls back to the plain global mode setting.
+///
+/// The per-monitor rows only exist in Settings when the machine has more than
+/// one monitor. With a single monitor an override left behind by an older build
+/// (or by a laptop docked to an external screen and then undocked) could not be
+/// edited or cleared anywhere: the dropdown showed the global mode while the
+/// notch silently ran the stale one. Such an entry is ignored here so what the
+/// settings say is what the notch does.
 pub fn resolve_mode_for_label(app: &AppHandle, kind: WindowKind, label: &str) -> String {
     let (default_key, map_key) = mode_setting_keys(kind);
-    let normalize = |m: String| if m == "auto-hide" { "smart".to_string() } else { m };
-    // Fresh installs: smart dock, fixed notch.
-    let fallback = if matches!(kind, WindowKind::Dock) { "smart" } else { "fixed" };
-    let default_mode = normalize(get_setting_str(app, default_key).unwrap_or_else(|| fallback.to_string()));
+    let default_mode = normalize_mode(kind, &get_setting_str(app, default_key).unwrap_or_default());
 
+    if available_monitors(app).len() < 2 {
+        return default_mode;
+    }
     let Some(monitor) = monitor_for_window_label(app, kind, label) else { return default_mode };
     let Some(monitor_id) = monitor.name().cloned() else { return default_mode };
     let Some(map_json) = get_setting_str(app, map_key) else { return default_mode };
     let Ok(map) = serde_json::from_str::<HashMap<String, String>>(&map_json) else { return default_mode };
-    map.get(&monitor_id).cloned().map(normalize).unwrap_or(default_mode)
+    map.get(&monitor_id)
+        .map(|m| normalize_mode(kind, m))
+        .unwrap_or(default_mode)
 }
 
 /// Sets the mode override for whichever monitor a window is currently on,
@@ -162,7 +188,7 @@ pub fn set_mode_for_label(app: &AppHandle, kind: WindowKind, label: &str, mode: 
     let mut map: HashMap<String, String> = get_setting_str(app, map_key)
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
-    map.insert(monitor_id, mode.to_string());
+    map.insert(monitor_id, normalize_mode(kind, mode));
     let json = serde_json::to_string(&map).map_err(|e| e.to_string())?;
     crate::commands::save_setting_sync(app.clone(), map_key.to_string(), serde_json::Value::String(json))
 }
