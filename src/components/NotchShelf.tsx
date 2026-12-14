@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { AnimatePresence, Reorder } from "framer-motion";
+import { Check, Download, FolderInput, Loader2, SlidersHorizontal, X, Zap } from "lucide-react";
 import { useT } from "../i18n";
 
 export type ShelfItem = {
@@ -16,7 +18,60 @@ export type ShelfItem = {
   src?: string;
   thumb?: string | null;
   preview?: string | null;
+  tempConverted?: boolean;
+  sourcePath?: string;
+  convertMeta?: string;
+  savedPath?: string;
 };
+
+export type ConvertSession = {
+  paths: string[];
+  names: string[];
+  totalBytes: number;
+  primaryExt: string;
+  sourceItemId?: string;
+};
+
+export type ConvertOptions = {
+  target: "pdf" | "jpg" | "png" | "webp" | "ico" | "compress";
+  quality?: number;
+  scalePct?: number;
+  maxDim?: number;
+  keepFormat?: boolean;
+};
+
+type ConvertedFile = {
+  path: string;
+  name: string;
+  sourcePath: string;
+  originalBytes: number;
+  outputBytes: number;
+  format: string;
+};
+
+type ShelfFileInfo = {
+  totalBytes: number;
+  count: number;
+  primaryExt: string;
+  hasAlpha: boolean;
+};
+
+const CONVERTIBLE_EXTS = new Set(["png", "jpg", "jpeg", "webp", "bmp", "gif", "ico"]);
+
+export function isConvertibleImagePath(path: string): boolean {
+  const dot = path.lastIndexOf(".");
+  if (dot < 0) return false;
+  return CONVERTIBLE_EXTS.has(path.slice(dot + 1).toLowerCase());
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb >= 100 ? Math.round(kb) : kb.toFixed(1).replace(/\.0$/, "")} KB`;
+  const mb = kb / 1024;
+  return `${mb.toFixed(mb >= 10 ? 1 : 2).replace(/\.0+$/, "")} MB`;
+}
 
 const STORAGE_KEY = "kiro-shelf-items";
 const MAX_ITEMS = 10;
@@ -41,8 +96,25 @@ type ShelfCallbacks = {
 export function useShelf(windowLabel: string, enabled: boolean, persist: boolean, cb: ShelfCallbacks) {
   const [items, setItems] = useState<ShelfItem[]>(() => (persist ? readSaved() : []));
   const [dropActive, setDropActive] = useState(false);
+  const [dropConvertible, setDropConvertible] = useState(false);
+  const [dropZone, setDropZone] = useState<"shelf" | "convert">("shelf");
+  const [convertSession, setConvertSession] = useState<ConvertSession | null>(null);
+  const [converting, setConverting] = useState(false);
+  const [convertError, setConvertError] = useState<string | null>(null);
+  const [compressOpen, setCompressOpen] = useState(false);
+
+  const panelRef = useRef<HTMLDivElement>(null);
+  const dropZoneRef = useRef<"shelf" | "convert">("shelf");
   const cbRef = useRef(cb);
   cbRef.current = cb;
+
+  const resolveZone = useCallback((pos?: { x: number; y: number }): "shelf" | "convert" => {
+    if (!pos) return dropZoneRef.current;
+    const cssX = pos.x / (window.devicePixelRatio || 1);
+    const rect = panelRef.current?.getBoundingClientRect();
+    const midX = rect && rect.width > 0 ? rect.left + rect.width * 0.5 : window.innerWidth * 0.5;
+    return cssX >= midX ? "convert" : "shelf";
+  }, []);
 
   useEffect(() => {
     if (!persist) {
@@ -128,6 +200,116 @@ export function useShelf(windowLabel: string, enabled: boolean, persist: boolean
     fresh.forEach((i) => { if (i.path) loadThumb(i.id, i.path); });
   }, [loadThumb]);
 
+  const openConvertSession = useCallback((paths: string[], sourceItemId?: string) => {
+    const imagePaths = paths.filter(isConvertibleImagePath);
+    if (imagePaths.length === 0) return;
+    const names = imagePaths.map(baseName);
+    const firstExt = extOf(names[0] ?? "");
+    setConvertError(null);
+    setCompressOpen(false);
+    setConvertSession({
+      paths: imagePaths,
+      names,
+      totalBytes: 0,
+      primaryExt: imagePaths.length === 1 ? (firstExt === "JPEG" ? "JPG" : firstExt) : "",
+      sourceItemId,
+    });
+    invoke<ShelfFileInfo>("shelf_file_info", { paths: imagePaths })
+      .then((info) => {
+        setConvertSession((prev) =>
+          prev && prev.paths.length === imagePaths.length && prev.paths[0] === imagePaths[0]
+            ? { ...prev, totalBytes: info.totalBytes, primaryExt: info.primaryExt || prev.primaryExt }
+            : prev
+        );
+      })
+      .catch(() => { });
+  }, []);
+
+  const openConvertForItem = useCallback((item: ShelfItem) => {
+    if (item.kind !== "file" || !item.path || !isConvertibleImagePath(item.path)) return;
+    openConvertSession([item.path], item.id);
+  }, [openConvertSession]);
+
+  const cancelConvert = useCallback(() => {
+    setConvertSession(null);
+    setConvertError(null);
+    setCompressOpen(false);
+  }, []);
+
+  const runConvert = useCallback(async (opts: ConvertOptions) => {
+    if (!convertSession || converting) return;
+    setConverting(true);
+    setConvertError(null);
+    try {
+      const out = await invoke<ConvertedFile[]>("shelf_convert", {
+        req: {
+          paths: convertSession.paths,
+          target: opts.target,
+          quality: opts.quality,
+          scalePct: opts.scalePct,
+          maxDim: opts.maxDim,
+          keepFormat: opts.keepFormat,
+        },
+      });
+      if (out.length === 0) {
+        setConvertError("No output produced");
+        return;
+      }
+      const now = Date.now();
+      const created: ShelfItem[] = out.map((file, idx) => {
+        const pct = file.originalBytes > 0 ? Math.round((1 - file.outputBytes / file.originalBytes) * 100) : 0;
+        const sizeStr = formatBytes(file.outputBytes);
+        const convertMeta = pct >= 2 ? `${sizeStr} · -${pct}%` : `${file.format} · ${sizeStr}`;
+        return {
+          id: `c-${now}-${idx}-${file.path}`,
+          kind: "file",
+          path: file.path,
+          name: file.name,
+          tempConverted: true,
+          sourcePath: file.sourcePath,
+          convertMeta,
+        };
+      });
+      setItems((prev) => [...created, ...prev].slice(0, MAX_ITEMS));
+      created.forEach((i) => { if (i.path) loadThumb(i.id, i.path); });
+      setConvertSession(null);
+      setCompressOpen(false);
+    } catch (err) {
+      setConvertError(typeof err === "string" ? err : String(err));
+    } finally {
+      setConverting(false);
+    }
+  }, [convertSession, converting, loadThumb]);
+
+  const saveItem = useCallback(async (id: string) => {
+    const target = items.find((i) => i.id === id);
+    if (!target || !target.path || !target.sourcePath || !target.tempConverted) return;
+    const oldTempPath = target.path;
+    try {
+      const savedPath = await invoke<string>("shelf_save_converted", {
+        tempPath: oldTempPath,
+        sourcePath: target.sourcePath,
+      });
+      invoke("shelf_cleanup_temp", { paths: [oldTempPath] }).catch(() => { });
+      setItems((prev) =>
+        prev.map((i) =>
+          i.id === id
+            ? {
+                ...i,
+                path: savedPath,
+                name: baseName(savedPath),
+                savedPath,
+                tempConverted: false,
+              }
+            : i
+        )
+      );
+      loadThumb(id, savedPath);
+    } catch (err) {
+      setConvertError(typeof err === "string" ? err : String(err));
+    }
+  }, [items, loadThumb]);
+
   useEffect(() => {
     if (!enabled || !windowLabel) return;
     const isNotch = windowLabel === "main" || windowLabel.startsWith("main-");
@@ -135,39 +317,120 @@ export function useShelf(windowLabel: string, enabled: boolean, persist: boolean
     invoke("setup_shelf_drop").catch(() => { });
 
     const unlistens: Promise<() => void>[] = [
-      listen<{ label: string }>("shelf-drag-enter", (e) => {
+      listen<{ label: string; paths?: string[]; position?: { x: number; y: number } }>("shelf-drag-enter", (e) => {
         if (e.payload.label === windowLabel) {
+          const hasConv = Boolean(e.payload.paths?.some(isConvertibleImagePath));
+          const zone = hasConv ? resolveZone(e.payload.position) : "shelf";
+          dropZoneRef.current = zone;
+          setDropConvertible(hasConv);
+          setDropZone(zone);
           setDropActive(true);
           cbRef.current.onDragEnter();
+        }
+      }),
+      listen<{ label: string; position?: { x: number; y: number } }>("shelf-drag-over", (e) => {
+        if (e.payload.label !== windowLabel) return;
+        const next = resolveZone(e.payload.position);
+        if (next !== dropZoneRef.current) {
+          dropZoneRef.current = next;
+          setDropZone(next);
         }
       }),
       listen<{ label: string }>("shelf-drag-leave", (e) => {
         if (e.payload.label === windowLabel) {
           setDropActive(false);
+          setDropConvertible(false);
+          dropZoneRef.current = "shelf";
+          setDropZone("shelf");
           cbRef.current.onDragLeave();
         }
       }),
-      listen<{ label: string; paths?: string[]; text?: string; image?: string | null; name?: string }>("shelf-drag-drop", (e) => {
+      listen<{
+        label: string;
+        paths?: string[];
+        text?: string;
+        image?: string | null;
+        name?: string;
+        position?: { x: number; y: number };
+      }>("shelf-drag-drop", (e) => {
         // Every notch window receives the event; only the one under the cursor
         // may add the item, otherwise a multi-monitor setup stores duplicates.
         if (e.payload.label !== windowLabel) return;
-        add(e.payload.paths, e.payload.text, e.payload.image, e.payload.name);
+        const zone = e.payload.position ? resolveZone(e.payload.position) : dropZoneRef.current;
+        const convertiblePaths = e.payload.paths?.filter(isConvertibleImagePath) ?? [];
+        if (zone === "convert" && convertiblePaths.length > 0) {
+          openConvertSession(convertiblePaths);
+        } else {
+          setConvertSession(null);
+          setConvertError(null);
+          add(e.payload.paths, e.payload.text, e.payload.image, e.payload.name);
+        }
         setDropActive(false);
+        setDropConvertible(false);
+        dropZoneRef.current = "shelf";
+        setDropZone("shelf");
         cbRef.current.onDrop();
       }),
     ];
     return () => { unlistens.forEach((u) => u.then((fn) => fn())); };
-  }, [enabled, windowLabel, add]);
+  }, [enabled, windowLabel, add, openConvertSession, resolveZone]);
 
-  const remove = useCallback((id: string) => setItems((prev) => prev.filter((i) => i.id !== id)), []);
-  const clear = useCallback(() => setItems([]), []);
+  const remove = useCallback((id: string) => {
+    setItems((prev) => {
+      const target = prev.find((i) => i.id === id);
+      if (target?.tempConverted && target.path) {
+        invoke("shelf_cleanup_temp", { paths: [target.path] }).catch(() => { });
+      }
+      return prev.filter((i) => i.id !== id);
+    });
+  }, []);
 
-  return { items, dropActive, reorder: setItems, remove, clear };
+  const clear = useCallback(() => {
+    setItems((prev) => {
+      const tempPaths = prev.filter((i) => i.tempConverted && i.path).map((i) => i.path as string);
+      if (tempPaths.length > 0) {
+        invoke("shelf_cleanup_temp", { paths: tempPaths }).catch(() => { });
+      }
+      return [];
+    });
+  }, []);
+
+  return {
+    items,
+    dropActive,
+    dropConvertible,
+    dropZone,
+    convertSession,
+    converting,
+    convertError,
+    compressOpen,
+    setCompressOpen,
+    panelRef,
+    reorder: setItems,
+    remove,
+    clear,
+    openConvertForItem,
+    runConvert,
+    cancelConvert,
+    saveItem,
+  };
 }
 
 type Props = {
+  panelRef: RefObject<HTMLDivElement | null>;
   items: ShelfItem[];
   dropActive: boolean;
+  dropConvertible: boolean;
+  dropZone: "shelf" | "convert";
+  convertSession: ConvertSession | null;
+  converting: boolean;
+  convertError: string | null;
+  compressOpen: boolean;
+  onCompressOpenChange: (open: boolean) => void;
+  onConvert: (opts: ConvertOptions) => void;
+  onCancelConvert: () => void;
+  onOpenConvertForItem: (item: ShelfItem) => void;
+  onSaveItem: (id: string) => void;
   onReorder: (items: ShelfItem[]) => void;
   onRemove: (id: string) => void;
   onClear: () => void;
@@ -182,17 +445,53 @@ const extOf = (name: string) => {
   return dot > 0 && name.length - dot <= 5 ? name.slice(dot + 1).toUpperCase() : "";
 };
 
-export function NotchShelf({ items, dropActive, onReorder, onRemove, onClear, onDragOutStart, onDragOutEnd }: Props) {
+const FORMAT_CHIPS: { target: ConvertOptions["target"]; label: string }[] = [
+  { target: "pdf", label: "PDF" },
+  { target: "jpg", label: "JPG" },
+  { target: "png", label: "PNG" },
+  { target: "webp", label: "WebP" },
+  { target: "ico", label: "ICO" },
+];
+
+export function NotchShelf({
+  panelRef,
+  items,
+  dropActive,
+  dropConvertible,
+  dropZone,
+  convertSession,
+  converting,
+  convertError,
+  compressOpen,
+  onCompressOpenChange,
+  onConvert,
+  onCancelConvert,
+  onOpenConvertForItem,
+  onSaveItem,
+  onReorder,
+  onRemove,
+  onClear,
+  onDragOutStart,
+  onDragOutEnd,
+}: Props) {
   const t = useT();
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [resetKey, setResetKey] = useState(0);
-  const panelRef = useRef<HTMLDivElement>(null);
+  const [scalePct, setScalePct] = useState<number | undefined>(undefined);
+  const [keepFormat, setKeepFormat] = useState(false);
   const dragState = useRef<{ out: boolean } | null>(null);
   const dragIcon = useRef<string | null>(null);
 
   useEffect(() => {
     invoke<string | null>("shelf_drag_icon").then((icon) => { dragIcon.current = icon; }).catch(() => { });
   }, []);
+
+  useEffect(() => {
+    if (!convertSession) {
+      setScalePct(undefined);
+      setKeepFormat(false);
+    }
+  }, [convertSession]);
 
   const beginDrag = async (item: ShelfItem) => {
     // A picture dragged in from a browser has no file on disk; exporting it
@@ -222,10 +521,155 @@ export function NotchShelf({ items, dropActive, onReorder, onRemove, onClear, on
   };
 
   const previewText = (item: ShelfItem) => item.preview ?? (item.kind === "text" ? item.text?.slice(0, 160) : null);
+  const showSplitOverlay = dropActive && dropConvertible;
+  // Converted files live in a temp folder until the user saves them next to the
+  // original. A row of tiny icons was too easy to miss, so unsaved results get a
+  // labelled bar that saves everything in one click.
+  const unsaved = items.filter((i) => i.tempConverted && i.path && i.sourcePath);
+  const [saveBusy, setSaveBusy] = useState(false);
+  const saveAll = async () => {
+    if (saveBusy) return;
+    setSaveBusy(true);
+    try {
+      for (const item of unsaved) {
+        onSaveItem(item.id);
+      }
+    } finally {
+      setSaveBusy(false);
+    }
+  };
+
+  const sessionTitle = convertSession
+    ? convertSession.paths.length > 1
+      ? t("shelf.filesCount").replace("{count}", String(convertSession.paths.length))
+      : convertSession.names[0] ?? ""
+    : "";
 
   return (
-    <div ref={panelRef} className={`shelf-panel${dropActive ? " drop-active" : ""}`} onClick={(e) => e.stopPropagation()}>
-      {items.length === 0 ? (
+    <div
+      ref={panelRef}
+      className={`shelf-panel${dropActive && !showSplitOverlay ? " drop-active" : ""}`}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {showSplitOverlay ? (
+        <div className="shelf-drop-split">
+          <div className={`shelf-drop-zone${dropZone === "shelf" ? " active" : ""}`}>
+            <FolderInput size={16} strokeWidth={2} />
+            <span>{t("shelf.dropShelf")}</span>
+          </div>
+          <div className={`shelf-drop-zone convert${dropZone === "convert" ? " active" : ""}`}>
+            <Zap size={16} strokeWidth={2} />
+            <span>{t("shelf.dropConvert")}</span>
+          </div>
+        </div>
+      ) : convertSession ? (
+        <div className="shelf-convert-panel">
+          <div className="shelf-convert-head">
+            <div className="shelf-convert-title-wrap">
+              <Zap size={12} className="shelf-convert-icon" />
+              <span className="shelf-convert-name" title={sessionTitle}>{sessionTitle}</span>
+              {convertSession.totalBytes > 0 && (
+                <span className="shelf-convert-size">{formatBytes(convertSession.totalBytes)}</span>
+              )}
+            </div>
+            <button
+              className="shelf-convert-close"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={onCancelConvert}
+              title={t("shelf.remove")}
+            >
+              <X size={13} />
+            </button>
+          </div>
+
+          {converting ? (
+            <div className="shelf-converting">
+              <Loader2 size={14} className="shelf-spin" />
+              <span>{t("shelf.converting")}</span>
+            </div>
+          ) : (
+            <>
+              <div className="shelf-convert-chips">
+                {FORMAT_CHIPS.filter(
+                  (c) => convertSession.paths.length > 1 || c.target.toUpperCase() !== convertSession.primaryExt
+                ).map((chip) => {
+                  const label =
+                    chip.target === "pdf" && convertSession.paths.length > 1
+                      ? t("shelf.singlePdf")
+                      : chip.label;
+                  return (
+                    <button
+                      key={chip.target}
+                      className={`shelf-chip${chip.target === "pdf" ? " primary" : ""}`}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={() => onConvert({ target: chip.target, scalePct })}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+                <button
+                  className={`shelf-chip toggle${compressOpen ? " active" : ""}`}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => onCompressOpenChange(!compressOpen)}
+                >
+                  <SlidersHorizontal size={11} />
+                  <span>{t("shelf.compress")}</span>
+                </button>
+              </div>
+
+              {compressOpen && (
+                <div className="shelf-compress-bar">
+                  <div className="shelf-compress-row">
+                    <button
+                      className="shelf-chip subtle"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={() => onConvert({ target: "compress", quality: 82, maxDim: 2560, scalePct, keepFormat })}
+                    >
+                      {t("shelf.compressLight")}
+                    </button>
+                    <button
+                      className="shelf-chip primary"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={() => onConvert({ target: "compress", quality: 68, maxDim: 1920, scalePct, keepFormat })}
+                    >
+                      {t("shelf.compressBalanced")}
+                    </button>
+                    <button
+                      className="shelf-chip subtle"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={() => onConvert({ target: "compress", quality: 48, maxDim: 1280, scalePct, keepFormat })}
+                    >
+                      {t("shelf.compressMax")}
+                    </button>
+                  </div>
+                  <div className="shelf-compress-row secondary">
+                    {[undefined, 75, 50].map((pct) => (
+                      <button
+                        key={pct ?? "orig"}
+                        className={`shelf-mini-pill${scalePct === pct ? " active" : ""}`}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={() => setScalePct(pct)}
+                      >
+                        {pct ? `${pct}%` : "100%"}
+                      </button>
+                    ))}
+                    <button
+                      className={`shelf-mini-pill${keepFormat ? " active" : ""}`}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={() => setKeepFormat((v) => !v)}
+                    >
+                      {t("shelf.keepFormat")}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {convertError && <div className="shelf-convert-error">{convertError}</div>}
+            </>
+          )}
+        </div>
+      ) : items.length === 0 ? (
         <div className="shelf-empty">{t("shelf.empty")}</div>
       ) : (
         <>
@@ -234,6 +678,7 @@ export function NotchShelf({ items, dropActive, onReorder, onRemove, onClear, on
               {items.map((item) => {
                 const text = item.thumb ? null : previewText(item);
                 const ext = item.kind === "file" ? extOf(item.name) : "";
+                const canConvert = item.kind === "file" && !!item.path && isConvertibleImagePath(item.path);
                 return (
                   <Reorder.Item
                     key={item.id}
@@ -271,8 +716,34 @@ export function NotchShelf({ items, dropActive, onReorder, onRemove, onClear, on
                         <span className="shelf-glyph">{item.kind === "text" ? "T" : item.kind === "image" ? "◫" : "▤"}</span>
                       )}
                       {ext && !item.thumb && <span className="shelf-ext">{ext}</span>}
+                      {canConvert && (
+                        <button
+                          className="shelf-convert-btn"
+                          title={t("shelf.convertCard")}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => { e.stopPropagation(); onOpenConvertForItem(item); }}
+                        >
+                          <Zap size={9} strokeWidth={2.5} />
+                        </button>
+                      )}
                     </div>
                     <span className="shelf-name">{copiedId === item.id ? t("shelf.copied") : item.name}</span>
+                    {item.convertMeta && <span className="shelf-meta-badge">{item.convertMeta}</span>}
+                    {item.tempConverted && item.path && item.sourcePath && (
+                      <button
+                        className="shelf-save"
+                        title={t("shelf.saveNextTo")}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => { e.stopPropagation(); onSaveItem(item.id); }}
+                      >
+                        <Download size={12} strokeWidth={2.5} />
+                      </button>
+                    )}
+                    {item.savedPath && !item.tempConverted && (
+                      <span className="shelf-save saved" title={t("shelf.saved")}>
+                        <Check size={12} strokeWidth={3} />
+                      </span>
+                    )}
                     <button
                       className="shelf-remove"
                       title={t("shelf.remove")}
@@ -286,6 +757,13 @@ export function NotchShelf({ items, dropActive, onReorder, onRemove, onClear, on
               })}
             </AnimatePresence>
           </Reorder.Group>
+          {unsaved.length > 0 && (
+            <button className="shelf-save-bar" onPointerDown={(e) => e.stopPropagation()} onClick={saveAll}>
+              <Download size={12} strokeWidth={2.5} />
+              <span>{unsaved.length > 1 ? `${t("shelf.save")} (${unsaved.length})` : t("shelf.save")}</span>
+              <span className="shelf-save-bar-hint">{t("shelf.saveNextTo")}</span>
+            </button>
+          )}
           <button className="shelf-clear" onClick={onClear}>{t("shelf.clear")}</button>
         </>
       )}

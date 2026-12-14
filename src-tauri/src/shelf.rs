@@ -130,10 +130,11 @@ fn first_image_from_html(html: &str) -> Option<(String, String)> {
 #[implement(IDropTarget)]
 struct ShelfDropTarget {
     app: AppHandle,
-    hwnd: HWND,
+    root_hwnd: HWND,
     label: String,
     enter_valid: UnsafeCell<bool>,
     cursor_effect: UnsafeCell<DROPEFFECT>,
+    last_over: UnsafeCell<(i32, i32)>,
 }
 
 impl ShelfDropTarget {
@@ -282,7 +283,7 @@ impl ShelfDropTarget {
 
     unsafe fn client_point(&self, pt: &POINTL) -> POINT {
         let mut point = POINT { x: pt.x, y: pt.y };
-        let _ = ScreenToClient(self.hwnd, &mut point);
+        let _ = ScreenToClient(self.root_hwnd, &mut point);
         point
     }
 }
@@ -315,6 +316,7 @@ impl IDropTarget_Impl for ShelfDropTarget_Impl {
         }
 
         let point = unsafe { self.client_point(pt) };
+        unsafe { *self.last_over.get() = (point.x, point.y) };
         match payload {
             DragPayload::Files(paths) => {
                 let _ = self.app.emit(
@@ -346,16 +348,30 @@ impl IDropTarget_Impl for ShelfDropTarget_Impl {
     fn DragOver(
         &self,
         _keys: MODIFIERKEYS_FLAGS,
-        _pt: &POINTL,
+        pt: &POINTL,
         effect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
         unsafe { *effect = *self.cursor_effect.get() };
+        if unsafe { *self.enter_valid.get() } {
+            let point = unsafe { self.client_point(pt) };
+            let last = unsafe { *self.last_over.get() };
+            if (point.x - last.0).abs() >= 4 || (point.y - last.1).abs() >= 4 {
+                unsafe { *self.last_over.get() = (point.x, point.y) };
+                let _ = self.app.emit(
+                    "shelf-drag-over",
+                    serde_json::json!({ "label": self.label, "position": { "x": point.x, "y": point.y } }),
+                );
+            }
+        }
         Ok(())
     }
 
     fn DragLeave(&self) -> windows::core::Result<()> {
         if unsafe { *self.enter_valid.get() } {
-            unsafe { *self.enter_valid.get() = false };
+            unsafe {
+                *self.enter_valid.get() = false;
+                *self.last_over.get() = (i32::MIN, i32::MIN);
+            }
             let _ = self.app.emit("shelf-drag-leave", serde_json::json!({ "label": self.label }));
         }
         Ok(())
@@ -365,19 +381,28 @@ impl IDropTarget_Impl for ShelfDropTarget_Impl {
         &self,
         pdata: Ref<'_, IDataObject>,
         _keys: MODIFIERKEYS_FLAGS,
-        _pt: &POINTL,
+        pt: &POINTL,
         _effect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
         if unsafe { *self.enter_valid.get() } {
-            unsafe { *self.enter_valid.get() = false };
+            unsafe {
+                *self.enter_valid.get() = false;
+                *self.last_over.get() = (i32::MIN, i32::MIN);
+            }
+            let point = unsafe { self.client_point(pt) };
             let payload = pdata
                 .as_ref()
                 .and_then(|data| unsafe { ShelfDropTarget::extract(data) });
             match payload {
                 Some(DragPayload::Files(paths)) => {
-                    let _ = self
-                        .app
-                        .emit("shelf-drag-drop", serde_json::json!({ "label": self.label, "paths": paths }));
+                    let _ = self.app.emit(
+                        "shelf-drag-drop",
+                        serde_json::json!({
+                            "label": self.label,
+                            "paths": paths,
+                            "position": { "x": point.x, "y": point.y }
+                        }),
+                    );
                 }
                 Some(DragPayload::Text(text)) => {
                     let _ = self
@@ -413,13 +438,14 @@ impl IDropTarget_Impl for ShelfDropTarget_Impl {
 pub fn setup(app: &AppHandle) {
     struct Ctx {
         app: AppHandle,
+        root_hwnd: HWND,
         label: String,
         targets: Vec<IDropTarget>,
     }
 
     unsafe extern "system" fn child_proc(child: HWND, lparam: LPARAM) -> BOOL {
         let ctx = &mut *(lparam.0 as *mut Ctx);
-        unsafe { inject(child, &ctx.app, &ctx.label, &mut ctx.targets) };
+        unsafe { inject(child, ctx.root_hwnd, &ctx.app, &ctx.label, &mut ctx.targets) };
         BOOL(1)
     }
 
@@ -431,8 +457,8 @@ pub fn setup(app: &AppHandle) {
         let Ok(hwnd) = win.hwnd() else { continue };
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            let mut ctx = Ctx { app: app.clone(), label, targets: Vec::new() };
-            inject(hwnd, app, &ctx.label, &mut ctx.targets);
+            let mut ctx = Ctx { app: app.clone(), root_hwnd: hwnd, label, targets: Vec::new() };
+            inject(hwnd, hwnd, app, &ctx.label, &mut ctx.targets);
             let _ = EnumChildWindows(Some(hwnd), Some(child_proc), LPARAM(&mut ctx as *mut Ctx as isize));
             all_targets.append(&mut ctx.targets);
         }
@@ -442,13 +468,14 @@ pub fn setup(app: &AppHandle) {
     }
 }
 
-unsafe fn inject(hwnd: HWND, app: &AppHandle, label: &str, out: &mut Vec<IDropTarget>) {
+unsafe fn inject(hwnd: HWND, root_hwnd: HWND, app: &AppHandle, label: &str, out: &mut Vec<IDropTarget>) {
     let target: IDropTarget = ShelfDropTarget {
         app: app.clone(),
-        hwnd,
+        root_hwnd,
         label: label.to_string(),
         enter_valid: UnsafeCell::new(false),
         cursor_effect: UnsafeCell::new(DROPEFFECT_NONE),
+        last_over: UnsafeCell::new((i32::MIN, i32::MIN)),
     }
     .into();
     let _ = unsafe { RevokeDragDrop(hwnd) };

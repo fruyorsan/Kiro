@@ -3000,15 +3000,54 @@ function App() {
 
   const shelfDrag = useRef({ active: false, until: 0 });
   const shelfCollapseTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const shelfHoldsOpen = () => shelfDrag.current.active || Date.now() < shelfDrag.current.until;
+  // Keep the shelf open while the user is actively working on it (an open
+  // converter, the compress options, a running conversion). Unsaved results do
+  // NOT hold it open for ever: a permanently expanded notch sits on top of the
+  // dock and swallows its clicks, which reads as "the dock stopped responding".
+  // The unsaved files are still on the shelf, so hovering the notch shows the
+  // save bar again.
+  const shelfHardHold = () =>
+    shelf.converting || !!shelf.convertSession || shelf.compressOpen;
+  // Absolute cap: an expanded notch that the pointer has left must never stay
+  // open indefinitely, whatever state the panels are in.
+  const expandedSinceRef = useRef(0);
+  const SHELF_OPEN_CAP_MS = 180_000;
+  const shelfHoldsOpen = () => {
+    if (!shelfHardHold()) return shelfDrag.current.active || Date.now() < shelfDrag.current.until;
+    // Hard hold, but bounded: after the cap the notch folds away and the next
+    // hover brings the same panel back.
+    const now = Date.now();
+    if (!expandedSinceRef.current) expandedSinceRef.current = now;
+    if (now - expandedSinceRef.current > SHELF_OPEN_CAP_MS) {
+      expandedSinceRef.current = 0;
+      return false;
+    }
+    return true;
+  };
   const deferShelfCollapse = () => {
     clearTimeout(shelfCollapseTimer.current);
-    const wait = Math.max(0, shelfDrag.current.until - Date.now());
-    shelfCollapseTimer.current = setTimeout(async () => {
-      if (shelfHoldsOpen()) return;
+    const deadline = shelfDrag.current.until;
+    const tryCollapse = async () => {
+      if (shelfDrag.current.active) return;
+      const now = Date.now();
+      if (now < deadline) {
+        shelfCollapseTimer.current = setTimeout(tryCollapse, deadline - now);
+        return;
+      }
+      if (shelfHardHold()) {
+        if (!expandedSinceRef.current) expandedSinceRef.current = now;
+        if (now - expandedSinceRef.current < SHELF_OPEN_CAP_MS) {
+          // Still working: check again shortly instead of leaving the notch
+          // expanded for ever.
+          shelfCollapseTimer.current = setTimeout(tryCollapse, 5000);
+          return;
+        }
+        expandedSinceRef.current = 0;
+      }
       const over = await invoke<boolean>('pointer_over_notch').catch(() => false);
       if (!over) collapseAfterShelfDrag();
-    }, wait);
+    };
+    shelfCollapseTimer.current = setTimeout(tryCollapse, 0);
   };
   const shelf = useShelf(windowLabel, isNotchWindow && !settingsLegacyMode && panelShelf, settingsShelfPersist, {
     onDragEnter: () => {
@@ -3025,8 +3064,8 @@ function App() {
   // wheel notch away, but nothing pointed at it. Reopen the shelf instead when
   // that was the last panel on screen and it still holds something.
   useEffect(() => {
-    if (kiroMode === 'shelf' && shelf.items.length === 0) wasShelfRef.current = false;
-  }, [kiroMode, shelf.items.length]);
+    if (kiroMode === 'shelf' && shelf.items.length === 0 && !shelf.convertSession) wasShelfRef.current = false;
+  }, [kiroMode, shelf.items.length, shelf.convertSession]);
 
   useEffect(() => {
     if ((kiroMode === 'command-center' && !panelControlCenter) || (kiroMode === 'shelf' && !panelShelf)) {
@@ -3070,7 +3109,11 @@ function App() {
     if (kiroMode === 'tour') return 380;
     if (kiroMode === 'whats-new') return 420;
     if (kiroMode === 'agent') return 340;
-    if (kiroMode === 'shelf') return Math.max(300, Math.min(120 + shelf.items.length * 70, 460));
+    if (kiroMode === 'shelf') {
+      if (shelf.convertSession) return Math.max(400, Math.min(150 + shelf.items.length * 78, 520));
+      if (shelf.dropActive && shelf.dropConvertible) return Math.max(370, Math.min(150 + shelf.items.length * 78, 520));
+      return Math.max(330, Math.min(150 + shelf.items.length * 78, 520));
+    }
     if (isCalendarMode) return Math.max(calendarColumn && showClockColumn ? 480 : calendarColumn ? 310 : 270, 140 + dualClockExtra);
     if (kiroMode === 'command-center' && isHovered) {
       const totalWidgets = statusWidgets.left.length + statusWidgets.right.length;
@@ -3114,7 +3157,15 @@ function App() {
     if (kiroMode === 'tour') return 210;
     if (kiroMode === 'whats-new') return 272;
     if (kiroMode === 'agent') return agentActivity?.ask ? 184 : agentActivity?.detail ? 160 : 130;
-    if (kiroMode === 'shelf') return shelf.items.length === 0 ? 96 : 156;
+    if (kiroMode === 'shelf') {
+      // Roomy enough to actually aim at a card, read its size badge and hit the
+      // save button without the panel folding shut under the pointer.
+      const hasUnsaved = shelf.items.some((i) => i.tempConverted);
+      if (shelf.convertSession) return shelf.compressOpen ? 286 : 224;
+      if (shelf.dropActive && shelf.dropConvertible) return shelf.items.length === 0 ? 134 : 214;
+      if (shelf.items.length === 0) return 116;
+      return hasUnsaved ? 248 : 214;
+    }
     if (kiroMode === 'calendar') return calendarColumn ? (caldav.connected ? 372 : 330) : 262;
     if (kiroMode === 'command-center') {
       if (!isHovered) return 36;
@@ -3231,6 +3282,7 @@ function App() {
           // snowman and made it impossible to click.
           if (pointerOnSnowman(e)) return;
           clearTimeout(shelfCollapseTimer.current);
+          expandedSinceRef.current = 0;
           setIsHovered(true);
           if (aiOpen || (breathActive && breathPinned) || pomoAlert) return;
           // An update card that has not been dismissed yet owns the first
@@ -4540,8 +4592,20 @@ function App() {
                     transition={{ type: "spring", stiffness: 400, damping: 30 }}
                   >
                     <NotchShelf
+                      panelRef={shelf.panelRef}
                       items={shelf.items}
                       dropActive={shelf.dropActive}
+                      dropConvertible={shelf.dropConvertible}
+                      dropZone={shelf.dropZone}
+                      convertSession={shelf.convertSession}
+                      converting={shelf.converting}
+                      convertError={shelf.convertError}
+                      compressOpen={shelf.compressOpen}
+                      onCompressOpenChange={shelf.setCompressOpen}
+                      onConvert={shelf.runConvert}
+                      onCancelConvert={shelf.cancelConvert}
+                      onOpenConvertForItem={shelf.openConvertForItem}
+                      onSaveItem={shelf.saveItem}
                       onReorder={shelf.reorder}
                       onRemove={shelf.remove}
                       onClear={shelf.clear}

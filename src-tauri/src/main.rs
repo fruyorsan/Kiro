@@ -45,6 +45,7 @@ mod audio_devices;
 mod i18n;
 #[cfg_attr(not(kiro_windows), path = "unix/shelf.rs")]
 mod shelf;
+mod shelf_convert;
 mod agent_api;
 #[cfg_attr(not(kiro_windows), path = "unix/memory_saver.rs")]
 mod memory_saver;
@@ -165,6 +166,10 @@ fn main() {
             shelf_prune,
             shelf_drag_icon,
             shelf_text_file,
+            shelf_file_info,
+            shelf_convert,
+            shelf_save_converted,
+            shelf_cleanup_temp,
             pointer_over_notch,
             open_settings_window,
             open_calendar_window,

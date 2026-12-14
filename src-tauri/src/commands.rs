@@ -6061,6 +6061,44 @@ pub fn shelf_text_file(text: String) -> Option<String> {
     Some(path.to_string_lossy().into_owned())
 }
 
+#[tauri::command]
+pub async fn shelf_file_info(paths: Vec<String>) -> crate::shelf_convert::ShelfFileInfo {
+    tauri::async_runtime::spawn_blocking(move || crate::shelf_convert::inspect_files(&paths))
+        .await
+        .unwrap_or(crate::shelf_convert::ShelfFileInfo {
+            total_bytes: 0,
+            count: 0,
+            primary_ext: String::new(),
+            has_alpha: false,
+        })
+}
+
+#[tauri::command]
+pub async fn shelf_convert(
+    req: crate::shelf_convert::ConvertRequest,
+) -> Result<Vec<crate::shelf_convert::ConvertedFile>, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::shelf_convert::convert_files(&req))
+        .await
+        .map_err(|e| format!("Conversion task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn shelf_save_converted(
+    temp_path: String,
+    source_path: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::shelf_convert::save_converted_next_to_source(&temp_path, &source_path)
+    })
+    .await
+    .map_err(|e| format!("Save task failed: {e}"))?
+}
+
+#[tauri::command]
+pub fn shelf_cleanup_temp(paths: Vec<String>) {
+    crate::shelf_convert::cleanup_temp_paths(&paths);
+}
+
 #[cfg(kiro_windows)]
 #[tauri::command]
 pub fn pointer_over_notch(window: Window) -> bool {

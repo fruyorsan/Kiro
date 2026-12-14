@@ -12,6 +12,20 @@
  * old behaviour (the published release body), so this file is never required.
  */
 export const RELEASE_NOTES: Record<string, Record<string, string[]>> = {
+  "1.20.24": {
+    en: [
+      "Drop images on the notch and convert them to PDF, JPG, PNG, WebP or ICO.",
+      "Several images can become one PDF, in the order you see them.",
+      "Compress to light, balanced or max, and keep the original format.",
+      "Saved results land next to the original file instead of a temp folder.",
+    ],
+    tr: [
+      "Görselleri çentiğe bırak; PDF, JPG, PNG, WebP veya ICO'ya çevir.",
+      "Birden fazla görseli tek PDF'te birleştir, gördüğün sırayla.",
+      "Hafif, dengeli veya maks sıkıştır; istersen formatı koru.",
+      "Kaydettiğin sonuç geçici klasör yerine orijinalin yanına gider.",
+    ],
+  },
   "1.20.23": {
     en: [
       "Apps whose icon could not be read now show their real icon instead of a letter.",
