@@ -1,6 +1,6 @@
 <div align="center">
 
-https://github.com/user-attachments/assets/d560db98-0c37-41a0-8f66-23fa8ddc2805
+https://github.com/user-attachments/assets/99598ba5-b593-4502-bcd5-5cddd6102739
 
 <sub>68 seconds: the notch, live panels, seventeen effects, AI in the notch and the dock.</sub>
 
