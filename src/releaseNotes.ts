@@ -12,6 +12,20 @@
  * old behaviour (the published release body), so this file is never required.
  */
 export const RELEASE_NOTES: Record<string, Record<string, string[]>> = {
+  "1.20.28": {
+    en: [
+      "Fixed: the collapsed dock kept animating invisible theme layers every frame.",
+      "Idle freeze now also pauses Kiro when a panel like Settings is left open and you walk away.",
+      "Touching a frozen window wakes it immediately.",
+      "Idle memory now settles around 150 MB; active use is WebView2's multi-process footprint.",
+    ],
+    tr: [
+      "Düzeltildi: daraltılmış dock görünmeyen tema katmanlarını her karede çalıştırmaya devam ediyordu.",
+      "Ayarlar gibi bir panel açık kalsa bile uzaklaştığında idle freeze artık devreye giriyor.",
+      "Donmuş bir pencereye dokunduğunda anında uyanıyor.",
+      "Boşta bellek ~150 MB'a iniyor; aktif kullanımdaki değer WebView2'nin çoklu süreç yapısından geliyor.",
+    ],
+  },
   "1.20.27": {
     en: [
       "Step away and Kiro now freezes its theme, pet and dock animations.",

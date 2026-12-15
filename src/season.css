@@ -12,6 +12,17 @@
   transition: opacity 0.18s ease-out;
 }
 
+/* The collapsed dock keeps its season layer mounted at opacity 0 while its
+   simulation is paused. Without this, theme loops (arcane-twinkle, arcane-hover
+   and friends) kept animating SVG nodes and repainting their drop-shadow filter
+   on every display frame in a layer nobody can see. */
+.season-layer.is-paused,
+.season-layer.is-paused *,
+.season-layer.is-paused *::before,
+.season-layer.is-paused *::after {
+  animation-play-state: paused !important;
+}
+
 html.perf-lite .season-layer {
   display: none !important;
 }

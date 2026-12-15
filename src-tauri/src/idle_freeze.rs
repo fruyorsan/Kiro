@@ -63,24 +63,19 @@ fn enabled(app: &AppHandle) -> bool {
         .unwrap_or(true)
 }
 
-fn panel_is_open(app: &AppHandle) -> bool {
-    app.webview_windows().iter().any(|(label, win)| {
-        !ALWAYS_ON.contains(&label.as_str()) && win.is_visible().unwrap_or(false)
-    })
-}
-
-/// True when the user is doing something that needs live UI: hovering the
-/// notch/dock, dragging, an open menu/panel or the overlay mid-splash.
+/// True when the user is doing something that needs live UI right now: hovering
+/// the notch/dock, dragging, an open menu or the overlay mid-splash.
 ///
-/// Deliberately does not treat "a Kiro window has focus" as engagement: after
-/// clicking the notch the collapsed window can keep foreground focus while the
-/// user walks away, which would otherwise keep animations running forever.
-fn user_is_engaged(app: &AppHandle) -> bool {
+/// Deliberately does not treat "a Kiro window has focus" or "a panel such as
+/// Settings is open" as engagement: those can stay on screen long after the
+/// user has walked away, and the system idle clock already tells us whether
+/// anyone is actually at the machine. While the user is typing or clicking in
+/// a panel the idle clock stays at zero, so the freeze stays off by itself.
+fn user_is_engaged() -> bool {
     crate::memory_saver::is_busy()
         || crate::state::MENU_IS_OPEN.load(Ordering::Relaxed)
         || crate::state::DOCK_IS_DRAGGING.load(Ordering::Relaxed)
         || crate::state::OVERLAY_IN_SPLASH.load(Ordering::Relaxed)
-        || panel_is_open(app)
 }
 
 /// The script is injected with `eval` instead of shipping an event listener in
@@ -127,8 +122,26 @@ const IDLE_JS: &str = r#"(function () {
     for (var i = 0; i < list.length; i++) tag(list[i]);
   }
   var state = window.__kiroIdleState || (window.__kiroIdleState = {
-    observer: null, rafHooked: false, frozen: false, rafQueue: [], rafNext: -1
+    observer: null, rafHooked: false, wakeHooked: false, frozen: false, rafQueue: [], rafNext: -1
   });
+  // Any real interaction in this page wakes it immediately, even before the
+  // Rust worker's next tick. This also covers a panel that was frozen while
+  // visible, hidden again, and reopened after the worker already went back to
+  // the normal state: the reopened page would otherwise stay frozen.
+  function hookWake() {
+    if (state.wakeHooked) return;
+    state.wakeHooked = true;
+    var wake = function () {
+      if (state.frozen) window.__kiroIdleFreeze(false);
+    };
+    window.addEventListener("pointerdown", wake, true);
+    window.addEventListener("keydown", wake, true);
+    window.addEventListener("wheel", wake, { capture: true, passive: true });
+    window.addEventListener("focus", wake);
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) wake();
+    });
+  }
   // JS-driven loops are invisible to CSS: the season layer's flakes advance
   // inside requestAnimationFrame and rewrite transform/opacity every frame.
   // Gate rAF while frozen and flush the queued callbacks on wake.
@@ -156,6 +169,7 @@ const IDLE_JS: &str = r#"(function () {
   window.__kiroIdleFreeze = function (on) {
     if (!document.documentElement) return;
     ensureStyle();
+    hookWake();
     var rootEl = document.documentElement;
     var i;
     if (on) {
@@ -237,7 +251,12 @@ fn set_active(app: &AppHandle, on: bool) {
 
     let script = IDLE_JS.replace("__STATE__", if on { "true" } else { "false" });
     for win in app.webview_windows().values() {
-        if !ALWAYS_ON.contains(&win.label()) {
+        // Hidden on-demand panels (settings, calendar...) are already suspended
+        // by `on_demand_windows`; evaluating into them would only wake them up.
+        // Visible panels freeze with the always-on surfaces so leaving Settings
+        // open on screen no longer keeps the theme burning CPU.
+        let always_on = ALWAYS_ON.contains(&win.label());
+        if !always_on && !win.is_visible().unwrap_or(false) {
             continue;
         }
         let _ = win.eval(&script);
@@ -271,7 +290,7 @@ pub fn init(app: &AppHandle) {
                     continue;
                 }
 
-                if user_is_engaged(&app) {
+                if user_is_engaged() {
                     set_active(&app, false);
                     continue;
                 }
