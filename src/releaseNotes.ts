@@ -12,6 +12,20 @@
  * old behaviour (the published release body), so this file is never required.
  */
 export const RELEASE_NOTES: Record<string, Record<string, string[]>> = {
+  "1.20.27": {
+    en: [
+      "Step away and Kiro now freezes its theme, pet and dock animations.",
+      "The audio visualizer and background renders pause too, so idle CPU and GPU use drops to almost zero.",
+      "Everything resumes within half a second on your first mouse or keyboard input.",
+      "Turn it off anytime with the kiro-idle-freeze setting.",
+    ],
+    tr: [
+      "Bilgisayardan uzaklaştığında Kiro artık tema, evcil hayvan ve dock animasyonlarını donduruyor.",
+      "Ses görselleştirici ve arka plan çizimleri de duraklıyor; boşta CPU ve GPU kullanımı neredeyse sıfıra iniyor.",
+      "İlk fare veya klavye hareketinle yarım saniye içinde her şey kaldığı yerden devam ediyor.",
+      "kiro-idle-freeze ayarıyla istediğin zaman kapatabilirsin.",
+    ],
+  },
   "1.20.26": {
     en: [
       "Fixed: the notch stopped responding when its position was changed.",

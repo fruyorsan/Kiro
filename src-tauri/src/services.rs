@@ -618,6 +618,9 @@ fn audio_visualization_wanted(app: &AppHandle) -> bool {
         // A fullscreen game owns the machine and the notch is hidden: loopback
         // capture + a 512-point FFT every 32 ms is pure frame-time loss there.
         || crate::perf::active()
+        // Nobody is at the keyboard: stop capturing and emitting per-frame
+        // visualizer updates that would otherwise keep the renderers awake.
+        || crate::idle_freeze::active()
     {
         return false;
     }
@@ -736,10 +739,10 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
                         }
                         std::thread::sleep(std::time::Duration::from_millis(if idle { 200 } else { 32 }));
 
-                        // Performance mode engaged (a game went fullscreen): close
-                        // the capture stream now instead of holding it open for
-                        // the whole match.
-                        if crate::perf::active() {
+                        // Performance mode engaged (a game went fullscreen) or the
+                        // user went idle: close the capture stream now instead of
+                        // holding it open (and emitting frames) for nothing.
+                        if crate::perf::active() || crate::idle_freeze::active() {
                             return Ok(());
                         }
 

@@ -94,7 +94,14 @@ pub fn trim_soon() {
     TRIM_SOON.store(true, Ordering::Relaxed);
 }
 
-fn system_idle_ms() -> i64 {
+/// True while the notch/dock is hovered (set by the hover commands).
+pub fn is_busy() -> bool {
+    BUSY.load(Ordering::Relaxed)
+}
+
+/// Milliseconds since the last keyboard/mouse input anywhere in the session
+/// (GetLastInputInfo is session-wide; it does not reset on synthetic events).
+pub fn system_idle_ms() -> i64 {
     unsafe {
         let mut info = LASTINPUTINFO {
             cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,

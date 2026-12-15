@@ -49,6 +49,8 @@ mod shelf_convert;
 mod agent_api;
 #[cfg_attr(not(kiro_windows), path = "unix/memory_saver.rs")]
 mod memory_saver;
+#[cfg_attr(not(kiro_windows), path = "unix/idle_freeze.rs")]
+mod idle_freeze;
 #[cfg_attr(not(kiro_windows), path = "unix/webview_args.rs")]
 mod webview_args;
 mod on_demand_windows;
@@ -458,6 +460,7 @@ fn main() {
             setup_settings_watcher(app.handle().clone());
             memory_saver::start_reclaim_worker(app.handle().clone());
             perf::init(app.handle());
+            idle_freeze::init(app.handle());
 
             // Listen for second-instance signal to open settings
             #[cfg(kiro_windows)]
