@@ -513,6 +513,12 @@ pub async fn init_notch_window(app: &AppHandle, main_win: tauri::WebviewWindow, 
     // the notch and it stopped responding behind other windows.
     let mode = crate::monitors::normalize_mode(crate::types::WindowKind::Notch, mode);
     let mode = mode.as_str();
+    // The native renderer owns the notch while it is running; keep the WebView
+    // notch parked instead of re-showing it on top of the native one.
+    if crate::native_notch::parks(&label) {
+        let _ = main_win.hide();
+        return;
+    }
     crate::services::sync_notch_position_flag(app);
     let bottom_right = crate::services::notch_bottom_right(app);
     // The bottom-right pill is a small floating window, so it always needs the
@@ -630,6 +636,10 @@ const START_WIN_KEY_HOLD_MS: u64 = 40;
 
 #[cfg(kiro_windows)]
 fn send_key_tap(vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY, hold_ms: u64) {
+    // Never inject synthetic keys while a fullscreen game is running.
+    if crate::game_compat::active() {
+        return;
+    }
     use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, KEYBDINPUT, KEYEVENTF_KEYUP};
     let down = [INPUT {
         r#type: windows::Win32::UI::Input::KeyboardAndMouse::INPUT_KEYBOARD,
@@ -804,6 +814,9 @@ fn shell_toggle_desktop() -> bool {
 
 #[cfg(kiro_windows)]
 pub fn send_win_chord(key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) {
+    if crate::game_compat::active() {
+        return;
+    }
     use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_LWIN};
     let input = |vk: VIRTUAL_KEY, up: bool| INPUT {
         r#type: INPUT_KEYBOARD,
@@ -1376,8 +1389,10 @@ unsafe fn force_set_foreground(hwnd: HWND) {
     }
 
     if GetForegroundWindow() != hwnd || IsIconic(hwnd).as_bool() {
-        keybd_event(VK_MENU.0 as u8, 0, Default::default(), 0);
-        keybd_event(VK_MENU.0 as u8, 0, KEYEVENTF_KEYUP, 0);
+        if !crate::game_compat::active() {
+            keybd_event(VK_MENU.0 as u8, 0, Default::default(), 0);
+            keybd_event(VK_MENU.0 as u8, 0, KEYEVENTF_KEYUP, 0);
+        }
         let _ = BringWindowToTop(hwnd);
         let _ = SetForegroundWindow(hwnd);
     }
@@ -3216,6 +3231,7 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
     let mut cur_x = initial.x + off_x - 75.0;
     let mut cur_y = initial.y + off_y - 85.0;
     let _ = win.set_position(tauri::PhysicalPosition::new(cur_x as i32, cur_y as i32));
+    crate::on_demand_windows::resume_now(&win);
     let _ = win.show();
 
     std::thread::spawn(move || {
@@ -3377,6 +3393,7 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
         }
         if let Some(w) = app.get_webview_window("pet") {
             let _ = w.hide();
+            crate::on_demand_windows::suspend_now(&w);
         }
         let _ = app.emit("kiro-pet-follow-mood", "idle");
         let _ = app.emit("kiro-pet-follow-state", false);
@@ -5174,6 +5191,7 @@ fn perch_watcher(app: AppHandle) {
     let hide = |app: &AppHandle| {
         if let Some(win) = pet_window(app) {
             let _ = win.hide();
+            crate::on_demand_windows::suspend_now(&win);
         }
         let _ = app.emit("kiro-pet-perch", "leave");
     };
@@ -5191,6 +5209,7 @@ fn perch_watcher(app: AppHandle) {
                 std::thread::sleep(Duration::from_millis(20));
             }
             let _ = win.hide();
+            crate::on_demand_windows::suspend_now(&win);
         }
         let _ = app.emit("kiro-pet-perch", "leave");
     };
@@ -5294,6 +5313,7 @@ fn perch_watcher(app: AppHandle) {
             let (px, py) = perch_position(&app, &rect);
             if let Some(win) = pet_window(&app) {
                 let _ = win.set_position(tauri::PhysicalPosition::new(px, py));
+                crate::on_demand_windows::resume_now(&win);
                 let _ = win.show();
             }
             let _ = app.emit("kiro-pet-perch", "perched");
@@ -6147,8 +6167,10 @@ pub async fn focus_agent_window(window: u64) {
             return;
         }
         let _ = ShowWindow(hwnd, if IsIconic(hwnd).as_bool() { SW_RESTORE } else { SW_SHOW });
-        keybd_event(VK_MENU.0 as u8, 0, Default::default(), 0);
-        keybd_event(VK_MENU.0 as u8, 0, KEYEVENTF_KEYUP, 0);
+        if !crate::game_compat::active() {
+            keybd_event(VK_MENU.0 as u8, 0, Default::default(), 0);
+            keybd_event(VK_MENU.0 as u8, 0, KEYEVENTF_KEYUP, 0);
+        }
         let foreground = GetWindowThreadProcessId(GetForegroundWindow(), None);
         let current = GetCurrentThreadId();
         let attached = foreground != 0 && foreground != current && AttachThreadInput(current, foreground, true).as_bool();

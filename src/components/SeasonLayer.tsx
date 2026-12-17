@@ -41,6 +41,26 @@ import { renderPerimeterFromBlueprint } from "../packs/perimeterEngine";
 import { AURORA_BLUEPRINT } from "../packs/auroraBlueprint";
 import "../season.css";
 
+// The Rust idle freeze holds `window.requestAnimationFrame` while the machine
+// is idle so background loops stop burning CPU. The season layer is the one
+// exception: its falling snow, garland and theme twinkle are what the notch is
+// for, and freezing them reads as the app hanging. The freeze keeps the real
+// browser callbacks on `__kiroIdleState`, so resolve them on every call: the
+// lazy SeasonLayer chunk can load after the freeze hook was already installed
+// (first panel open) and a module-load capture would only get the parked hook.
+type IdleFreezeState = {
+  rafOrig?: (cb: FrameRequestCallback) => number;
+  rafCaf?: (id: number) => void;
+};
+function seasonRaf(cb: FrameRequestCallback): number {
+  const state = (window as Window & { __kiroIdleState?: IdleFreezeState }).__kiroIdleState;
+  return state?.rafOrig ? state.rafOrig(cb) : window.requestAnimationFrame(cb);
+}
+function seasonCancelRaf(id: number) {
+  const state = (window as Window & { __kiroIdleState?: IdleFreezeState }).__kiroIdleState;
+  if (state?.rafCaf) state.rafCaf(id);
+  else window.cancelAnimationFrame(id);
+}
 /** Themes that paint the rolling snow surface (and build snowmen). */
 function isSnowSurface(season: SeasonEffect | null | undefined): boolean {
   return season === "snow";
@@ -305,6 +325,16 @@ const PERIM_STEP = 1.5;
  * at these speeds nothing about the motion changes to the eye.
  */
 const AMBIENT_STEP_MS = 1000 / 12;
+
+/**
+ * Simulation rate cap for the falling particles, separate from the display
+ * refresh rate. On a 144/165 Hz panel the original rAF loop ran the whole
+ * physics + DOM write pass on every display frame, which cost ~2 cores of
+ * renderer + GPU time for snow drifting at a few pixels per frame. Sampling at
+ * ~70 Hz (every second frame on a 144 Hz screen) still looks continuous while
+ * halving the work, both when the user is active and while idle.
+ */
+const AMBIENT_FRAME_MS = 1000 / 70;
 
 /**
  * How long the box has to be still before the ambient animations are taken over.
@@ -2923,10 +2953,18 @@ export function SeasonLayer({
     let lastTs = performance.now();
     let petClassFlags = "";
 
-    const scheduleNext = () => {
-      if (rafId === 0) {
-        rafId = requestAnimationFrame(step);
+    const cancelScheduled = () => {
+      if (rafId !== 0) {
+        seasonCancelRaf(rafId);
+        rafId = 0;
       }
+    };
+
+    const scheduleNext = () => {
+      if (rafId !== 0) return;
+      // Always advance on the display clock, idle included: swapping to a slow
+      // timer while the machine was idle made the snow visibly step at 12 fps.
+      rafId = seasonRaf(step);
     };
 
     const wakeRaf = () => {
@@ -2940,10 +2978,7 @@ export function SeasonLayer({
 
     const onVisibilityChange = () => {
       if (document.hidden) {
-        if (rafId !== 0) {
-          cancelAnimationFrame(rafId);
-          rafId = 0;
-        }
+        cancelScheduled();
       } else {
         // Time did not advance for the paused animations while hidden.
         simRef.current.ornAt = 0;
@@ -2994,6 +3029,12 @@ export function SeasonLayer({
     const step = (now: number) => {
       rafId = 0;
       if (document.hidden) return;
+      // Skip display frames faster than the simulation cap; reschedule at once
+      // so the next display frame is still considered.
+      if (now - lastTs < AMBIENT_FRAME_MS - 0.5) {
+        scheduleNext();
+        return;
+      }
       const dt = Math.min(0.05, (now - lastTs) / 1000);
       lastTs = now;
       const sim = simRef.current;
@@ -3923,7 +3964,7 @@ export function SeasonLayer({
     return () => {
       document.removeEventListener("visibilitychange", onVisibilityChange);
       if (simRef.current.wakeRaf === wakeRaf) simRef.current.wakeRaf = null;
-      if (rafId !== 0) cancelAnimationFrame(rafId);
+      cancelScheduled();
     };
   }, [season, effectivePaused, edge, openBottom]);
 

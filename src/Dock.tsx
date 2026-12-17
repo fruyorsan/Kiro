@@ -427,7 +427,7 @@ const Dock = memo(function Dock() {
   // Keep the dock visible on the desktop. On by default: a taskbar replacement
   // should not disappear just because you closed every window.
   const [dockDesktopPersist, setDockDesktopPersist] = useState(() => localStorage.getItem("kiro-dock-desktop-persist") !== "false");
-  const [notchAtBottom, setNotchAtBottom] = useState(() => (localStorage.getItem("kiro-notch-position") || "bottom-right").startsWith("bottom"));
+  const [notchAtBottom, setNotchAtBottom] = useState(() => localStorage.getItem("kiro-notch-position") === "bottom-right");
   const [startIcon, setStartIcon] = useState(() => localStorage.getItem("kiro-start-icon") || "default");
   // The user's own picture, shared by the notch, dock and settings. Falls back
   // to the bundled mark when they have not picked one.
@@ -759,7 +759,7 @@ const Dock = memo(function Dock() {
 
       // With the notch parked at the bottom it already shows date + time, so the
       // dock must not draw a second clock right next to it.
-      setNotchAtBottom((getVal("kiro-notch-position", "bottom-right") || "bottom-right").startsWith("bottom"));
+      setNotchAtBottom((getVal("kiro-notch-position", "top") || "top").startsWith("bottom"));
 
       const pinned = await invoke<AppInfo[]>('load_pinned_apps');
       setPinnedApps(pinned.map(a => ({ ...a, is_pinned: true })));

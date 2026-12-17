@@ -7,21 +7,20 @@
 //! process CPU + ~20% GPU + two busy renderers at idle).
 //!
 //! Once the user has been idle for `ENTER_IDLE_MS` and nothing in Kiro is open
-//! or hovered, this worker freezes the page:
+//! or hovered, this worker turns off the work nobody is looking at:
 //!
-//! * injects a small style + script into each always-on webview that pauses
-//!   every element currently running an *infinite* CSS animation (and tags
-//!   nodes added while idle), so decorative loops stop without freezing
-//!   one-shot transitions/entrance animations that a notification or OSD
-//!   might need;
+//! * gates JS `requestAnimationFrame` loops in each always-on webview. CSS
+//!   animations and the season layer (which resolves the native rAF callback
+//!   itself) are deliberately left alone: pausing them made snow/garland/pet
+//!   visibly freeze or step at 12 fps while the PC was idle;
 //! * drops the audio visualizer (Rust loopback capture + 32 ms FFT + per-frame
 //!   React updates in `services.rs`);
-//! * asks WebView2 for the low memory usage target level.
+//! * asks WebView2 for the low memory usage target level and runs one idle
+//!   garbage collection per renderer.
 //!
 //! The first real input, hover, drag, open panel or media/overlay activity
-//! wakes everything immediately (same signals the memory saver already uses)
-//! and resumes the animations where they left off. Setting
-//! `kiro-idle-freeze` to `false` turns the whole thing off.
+//! wakes everything immediately (same signals the memory saver already uses).
+//! Setting `kiro-idle-freeze` to `false` turns the whole thing off.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -84,45 +83,12 @@ fn user_is_engaged() -> bool {
 ///
 /// `__STATE__` is replaced with `true` / `false` before evaluation.
 const IDLE_JS: &str = r#"(function () {
-  var STYLE_ID = "kiro-idle-freeze-style";
-  function ensureStyle() {
-    if (document.getElementById(STYLE_ID)) return;
-    var s = document.createElement("style");
-    s.id = STYLE_ID;
-    s.textContent = "html.kiro-idle-freeze .kiro-idle-anim," +
-      "html.kiro-idle-freeze .kiro-idle-anim::before," +
-      "html.kiro-idle-freeze .kiro-idle-anim::after{" +
-      "animation-play-state:paused !important;" +
-      "-webkit-animation-play-state:paused !important;}";
-    (document.head || document.documentElement).appendChild(s);
-  }
-  function isInfinite(v) {
-    if (!v) return false;
-    v = String(v).replace(/\s+/g, "");
-    return v === "infinite" || v.indexOf("infinite,") !== -1 || v.indexOf(",infinite") !== -1;
-  }
-  function loops(el, pseudo) {
-    try {
-      var cs = getComputedStyle(el, pseudo);
-      return !!cs && cs.animationName !== "none" && isInfinite(cs.animationIterationCount);
-    } catch (e) { return false; }
-  }
-  function tag(el) {
-    if (!el || el.nodeType !== 1) return;
-    if (el.classList.contains("kiro-idle-anim")) return;
-    if (loops(el) || loops(el, "::before") || loops(el, "::after")) {
-      el.classList.add("kiro-idle-anim");
-    }
-  }
-  function scan(root) {
-    if (!root) return;
-    if (root.nodeType === 1) tag(root);
-    if (!root.querySelectorAll) return;
-    var list = root.querySelectorAll("*");
-    for (var i = 0; i < list.length; i++) tag(list[i]);
-  }
+  // Only JS-driven loops are gated while the machine is idle (clock ticks,
+  // cursor polling, visualizer...). CSS animations such as the theme twinkles
+  // and the pet's tail stay on the compositor: pausing them made the app look
+  // frozen/choppy while the user was away, which is worse than the tiny cost.
   var state = window.__kiroIdleState || (window.__kiroIdleState = {
-    observer: null, rafHooked: false, wakeHooked: false, frozen: false, rafQueue: [], rafNext: -1
+    rafHooked: false, wakeHooked: false, frozen: false, rafQueue: [], rafNext: -1
   });
   // Any real interaction in this page wakes it immediately, even before the
   // Rust worker's next tick. This also covers a panel that was frozen while
@@ -142,9 +108,9 @@ const IDLE_JS: &str = r#"(function () {
       if (!document.hidden) wake();
     });
   }
-  // JS-driven loops are invisible to CSS: the season layer's flakes advance
-  // inside requestAnimationFrame and rewrite transform/opacity every frame.
-  // Gate rAF while frozen and flush the queued callbacks on wake.
+  // Gate rAF for the pages that do not opt out, and flush queued callbacks on
+  // wake. The season layer resolves the original callback via `state.rafOrig`
+  // so snow/garland/pet keep animating at all times (see SeasonLayer.tsx).
   function hookRaf() {
     if (state.rafHooked) return;
     state.rafOrig = window.requestAnimationFrame.bind(window);
@@ -168,48 +134,15 @@ const IDLE_JS: &str = r#"(function () {
   }
   window.__kiroIdleFreeze = function (on) {
     if (!document.documentElement) return;
-    ensureStyle();
     hookWake();
-    var rootEl = document.documentElement;
     var i;
     if (on) {
       hookRaf();
       state.frozen = true;
-      rootEl.classList.add("kiro-idle-freeze");
-      scan(document.body || rootEl);
-      if (state.observer) state.observer.disconnect();
-      if (window.MutationObserver) {
-        state.observer = new MutationObserver(function (records) {
-          for (var r = 0; r < records.length; r++) {
-            var rec = records[r];
-            if (rec.type === "attributes") {
-              tag(rec.target);
-              continue;
-            }
-            var added = rec.addedNodes;
-            for (var a = 0; a < added.length; a++) scan(added[a]);
-          }
-        });
-        state.observer.observe(rootEl, {
-          childList: true,
-          subtree: true,
-          attributes: true,
-          attributeFilter: ["class"]
-        });
-      }
-    } else {
-      rootEl.classList.remove("kiro-idle-freeze");
-      if (state.observer) {
-        state.observer.disconnect();
-        state.observer = null;
-      }
-      var marked = document.querySelectorAll(".kiro-idle-anim");
-      for (i = 0; i < marked.length; i++) marked[i].classList.remove("kiro-idle-anim");
-      if (state.rafHooked) {
-        state.frozen = false;
-        var queued = state.rafQueue.splice(0);
-        for (i = 0; i < queued.length; i++) state.rafOrig(queued[i].cb);
-      }
+    } else if (state.rafHooked) {
+      state.frozen = false;
+      var queued = state.rafQueue.splice(0);
+      for (i = 0; i < queued.length; i++) state.rafOrig(queued[i].cb);
     }
   };
   if (document.documentElement) window.__kiroIdleFreeze(__STATE__);
@@ -244,6 +177,28 @@ fn set_memory_level(win: &tauri::WebviewWindow, low: bool) {
 #[cfg(not(target_os = "windows"))]
 fn set_memory_level(_win: &tauri::WebviewWindow, _low: bool) {}
 
+/// Ask V8 to collect its idle heap through the WebView2 DevTools protocol.
+/// The renderers keep a few dozen MB of dead objects around between GC cycles;
+/// collecting once on entering idle hands those pages back to Windows without
+/// touching what is rendered (the actual JS heaps are only a few MB).
+#[cfg(target_os = "windows")]
+fn collect_garbage(win: &tauri::WebviewWindow) {
+    let _ = win.with_webview(|webview| unsafe {
+        use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+        let Ok(core) = webview.controller().CoreWebView2() else {
+            return;
+        };
+        let _ = core.CallDevToolsProtocolMethod(
+            windows::core::w!("HeapProfiler.collectGarbage"),
+            windows::core::w!("{}"),
+            &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(()))),
+        );
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn collect_garbage(_win: &tauri::WebviewWindow) {}
+
 fn set_active(app: &AppHandle, on: bool) {
     if ACTIVE.swap(on, Ordering::Relaxed) == on {
         return;
@@ -261,9 +216,15 @@ fn set_active(app: &AppHandle, on: bool) {
         }
         let _ = win.eval(&script);
         set_memory_level(win, on);
+        if on {
+            collect_garbage(win);
+        }
     }
 
     if on {
+        // Trim as soon as the freeze engages instead of waiting for the
+        // memory saver's next one-second tick.
+        crate::memory_saver::trim_soon();
         crate::diagnostics::log("idle freeze: on");
     } else {
         // Back from idle: raise memory priority before the resumed animations

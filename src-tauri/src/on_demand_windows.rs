@@ -131,13 +131,21 @@ fn build(app: &AppHandle, spec: &Spec) -> Option<WebviewWindow> {
     window.on_window_event(move |event| {
         match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
+                // Settings and Calendar persist every change immediately, so
+                // there is nothing to keep alive once they are closed. Let the
+                // window really close: dropping the page lets the shared
+                // WebView2 renderer release its heap instead of keeping a
+                // hidden tab resident for the rest of the session. Reopening
+                // builds a fresh window through `open()`.
+                if win.label() == SETTINGS || win.label() == CALENDAR {
+                    crate::memory_saver::trim_soon();
+                    return;
+                }
                 api.prevent_close();
                 let _ = win.hide();
-                if win.label() != SETTINGS {
-                    set_memory_level(&win, true);
-                    set_suspended(&win, true);
-                    crate::memory_saver::trim_soon();
-                }
+                set_memory_level(&win, true);
+                set_suspended(&win, true);
+                crate::memory_saver::trim_soon();
             }
             tauri::WindowEvent::Focused(true) => {
                 crate::memory_saver::mark_interaction();
@@ -232,6 +240,19 @@ fn present(win: &WebviewWindow) {
             }
         }
     }
+}
+
+/// Release a hidden WebView2 (e.g. the pet follow window) so it stops holding
+/// a renderer process's worth of memory while it is not on screen.
+pub fn suspend_now(win: &WebviewWindow) {
+    set_memory_level(win, true);
+    set_suspended(win, true);
+}
+
+/// Undo [`suspend_now`] before showing the window again.
+pub fn resume_now(win: &WebviewWindow) {
+    set_suspended(win, false);
+    set_memory_level(win, false);
 }
 
 fn set_memory_level(win: &WebviewWindow, low: bool) {

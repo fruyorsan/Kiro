@@ -12,6 +12,20 @@
  * old behaviour (the published release body), so this file is never required.
  */
 export const RELEASE_NOTES: Record<string, Record<string, string[]>> = {
+  "1.20.29": {
+    en: [
+      "Kiro Themes Lifetime is now ₺215 in Türkiye (down from ₺230); the discount is live on Polar.",
+      "Memory: Kiro's windows now share one renderer, and Settings, Calendar and the hidden pet release their pages when not in use.",
+      "Fixed: the top notch opens on hover right after switching from the bottom-right corner, and snow/garlands no longer step while idle.",
+      "Fullscreen games switch Kiro to an automatic anti-cheat-safe mode: no input hooks, overlays or game-process boosts while playing.",
+    ],
+    tr: [
+      "Kiro Themes Lifetime Türkiye'de artık ₺215 (₺230'dan indi); indirim Polar'da da yayında.",
+      "Bellek: Kiro'nun pencereleri artık tek renderer paylaşıyor; Ayarlar, Takvim ve gizli evcil hayvan kullanılmadığında sayfalarını serbest bırakıyor.",
+      "Düzeltildi: üst çentik sağ alt köşeden geçirilir geçirilmez hover ile açılıyor; kar ve çelenkler boşta takırdamıyor.",
+      "Tam ekran oyunlarda Kiro otomatik anti-cheat uyumlu moda geçiyor: oyun sırasında girdi kancası, overlay ve oyun sürecine hızlandırma yok.",
+    ],
+  },
   "1.20.28": {
     en: [
       "Fixed: the collapsed dock kept animating invisible theme layers every frame.",

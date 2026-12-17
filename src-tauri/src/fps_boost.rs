@@ -88,7 +88,8 @@ struct SavedProcess {
 struct Session {
     pid: u32,
     exe: String,
-    saved: SavedProcess,
+    /// None while `game_compat` is active: the game process is left untouched.
+    saved: Option<SavedProcess>,
     /// Previous global toast setting, if we changed it.
     previous_toasts: Option<u32>,
     toasts_changed: bool,
@@ -836,10 +837,22 @@ fn engage(app: &AppHandle, pid: u32) {
     if !boostable(&exe) {
         return;
     }
-    let Some(saved) = set_process_boost(pid) else {
-        // Protected (anti-cheat) or elevated process: leave it alone. That is
-        // a normal outcome, never an error the user needs to see.
-        return;
+    // Anti-cheat compatibility: never open or modify the game's own process
+    // (priority, power throttling, memory priority) while game_compat runs.
+    // Kernel anti-cheats can treat a foreign process with SET_INFORMATION
+    // rights on the game as tampering. The registry/toast parts below stay,
+    // since they do not touch the game process at all.
+    let saved = if crate::game_compat::active() {
+        None
+    } else {
+        match set_process_boost(pid) {
+            Some(saved) => Some(saved),
+            None => {
+                // Protected (anti-cheat) or elevated process: leave it alone.
+                // That is a normal outcome, never an error the user needs to see.
+                return;
+            }
+        }
     };
     let (previous_toasts, toasts_changed) = mute_toasts(app);
 
@@ -857,16 +870,18 @@ fn engage(app: &AppHandle, pid: u32) {
         if !gaming_tweaks_active() && fps_boost_set_system_tweaks(app.clone(), true).unwrap_or(false) {
             tweaks_forced = true;
         }
-        if let Ok(process) = unsafe {
-            OpenProcess(
-                PROCESS_SET_INFORMATION | PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION,
-                false,
-                pid,
-            )
-        } {
-            unsafe {
-                let _ = SetPriorityClass(process, HIGH_PRIORITY_CLASS);
-                let _ = CloseHandle(process);
+        if !crate::game_compat::active() {
+            if let Ok(process) = unsafe {
+                OpenProcess(
+                    PROCESS_SET_INFORMATION | PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION,
+                    false,
+                    pid,
+                )
+            } {
+                unsafe {
+                    let _ = SetPriorityClass(process, HIGH_PRIORITY_CLASS);
+                    let _ = CloseHandle(process);
+                }
             }
         }
     }
@@ -883,8 +898,9 @@ fn engage(app: &AppHandle, pid: u32) {
     }
     ACTIVE.store(true, Ordering::Relaxed);
     crate::diagnostics::log(&format!(
-        "fps boost: on for {exe} (pid {pid}, {} cores)",
-        std::thread::available_parallelism().map(|c| c.get()).unwrap_or(0)
+        "fps boost: on for {exe} (pid {pid}, {} cores, game process {})",
+        std::thread::available_parallelism().map(|c| c.get()).unwrap_or(0),
+        if saved.is_some() { "boosted" } else { "untouched" }
     ));
     // Count a sighting once per process, not once per alt-tab.
     let count_this = LAST_PROFILE_PID
@@ -910,7 +926,9 @@ fn release(app: &AppHandle) {
         Err(_) => None,
     };
     if let Some(session) = session {
-        restore_process_boost(session.pid, session.saved);
+        if let Some(saved) = session.saved {
+            restore_process_boost(session.pid, saved);
+        }
         if session.toasts_changed {
             restore_toasts(app, session.previous_toasts);
         }

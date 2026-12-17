@@ -1,6 +1,6 @@
 [package]
 name = "kiro"
-version = "1.20.28"
+version = "1.20.29"
 description = ""
 authors = ["fruyorsan"]
 edition = "2021"
@@ -47,7 +47,14 @@ chrono-tz = "0.10"
 # build possible at all: these crates do not compile there.
 [target.'cfg(windows)'.dependencies]
 windows-core = "0.61"
+# Vector/Matrix types used by the Direct2D bindings (native notch renderer).
+windows-numerics = "0.2"
 windows = { version = "0.61", features = [
+  "Win32_Graphics_Direct2D",
+  "Win32_Graphics_Direct2D_Common",
+  "Win32_Graphics_DirectWrite",
+  "Win32_Graphics_DirectComposition",
+  "Win32_UI_HiDpi",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_Shell",
   "Win32_UI_Shell_Common",

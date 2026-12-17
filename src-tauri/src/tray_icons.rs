@@ -97,6 +97,9 @@ fn find_show_hidden_icons_button(automation: &IUIAutomation, tray_root: &IUIAuto
 }
 
 fn send_keys(keys: &[(windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY, bool)]) {
+    if crate::game_compat::active() {
+        return;
+    }
     use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP};
     let inputs: Vec<INPUT> = keys
         .iter()

@@ -1,7 +1,6 @@
 
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::Duration;
-use tauri::Manager;
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -14,9 +13,6 @@ use windows::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, PROCESS_SET_QUOTA,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameA, GetForegroundWindow, GetWindowThreadProcessId,
-};
 
 // EmptyWorkingSet pushes pages out to the pagefile. Doing that every couple of
 // seconds keeps the always-on dock/notch renderers and the GPU process at a
@@ -44,15 +40,7 @@ const RETRIM_MAX_MS: i64 = 600_000;
 
 const STARTUP_GRACE_MS: i64 = 8_000;
 
-// The cursor being this close to a hot edge means a reveal is seconds away, so
-// paging its renderer out now would only make that reveal stutter. 48 px was
-// one mouse movement short: the pointer was already past the guard when the
-// worker looked, the tree got trimmed, and the very next hover paid for it.
-const EDGE_GUARD_PX: i32 = 180;
-
 static BUSY: AtomicBool = AtomicBool::new(false);
-
-static LAST_INTERACTION_MS: AtomicI64 = AtomicI64::new(0);
 
 static TRIM_SOON: AtomicBool = AtomicBool::new(false);
 
@@ -65,11 +53,9 @@ static LOW_PRIORITY: AtomicBool = AtomicBool::new(false);
 
 pub fn init() {
     STARTED_AT_MS.store(crate::utils::get_now_ms(), Ordering::Relaxed);
-    LAST_INTERACTION_MS.store(crate::utils::get_now_ms(), Ordering::Relaxed);
 }
 
 pub fn mark_interaction() {
-    LAST_INTERACTION_MS.store(crate::utils::get_now_ms(), Ordering::Relaxed);
     TRIM_SOON.store(false, Ordering::Relaxed);
     // Back from idle: raise the tree before the user can notice. Without this
     // the first hover after a trim would be served from pages that Windows
@@ -113,70 +99,6 @@ pub fn system_idle_ms() -> i64 {
         let now = windows::Win32::System::SystemInformation::GetTickCount();
         let elapsed = now.wrapping_sub(info.dwTime);
         elapsed as i64
-    }
-}
-
-fn foreground_is_ours() -> bool {
-    unsafe {
-        let hwnd = GetForegroundWindow();
-        if hwnd.0.is_null() {
-            return false;
-        }
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        pid == std::process::id()
-    }
-}
-
-/// The desktop (or the taskbar) owns the screen right after Win+D. That is the
-/// moment the user is most likely to come straight back to the dock, so paging
-/// its renderers out now would only turn the return into a page-fault stall.
-fn foreground_is_desktop() -> bool {
-    unsafe {
-        let hwnd = GetForegroundWindow();
-        if hwnd.0.is_null() {
-            return false;
-        }
-        let mut class = [0u8; 64];
-        let len = GetClassNameA(hwnd, &mut class).max(0) as usize;
-        let name = std::str::from_utf8(&class[..len.min(class.len())]).unwrap_or("");
-        matches!(
-            name,
-            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
-        )
-    }
-}
-
-/// True when the cursor sits near a screen edge, where the dock, notch or the
-/// volume/brightness cards can reveal at any moment. Trimming the renderers then
-/// would turn the next hover into a page-fault stall.
-fn cursor_near_hot_edge() -> bool {
-    unsafe {
-        use windows::Win32::Foundation::POINT;
-        use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
-
-        let mut pt = POINT::default();
-        if GetCursorPos(&mut pt).is_err() {
-            return false;
-        }
-        // The primary monitor always sits at (0, 0) in virtual-screen coordinates.
-        let (mw, mh) = (
-            windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
-                windows::Win32::UI::WindowsAndMessaging::SM_CXSCREEN,
-            ),
-            windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
-                windows::Win32::UI::WindowsAndMessaging::SM_CYSCREEN,
-            ),
-        );
-        let (mx, my) = (0, 0);
-        let inside = pt.x >= mx && pt.x <= mx + mw && pt.y >= my && pt.y <= my + mh;
-        if !inside {
-            return false;
-        }
-        pt.x <= mx + EDGE_GUARD_PX
-            || pt.x >= mx + mw - EDGE_GUARD_PX
-            || pt.y <= my + EDGE_GUARD_PX
-            || pt.y >= my + mh - EDGE_GUARD_PX
     }
 }
 
@@ -378,7 +300,6 @@ pub fn start_reclaim_worker(app: tauri::AppHandle) {
                 // A fullscreen game owns the screen: do not trim or wake renderers
                 // back to NORMAL priority while the game is active.
                 if crate::perf::active() {
-                    LAST_INTERACTION_MS.store(now, Ordering::Relaxed);
                     TRIM_SOON.store(false, Ordering::Relaxed);
                     std::thread::sleep(Duration::from_millis(2_000));
                     continue;
@@ -387,10 +308,7 @@ pub fn start_reclaim_worker(app: tauri::AppHandle) {
                 let busy = BUSY.load(Ordering::Relaxed)
                     || crate::state::MENU_IS_OPEN.load(Ordering::Relaxed)
                     || crate::state::DOCK_IS_DRAGGING.load(Ordering::Relaxed)
-                    || crate::state::OVERLAY_IN_SPLASH.load(Ordering::Relaxed)
-                    || app
-                        .get_webview_window("settings")
-                        .is_some_and(|w| w.is_visible().unwrap_or(false));
+                    || crate::state::OVERLAY_IN_SPLASH.load(Ordering::Relaxed);
 
                 if busy {
                     mark_interaction();
@@ -398,29 +316,18 @@ pub fn start_reclaim_worker(app: tauri::AppHandle) {
                 }
 
                 let forced = TRIM_SOON.swap(false, Ordering::Relaxed);
-                if !forced && foreground_is_ours() {
-                    mark_interaction();
-                    continue;
-                }
 
-                // Win+D: the desktop is in front, the dock is still on screen
-                // and one mouse move away. Do not trim under it.
-                if !forced && foreground_is_desktop() {
-                    mark_interaction();
-                    continue;
-                }
+                // The session-wide input clock is the only judge of "the user
+                // is away". Foreground focus, a visible Settings window, Win+D
+                // on the desktop and a cursor parked near a hot edge all used
+                // to block trimming forever: leaving Settings open (or the
+                // mouse resting by the dock) kept the renderers at full size
+                // for the whole evening. Those states are not interaction; if
+                // the keyboard and mouse have been quiet for SETTLE_MS there
+                // is nobody to stutter.
+                let idle = system_idle_ms();
 
-                // Keep the renderers resident while a reveal is likely, otherwise
-                // the next hover pays for the whole trim in page faults.
-                if !forced && cursor_near_hot_edge() {
-                    mark_interaction();
-                    continue;
-                }
-
-                let since_interaction = now.saturating_sub(LAST_INTERACTION_MS.load(Ordering::Relaxed));
-                let idle = since_interaction.min(system_idle_ms());
-
-                if idle < SETTLE_MS {
+                if !forced && idle < SETTLE_MS {
                     // The user is back at the keyboard. Drop back to the base
                     // interval so the next idle stretch trims promptly again.
                     backoff_ms = RETRIM_MS;

@@ -99,6 +99,9 @@ fn key_for(name: &str) -> Option<VIRTUAL_KEY> {
 /// Presses a shortcut written like "Alt+Space" or "Ctrl+Shift+K": modifiers (Ctrl, Alt, Shift,
 /// Win) then exactly one key. Returns false if it can't be parsed.
 pub fn send_shortcut(spec: &str) -> bool {
+    if crate::game_compat::active() {
+        return false;
+    }
     let mut modifiers = Vec::new();
     let mut key = None;
     for part in spec.split('+').map(str::trim).filter(|p| !p.is_empty()) {

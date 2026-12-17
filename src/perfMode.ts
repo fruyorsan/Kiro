@@ -92,6 +92,12 @@ export function applyGpuOffMode(on: boolean) {
 
 let autoEngaged = false;
 let manualEngaged = typeof localStorage !== "undefined" && localStorage.getItem("kiro-fps-boost-throttled") === "true";
+/** True while the backend is in anti-cheat silent mode for a fullscreen game. */
+let gameCompat = false;
+
+export function isGameCompatActive() {
+  return gameCompat;
+}
 
 function updateEffectiveMode() {
   const active = autoEngaged || manualEngaged;
@@ -118,6 +124,10 @@ export function initPerfMode(pauseAnimationsForWindow = true) {
     updateEffectiveMode();
   });
 
+  const unlistenGameCompat = listen<boolean>("game-compat", (event) => {
+    gameCompat = !!event.payload;
+  });
+
   const unlistenSettings = listen<{ key: string; value: any }>("settings-changed", (event) => {
     if (event.payload.key === "kiro-fps-boost-throttled") {
       manualEngaged = event.payload.value === true || event.payload.value === "true";
@@ -132,11 +142,17 @@ export function initPerfMode(pauseAnimationsForWindow = true) {
       updateEffectiveMode();
     })
     .catch(() => {});
+  invoke<boolean>("get_game_compat")
+    .then((on) => {
+      gameCompat = !!on;
+    })
+    .catch(() => {});
 
   updateEffectiveMode();
 
   return () => {
     unlistenPerf.then((off) => off()).catch(() => {});
+    unlistenGameCompat.then((off) => off()).catch(() => {});
     unlistenSettings.then((off) => off()).catch(() => {});
   };
 }

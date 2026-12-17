@@ -62,6 +62,10 @@ mod packs;
 mod perf;
 #[cfg_attr(not(kiro_windows), path = "unix/game_boost.rs")]
 mod game_boost;
+#[cfg_attr(not(kiro_windows), path = "unix/game_compat.rs")]
+mod game_compat;
+#[cfg_attr(not(kiro_windows), path = "unix/native_notch.rs")]
+mod native_notch;
 #[cfg_attr(not(kiro_windows), path = "unix/fps_boost.rs")]
 mod fps_boost;
 mod ai;
@@ -271,6 +275,7 @@ fn main() {
             quit_kiro,
             get_perf_mode,
             set_manual_perf,
+            game_compat::get_game_compat,
             restart_kiro,
             uninstall_kiro,
             get_diagnostics,
@@ -416,6 +421,13 @@ fn main() {
 
             sync_overlays(app.handle());
 
+            // Native notch (Direct2D/DirectComposition): takes over from the
+            // WebView notch once its window is alive (it parks the WebView
+            // itself). Falls back silently to the WebView notch on failure.
+            if native_notch::enabled(app.handle()) {
+                native_notch::start(app.handle().clone());
+            }
+
             {
                 let ah = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
@@ -453,7 +465,7 @@ fn main() {
             trigger_app_scan();
             let tx = setup_system_worker(app.handle().clone());
             let _ = COMMAND_SENDER.set(tx.clone());
-            let _hook = services::setup_keyboard_hook(app.handle().clone());
+            services::setup_keyboard_hook(app.handle().clone());
             setup_taskbar_hook();
             start_window_style_guard(app.handle().clone());
             setup_audio_visualization(app.handle().clone());
@@ -461,6 +473,21 @@ fn main() {
             memory_saver::start_reclaim_worker(app.handle().clone());
             perf::init(app.handle());
             idle_freeze::init(app.handle());
+            // The pet window starts hidden and is only shown while the pet
+            // follows the cursor or perches on a window. Suspend its WebView2
+            // after startup finishes so its renderer is not kept alive for a
+            // window nobody can see.
+            {
+                let ah = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(4_000));
+                    if let Some(w) = ah.get_webview_window("pet") {
+                        if !w.is_visible().unwrap_or(false) {
+                            crate::on_demand_windows::suspend_now(&w);
+                        }
+                    }
+                });
+            }
 
             // Listen for second-instance signal to open settings
             #[cfg(kiro_windows)]

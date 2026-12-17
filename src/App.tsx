@@ -1284,6 +1284,7 @@ function App() {
 
   useEffect(() => {
     let lastSent = "";
+    let rafId = 0;
     const updateRect = () => {
       if (kiroRef.current && isNotchWindow) {
         const rect = kiroRef.current.getBoundingClientRect();
@@ -1317,10 +1318,23 @@ function App() {
       }
     };
 
+    // Re-measure after the browser has applied the resize. A native window
+    // resize event can arrive before React flips the layout (for example the
+    // top <-> bottom-right notch switch), and moving the notch does not change
+    // its own box size, so ResizeObserver alone never sees that move.
+    const scheduleRect = () => {
+      updateRect();
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        updateRect();
+      });
+    };
+
     updateRect();
-    window.addEventListener('resize', updateRect);
+    window.addEventListener('resize', scheduleRect);
     window.addEventListener('kiro-snowman-change', updateRect);
-    const observer = new ResizeObserver(updateRect);
+    const observer = new ResizeObserver(scheduleRect);
     if (kiroRef.current) observer.observe(kiroRef.current);
 
     let transitionTimer: ReturnType<typeof setInterval> | undefined;
@@ -1335,12 +1349,13 @@ function App() {
     }, 150);
 
     return () => {
-      window.removeEventListener('resize', updateRect);
+      if (rafId) cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', scheduleRect);
       window.removeEventListener('kiro-snowman-change', updateRect);
       observer.disconnect();
       if (transitionTimer !== undefined) clearInterval(transitionTimer);
     };
-  }, [isExpanded, isHidden, windowLabel, scale]);
+  }, [isExpanded, isHidden, windowLabel, scale, notchBottomRight]);
 
   useEffect(() => {
     if (!windowLabel) return;

@@ -30,6 +30,12 @@ unsafe fn is_windows_shell_launcher_window(hwnd: HWND) -> bool {
 }
 
 static KEYBOARD_HOOK_APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
+/// Threads that own the low-level hooks and pump their messages. The hooks can
+/// only be installed, removed and reinstalled from the thread that runs them.
+static KEYBOARD_HOOK_THREAD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static MOUSE_HOOK_THREAD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+const HOOK_MSG_DISABLE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x41;
+const HOOK_MSG_ENABLE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x42;
 
 /// Whether a HUD overlay is enabled. When it's off, its keys and the native flyout stay with Windows.
 fn overlay_enabled(app: &AppHandle, key: &str) -> bool {
@@ -48,16 +54,90 @@ static WIN_B_HELD: AtomicBool = AtomicBool::new(false);
 /// Unassigned virtual key used as the mask key (see send_start_menu_mask).
 const MASK_VK: u16 = 0xE8;
 
-pub fn setup_keyboard_hook(app: AppHandle) -> Option<windows::Win32::UI::WindowsAndMessaging::HHOOK> {
+unsafe fn install_keyboard_hook() -> Option<windows::Win32::UI::WindowsAndMessaging::HHOOK> {
+    match windows::Win32::UI::WindowsAndMessaging::SetWindowsHookExA(
+        windows::Win32::UI::WindowsAndMessaging::WH_KEYBOARD_LL,
+        Some(keyboard_hook_proc),
+        None,
+        0,
+    ) {
+        Ok(h) => Some(h),
+        Err(e) => {
+            crate::diagnostics::log(&format!("keyboard hook install failed: {e}"));
+            None
+        }
+    }
+}
+
+/// Installs the keyboard hook on a dedicated message-pumping thread so
+/// `game_compat` can take it down completely while a fullscreen game runs and
+/// put it back the moment the game is gone.
+pub fn setup_keyboard_hook(app: AppHandle) {
     let _ = KEYBOARD_HOOK_APP_HANDLE.set(app);
-    unsafe {
-        match windows::Win32::UI::WindowsAndMessaging::SetWindowsHookExA(windows::Win32::UI::WindowsAndMessaging::WH_KEYBOARD_LL, Some(keyboard_hook_proc), None, 0) {
-            Ok(h) => Some(h),
-            Err(e) => {
-                crate::diagnostics::log(&format!("keyboard hook install failed: {e}"));
-                None
+    let _ = std::thread::Builder::new().name("keyboard-hook".into()).spawn(|| unsafe {
+        use windows::Win32::System::Threading::GetCurrentThreadId;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DispatchMessageW, GetMessageW, PeekMessageW, TranslateMessage, UnhookWindowsHookEx,
+            MSG, PM_NOREMOVE,
+        };
+        let mut msg = MSG::default();
+        let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+        KEYBOARD_HOOK_THREAD.store(GetCurrentThreadId(), Ordering::Relaxed);
+        let mut hook = if crate::game_compat::active() { None } else { install_keyboard_hook() };
+        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+            match msg.message {
+                HOOK_MSG_DISABLE => {
+                    if let Some(h) = hook.take() {
+                        let _ = UnhookWindowsHookEx(h);
+                        crate::diagnostics::log("keyboard hook removed (game compat)");
+                    }
+                }
+                HOOK_MSG_ENABLE => {
+                    if hook.is_none() {
+                        hook = install_keyboard_hook();
+                        WIN_KEY_DOWN.store(false, Ordering::Relaxed);
+                        WIN_NUMBER_HELD.store(0, Ordering::Relaxed);
+                        WIN_B_HELD.store(false, Ordering::Relaxed);
+                        if hook.is_some() {
+                            crate::diagnostics::log("keyboard hook restored");
+                        }
+                    }
+                }
+                _ => {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
             }
         }
+    });
+}
+
+fn post_hook_command(thread: &std::sync::atomic::AtomicU32, msg: u32) {
+    let tid = thread.load(Ordering::Relaxed);
+    if tid == 0 {
+        return;
+    }
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW(
+            tid,
+            msg,
+            windows::Win32::Foundation::WPARAM(0),
+            windows::Win32::Foundation::LPARAM(0),
+        );
+    }
+}
+
+/// Removes or reinstalls both global low-level input hooks. Anti-cheat systems
+/// treat machine-wide keyboard/mouse hooks and synthetic input as macro/cheat
+/// behaviour, so `game_compat` turns them off for the duration of a fullscreen
+/// game. With the hooks gone the dock is hidden anyway and volume/brightness
+/// keys fall back to the native Windows OSD.
+pub fn set_input_hooks_enabled(enabled: bool) {
+    let msg = if enabled { HOOK_MSG_ENABLE } else { HOOK_MSG_DISABLE };
+    post_hook_command(&KEYBOARD_HOOK_THREAD, msg);
+    post_hook_command(&MOUSE_HOOK_THREAD, msg);
+    if enabled {
+        wake_mouse_worker();
     }
 }
 
@@ -94,6 +174,9 @@ fn win_key_physically_down() -> bool {
 /// Explorer opens Start on a lone Win down/up, and a swallowed Win+Number looks exactly like that.
 /// Tapping an unassigned key first (AutoHotkey's #MenuMaskKey trick) makes it treat Win as a modifier.
 fn send_start_menu_mask() {
+    if crate::game_compat::active() {
+        return;
+    }
     use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY};
     let mask = VIRTUAL_KEY(MASK_VK);
     let inputs = [
@@ -934,6 +1017,9 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
 
             // Only hide the native flyout when our overlay replaces it.
             let hide_osd = |overlay_key: &str| {
+                // While a game runs the overlay stays hidden, so the native OSD
+                // has to stay visible instead of being hidden for nothing.
+                if crate::game_compat::active() { return; }
                 if !overlay_enabled(&handle_system, overlay_key) { return; }
                 use windows::Win32::UI::WindowsAndMessaging::{FindWindowA, ShowWindow, SW_HIDE};
                 let class1 = windows::core::PCSTR(c"NativeHWNDHost".as_ptr() as *const u8);
@@ -1535,6 +1621,10 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                     && !is_video_window(hwnd)
                     && crate::fps_boost::perf_boostable(hwnd);
                 crate::state::CURRENT_FOREGROUND_GAME_FULLSCREEN.store(perf_fullscreen, Ordering::Relaxed);
+                // Anti-cheat compatibility: while a fullscreen game owns the
+                // screen, strip our global input hooks, synthetic input and
+                // over-the-game window touches before anything else reacts.
+                crate::game_compat::update(&handle_visibility, perf_fullscreen);
                 crate::perf::update(&handle_visibility, perf_fullscreen, &fg_title);
                 // Native-hide the dock/notch on the game's monitor so DWM can
                 // hand the swapchain back to independent flip. Uses the same
@@ -2092,6 +2182,16 @@ fn repair_after_show_desktop(app: &AppHandle) {
             continue;
         }
 
+        // The native notch owns the primary monitor while it is active. Showing
+        // the parked WebView notch here (on Win+D / Minimize All) resurrects a
+        // second, WebView-rendered pill next to the native one.
+        if crate::native_notch::parks(&label) {
+            if win.is_visible().unwrap_or(false) {
+                let _ = win.hide();
+            }
+            continue;
+        }
+
         // Never resurrect a dock the user turned off.
         if is_dock
             && crate::utils::get_setting_str(app, "kiro-dock-enabled")
@@ -2361,6 +2461,12 @@ fn apply_capture_ui_state(app: &AppHandle, active: bool) {    if SHUTTING_DOWN.l
     }
     for (label, win) in app.webview_windows() {
         if crate::state::is_notch_label(&label) {
+            // The native notch draws on its own window; keep the WebView notch
+            // parked regardless of the capture state.
+            if crate::native_notch::parks(&label) {
+                let _ = win.hide();
+                continue;
+            }
             if active {
                 let _ = win.set_ignore_cursor_events(true);
                 let _ = win.hide();
@@ -2748,14 +2854,49 @@ fn start_mouse_hook_thread() {
             std::mem::size_of::<THREAD_POWER_THROTTLING_STATE>() as u32,
         );
 
-        if let Err(e) = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), None, 0) {
-            crate::diagnostics::log(&format!("mouse hook install failed: {e}"));
-            return;
-        }
         let mut msg = MSG::default();
+        let _ = windows::Win32::UI::WindowsAndMessaging::PeekMessageW(
+            &mut msg, None, 0, 0, windows::Win32::UI::WindowsAndMessaging::PM_NOREMOVE,
+        );
+        MOUSE_HOOK_THREAD.store(
+            windows::Win32::System::Threading::GetCurrentThreadId(),
+            Ordering::Relaxed,
+        );
+        let mut hook = if crate::game_compat::active() {
+            None
+        } else {
+            match SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), None, 0) {
+                Ok(h) => Some(h),
+                Err(e) => {
+                    crate::diagnostics::log(&format!("mouse hook install failed: {e}"));
+                    None
+                }
+            }
+        };
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+            match msg.message {
+                HOOK_MSG_DISABLE => {
+                    if let Some(h) = hook.take() {
+                        let _ = windows::Win32::UI::WindowsAndMessaging::UnhookWindowsHookEx(h);
+                        crate::diagnostics::log("mouse hook removed (game compat)");
+                    }
+                }
+                HOOK_MSG_ENABLE => {
+                    if hook.is_none() {
+                        match SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), None, 0) {
+                            Ok(h) => {
+                                hook = Some(h);
+                                crate::diagnostics::log("mouse hook restored");
+                            }
+                            Err(e) => crate::diagnostics::log(&format!("mouse hook install failed: {e}")),
+                        }
+                    }
+                }
+                _ => {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
         }
     });
 }
@@ -4199,6 +4340,12 @@ pub fn sync_overlays(app: &AppHandle) {
 
 pub fn register_appbar(window: tauri::WebviewWindow) {
     let label = window.label().to_string();
+    // The native notch owns the primary monitor; an AppBar registration (theme
+    // change, power event, display sync) must not re-show the parked WebView.
+    if crate::native_notch::parks(&label) {
+        let _ = window.hide();
+        return;
+    }
     if let Some(monitor) = crate::monitors::monitor_for_window_label(window.app_handle(), crate::types::WindowKind::Notch, &label) {
         let m_size = monitor.size();
         let m_pos = monitor.position();

@@ -2166,7 +2166,7 @@ dependencies = [
 
 [[package]]
 name = "kiro"
-version = "1.20.28"
+version = "1.20.29"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2193,6 +2193,7 @@ dependencies = [
  "window-vibrancy 0.7.1",
  "windows 0.61.3",
  "windows-core 0.61.2",
+ "windows-numerics",
  "wmi",
  "x11-dl",
 ]

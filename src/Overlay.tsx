@@ -16,7 +16,7 @@ import "./surfaces.css";
 import { SurfaceShape } from "./components/SurfaceShape";
 import { initTheme } from "./theme";
 import { setVisibleInterval } from "./hooks/visibleInterval";
-import { initPerfMode } from "./perfMode";
+import { initPerfMode, isGameCompatActive } from "./perfMode";
 import { useKiroLogo } from "./kiroLogo";
 
 // â”€â”€â”€ App Volume Mixer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -837,6 +837,9 @@ function OverlayApp() {
     // the window can pop up at a stale spot on a multi-monitor setup.
     const showPerfWindow = async () => {
       try {
+        // Never draw over a fullscreen game: anti-cheat systems treat
+        // always-on-top overlay windows over a game as suspicious.
+        if (isGameCompatActive()) return;
         if (hidePerfWindowRef.current) {
           clearTimeout(hidePerfWindowRef.current);
           hidePerfWindowRef.current = null;
@@ -860,6 +863,9 @@ function OverlayApp() {
 
     const unlisten = listen<boolean>("perf-mode", (event) => {
       if (!alive) return;
+      // The game-boost banner stays hidden while the game is running; showing
+      // it would put our overlay window on top of the game.
+      if (event.payload && isGameCompatActive()) return;
       if (!event.payload) {
         setPerfNotice(false);
         if (perfNoticeTimerRef.current) clearTimeout(perfNoticeTimerRef.current);
@@ -946,7 +952,7 @@ function OverlayApp() {
     document.addEventListener('contextmenu', preventContext);
 
     const volPromise = listen("volume-change", (event: any) => {
-      if (splashActiveRef.current || !volumeOverlayEnabled) return;
+      if (splashActiveRef.current || !volumeOverlayEnabled || isGameCompatActive()) return;
       invoke("hide_native_osd");
       const { volume: newVolume, is_muted } = event.payload;
       setVolume(newVolume);
@@ -956,7 +962,7 @@ function OverlayApp() {
     });
 
     const volEdgePromise = listen<boolean>("volume-edge-hover", (event) => {
-      if (splashActiveRef.current || !volumeOverlayEnabled || !volumeEdgeEnabled) return;
+      if (splashActiveRef.current || !volumeOverlayEnabled || !volumeEdgeEnabled || isGameCompatActive()) return;
       if (event.payload) {
         setMode('volume');
         if (timeoutRef.current) clearTimeout(timeoutRef.current);
@@ -967,7 +973,7 @@ function OverlayApp() {
     });
 
     const brightPromise = listen("brightness-change", (event: any) => {
-      if (splashActiveRef.current || !brightnessOverlayEnabled) return;
+      if (splashActiveRef.current || !brightnessOverlayEnabled || isGameCompatActive()) return;
       invoke("hide_native_osd");
       const { brightness: newBrightness } = event.payload;
       setBrightness(newBrightness);
@@ -976,7 +982,7 @@ function OverlayApp() {
     });
 
     const brightEdgePromise = listen<boolean>("brightness-edge-hover", (event) => {
-      if (splashActiveRef.current || !brightnessOverlayEnabled || !brightnessEdgeEnabled) return;
+      if (splashActiveRef.current || !brightnessOverlayEnabled || !brightnessEdgeEnabled || isGameCompatActive()) return;
       if (event.payload) {
         invoke<number>("get_brightness").then((value) => setBrightness(value)).catch(() => {});
         setMode('brightness');

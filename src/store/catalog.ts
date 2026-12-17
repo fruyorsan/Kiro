@@ -230,7 +230,7 @@ export const LIFETIME_PRODUCT: StoreProduct = {
   kind: "bundle",
   nameKey: "store.product.lifetime",
   descKey: "store.product.lifetime.desc",
-  price: "₺230",
+  price: "₺215",
   usd: "~$6.99",
   doner: "≈ 1 zurna 🌯",
   checkoutUrl: "https://buy.polar.sh/polar_cl_qHZCqyazjtSRRg3WBf0TW1gYZqC9G97Dy934f4c9x9W",
