@@ -45,6 +45,10 @@ export const PREMIUM_THEMES: SeasonEffect[] = [
   "minecraft",
   "christmas",
   "arcane",
+  // New shelf entries: the Polar products are not live yet, so the store shows
+  // them as "soon" until their ids and checkout links are filled in.
+  "mosaic",
+  "onyx",
 ];
 
 export function isPremiumTheme(season: string | null | undefined): season is SeasonEffect {
@@ -204,6 +208,34 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     doner: "≈ 1 döner 🥙",
     checkoutUrl: "https://buy.polar.sh/polar_cl_kuFFobZyTXwd9KYETNs5pjDYdmsDbGLozIAAM0gVRjD",
     themes: ["arcane"],
+    allAccess: false,
+    includesPets: false,
+  },
+  {
+    // Polar product not created yet: these placeholder ids match no real
+    // licence, and the empty checkoutUrl keeps the button on "soon".
+    id: "pending-polar-product-mosaic",
+    benefitId: "pending-polar-benefit-mosaic",
+    kind: "theme",
+    nameKey: "store.product.mosaic",
+    descKey: "store.product.mosaic.desc",
+    price: "₺99",
+    usd: "~$2.99",
+    checkoutUrl: "",
+    themes: ["mosaic"],
+    allAccess: false,
+    includesPets: false,
+  },
+  {
+    id: "pending-polar-product-onyx",
+    benefitId: "pending-polar-benefit-onyx",
+    kind: "theme",
+    nameKey: "store.product.onyx",
+    descKey: "store.product.onyx.desc",
+    price: "₺99",
+    usd: "~$2.99",
+    checkoutUrl: "",
+    themes: ["onyx"],
     allAccess: false,
     includesPets: false,
   },

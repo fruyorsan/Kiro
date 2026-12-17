@@ -217,6 +217,8 @@ export function AppearanceTab({
     { value: "rdr", label: t("appearance.season.rdr"), tone: "rdr" },
     { value: "christmas", label: t("appearance.season.christmas"), tone: "christmas" },
     { value: "arcane", label: t("appearance.season.arcane"), tone: "arcane" },
+    { value: "mosaic", label: t("appearance.season.mosaic"), tone: "mosaic" },
+    { value: "onyx", label: t("appearance.season.onyx"), tone: "onyx" },
     { value: "off", label: t("appearance.season.off"), tone: "off" },
   ] as const;
 
@@ -492,6 +494,24 @@ export function AppearanceTab({
                           <path d="M16.6 8.2c1.7.8 2.8 2.3 3.1 4.1" opacity="0.45" />
                           <path d="M6.5 6.4c1.6-.5 2.9.3 3.4 1.6M17.5 6.4c-1.6-.5-2.9.3-3.4 1.6" opacity="0.6" />
                           <path d="M12 9.6l.85 2.15 2.15.85-2.15.85L12 15.6l-.85-2.15L9 12.6l2.15-.85z" fill="currentColor" fillOpacity="0.35" />
+                        </svg>
+                      )}
+                      {opt.value === "mosaic" && (
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                          {/* A rounded photo-tile grid with a little heart chip. */}
+                          <rect x="3.2" y="3.4" width="8.2" height="10.2" rx="2.2" fill="currentColor" fillOpacity="0.22" />
+                          <rect x="13.4" y="3.4" width="7.4" height="6.4" rx="2" />
+                          <rect x="13.4" y="11.6" width="7.4" height="9" rx="2" fill="currentColor" fillOpacity="0.14" />
+                          <rect x="3.2" y="15.4" width="8.2" height="5.2" rx="1.8" />
+                          <path d="M7.3 8.1c-.5-.8-1.8-.45-1.5.5.25.8 1.5 1.65 1.5 1.65s1.25-.85 1.5-1.65c.3-.95-1-1.3-1.5-.5z" fill="currentColor" stroke="none" />
+                        </svg>
+                      )}
+                      {opt.value === "onyx" && (
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                          {/* A faceted black gem with a gold glint. */}
+                          <path d="M7.4 5.2 12 3.4l4.6 1.8 3 5.1L12 20.6 2.4 10.3z" fill="currentColor" fillOpacity="0.24" />
+                          <path d="M2.4 10.3h19.2M7.4 5.2l2.4 5.1L12 20.6l2.2-10.3 2.4-5.1" opacity="0.7" />
+                          <path d="M17.6 3.2l.5 1.4 1.4.5-1.4.5-.5 1.4-.5-1.4-1.4-.5 1.4-.5z" fill="currentColor" stroke="none" />
                         </svg>
                       )}
                       {opt.value === "off" && (

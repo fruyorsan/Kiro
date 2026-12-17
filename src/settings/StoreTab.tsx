@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Boxes, Check, Crown, Eye, Gem, KeyRound, PawPrint, RefreshCw, Skull, Sparkles, Square, Sunset, Trash2, Wand2, Waves, Wine } from "lucide-react";
+import { Boxes, Check, Crown, Diamond, Eye, Gem, KeyRound, LayoutGrid, PawPrint, RefreshCw, Skull, Sparkles, Square, Sunset, Trash2, Wand2, Waves, Wine } from "lucide-react";
 import { useT } from "../i18n";
 import { hasLoadedPack, useInstalledPacks } from "../packs/packStore";
 import {
@@ -46,6 +46,8 @@ function ThemeIcon({ theme }: { theme: SeasonEffect }) {
   if (theme === "minecraft") return <Boxes size={19} strokeWidth={1.7} />;
   if (theme === "christmas") return <Sparkles size={19} strokeWidth={1.7} />;
   if (theme === "arcane") return <Wand2 size={19} strokeWidth={1.7} />;
+  if (theme === "mosaic") return <LayoutGrid size={19} strokeWidth={1.7} />;
+  if (theme === "onyx") return <Diamond size={19} strokeWidth={1.7} />;
   return <Waves size={19} strokeWidth={1.7} />;
 }
 

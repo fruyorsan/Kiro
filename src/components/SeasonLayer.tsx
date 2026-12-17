@@ -4055,6 +4055,8 @@ export function SeasonLayer({
         christmas: ["Ho ho! 🎄", "Sıcacık yılbaşı ♥", "Zil sesi!"],
         minecraft: ["Işıl ışıl! ✦", "Fener yandı!", "Blok dostu ♥"],
         venom: ["Simbiyoz ♥", "Karanlık güç!", "Ağ örüldü ✦"],
+        mosaic: ["Kart akışı! ✨", "Kalp geldi ♥", "Beyaz pano!"],
+        onyx: ["Gece parıltısı ✦", "Oniks gibi ♥", "Siyah cam!"],
       };
       const themeQuotesEn: Partial<Record<SeasonEffect, string[]>> = {
         aurora: ["Northern glow! ✨", "Stardust ♥", "Crisp polar breeze!"],
@@ -4063,6 +4065,8 @@ export function SeasonLayer({
         christmas: ["Festive cheer! 🎄", "Warm lights ♥", "Jingle bells!"],
         minecraft: ["Glowing! ✦", "Lantern lit!", "Block buddy ♥"],
         venom: ["Symbiote ♥", "Dark energy!", "Web spun ✦"],
+        mosaic: ["Card feed! ✨", "New reaction ♥", "Fresh white board!"],
+        onyx: ["Midnight glint ✦", "Sharp as onyx ♥", "Black glass!"],
       };
       const lines = tr
         ? [

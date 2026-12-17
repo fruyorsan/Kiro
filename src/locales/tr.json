@@ -933,6 +933,8 @@
   "appearance.season.aurora": "Kutup Işığı",
   "appearance.season.christmas": "Noel",
   "appearance.season.arcane": "Büyücülük",
+  "appearance.season.mosaic": "Mozaik",
+  "appearance.season.onyx": "Oniks",
   "appearance.season.ember": "Kor",
   "appearance.season.yozakura": "Gece Sakura",
   "appearance.season.off": "Kapalı",
@@ -1011,5 +1013,9 @@
   "store.product.christmas": "Yılbaşı (Christmas)",
   "store.product.christmas.desc": "Çam çelengi, sıcak yılbaşı ışıkları, çobanpüskülü ve ren geyiği.",
   "store.product.arcane": "Hogwarts (Büyücülük)",
-  "store.product.arcane.desc": "Antik altın telde defne çelengi, parlayan yıldızlar ve altın snitch."
+  "store.product.arcane.desc": "Antik altın telde defne çelengi, parlayan yıldızlar ve altın snitch.",
+  "store.product.mosaic": "Mozaik (Kart Akışı)",
+  "store.product.mosaic.desc": "Bembeyaz kart akışı: yuvarlatılmış fotoğraf karoları, kalp tepkileri, sohbet baloncukları ve bildirim rozetleri.",
+  "store.product.onyx": "Oniks (Siyah)",
+  "store.product.onyx.desc": "Siyah obsidyen cam, gümüş damarlar, altın çizgiler ve parlak kara inci süslemeler."
 }

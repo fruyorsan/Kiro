@@ -32,7 +32,9 @@ export type SeasonEffect =
   | "rdr"
   | "aurora"
   | "christmas"
-  | "arcane";
+  | "arcane"
+  | "mosaic"
+  | "onyx";
 
 export const SEASON_SETTING = "kiro-season-theme";
 
@@ -54,6 +56,8 @@ export const SEASON_EFFECTS: SeasonEffect[] = [
   "rdr",
   "christmas",
   "arcane",
+  "mosaic",
+  "onyx",
 ];
 
 /** Themes that grow the ivy-style vine on the perimeter. */
@@ -63,7 +67,8 @@ export function isVineSeason(season: string | null | undefined): boolean {
     season === "tentacle" || season === "bordeaux" ||
     season === "eclipse" || season === "helios" || season === "wave" ||
     season === "minecraft" || season === "rdr" ||
-    season === "aurora" || season === "christmas" || season === "arcane";
+    season === "aurora" || season === "christmas" || season === "arcane" ||
+    season === "mosaic" || season === "onyx";
 }
 
 /** The calendar pick, for `auto`. Northern hemisphere, month-based. */
@@ -90,6 +95,9 @@ export function resolveSeason(raw: string | null | undefined, now = new Date()):
   // The wizarding theme ships under a few names so old settings and shortcuts
   // keep resolving to it.
   if (value === "arcane" || value === "hogwarts" || value === "wizard" || value === "wizarding") return "arcane";
+  // Card-feed light theme and the obsidian black theme.
+  if (value === "mosaic" || value === "feed" || value === "cards") return "mosaic";
+  if (value === "onyx" || value === "obsidian" || value === "black") return "onyx";
   // Legacy names from the first release of the effect.
   if (value === "winter") return "snow";
   if (value === "spring") return "blossom";
