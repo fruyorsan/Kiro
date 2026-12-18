@@ -2,7 +2,7 @@
 
 https://github.com/user-attachments/assets/99598ba5-b593-4502-bcd5-5cddd6102739
 
-<sub>68 seconds: the notch, live panels, seventeen effects, AI in the notch and the dock.</sub>
+<sub>68 seconds: the notch, live panels, seasonal effects, AI in the notch and the dock.</sub>
 
 <br />
 
@@ -57,7 +57,7 @@ out of the way the moment a game goes fullscreen.
   battery, weather, calendar and timers live in the notch.
 - **A dock that behaves like a dock.** Real icons, real window previews, pinned
   apps, running apps and notification dots, without the taskbar.
-- **Dressed for the season.** Seventeen seasonal themes curl around the notch and dock
+- **Dressed for the season.** Twenty-three seasonal themes curl around the notch and dock
   edges, four surface styles go from solid to liquid glass, and the accent, presets,
   opacity and mascot are yours.
 - **AI without a browser tab.** Seven assistants answer inside the notch —
@@ -68,8 +68,9 @@ out of the way the moment a game goes fullscreen.
 - **Pictures in, PDF out.** Drop pictures on the shelf and get them back as a
   single PDF, or as JPG, PNG, WebP and ICO; several images merge in the order
   you dropped them.
-- **Focus, without a timer app.** Pomodoro and guided breathing live in the
-  notch, with break alerts and Do Not Disturb switched on while a session runs.
+- **Focus, without a timer app.** Pomodoro, guided breathing and a daily water
+  intake tracker live in the notch, with break alerts and Do Not Disturb switched
+  on while a session runs.
 
 ## Features
 
@@ -86,14 +87,16 @@ out of the way the moment a game goes fullscreen.
 | **Light on the system** | Audio capture, cursor tracking and thumbnail work pause themselves when nothing needs them. Seasonal particles are compositor-only and stop in games. Memory Saver hands unused RAM back to Windows. |
 | **Notes with pictures** | A small notebook in the dock: name a note, give it a colour, attach up to six pictures and export it as text. Pictures are downscaled so the notebook stays light. |
 | **Pictures in, PDF out** | Drop pictures on the notch and convert them to PDF, JPG, PNG, WebP or ICO. Several images merge into one PDF in the order you dropped them, and the same panel compresses heavy files. |
-| **Focus, without a timer app** | Pomodoro and guided breathing live in the notch: 25/5, 50/10 and 15/3 presets or your own, pause and restart, break alerts, 4-4-4, box and 4-7-8 breathing, and Do Not Disturb switched on for you while a session runs. |
+| **Focus, without a timer app** | Pomodoro, guided breathing and a daily water intake tracker live in the notch: 25/5, 50/10 and 15/3 presets or your own, pause and restart, break alerts, 4-4-4, box and 4-7-8 breathing, and Do Not Disturb switched on for you while a session runs. |
+| **Offline prayer times** | Optional status widget computed locally (Diyanet angles, no network or API key required) showing the next prayer time, with the full day's schedule on hover. |
+| **Startup greeting &amp; UI font** | Optional time-of-day greeting animation when the notch opens, plus a live interface font switcher (**Modern / Plus Jakarta Sans** or **Classic / Inter**) in Settings › General. |
 | **Automatic Performance Mode** | When a fullscreen game or app is in front, Kiro stops capturing previews/icons, slows background polling, disables blur and animation work, stops trimming memory, and hides its always-on-top windows at the OS level so the game keeps direct-to-screen flip. Everything returns on exit. |
 
 <div align="center"><sub>Kiro's core is free and open source. Optional premium themes and pets are sold as one-time purchases; sponsoring or a star keeps the weekly releases coming.</sub></div>
 
 ## Themes and seasons
 
-Kiro ships four surfaces and twenty-one seasonal themes that work together. Everything
+Kiro ships four surfaces and twenty-three seasonal themes that work together. Everything
 lives in **Settings › Appearance**, behind a live preview of the notch and dock.
 
 <div align="center">
@@ -120,7 +123,7 @@ dew and wet leaves. **Autumn** hangs leaves and berries. **Blossom** adds petals
 and closed buds. Free alongside them: **Aurora**, **Gilded**, **Black
 Eclipse** and **Solar Halo**; the store adds **Venom**, **Blood**, **Black
 Tentacles**, **Great Wave**, **Marble Ivy**, **RDR Frontier**, **Minecraft
-Lantern**, **Christmas**, **Wizarding**, **Mosaic**, **Onyx**, **Blush** and **Lotus**. Each theme brings its own pet. **Automatic** follows the
+Lantern**, **Christmas**, **Wizarding**, **Mosaic**, **Onyx**, **Blush**, **Lotus**, **Autumn Deluxe (Maple)** and **Blossom Deluxe (Sakura)**. Each theme brings its own pet. **Automatic** follows the
 calendar month, or pin one effect, or turn the layer off. The effect is about
 twenty composited spans per window — no canvas, no timers, no per-frame React
 work — so it costs no measurable memory, and
@@ -134,7 +137,7 @@ splash and Settings at once.
 ## Premium themes and pets
 
 Kiro ships with eight free seasonal themes (Snow &amp; Ice, Aurora, Rain Ivy,
-Autumn, Blossom, Gilded, Black Eclipse, Solar Halo). The store adds thirteen more,
+Autumn, Blossom, Gilded, Black Eclipse, Solar Halo). The store adds fifteen more,
 delivered as signed external `.kiropack` bundles — sold individually or as one
 lifetime bundle:
 
@@ -151,6 +154,8 @@ lifetime bundle:
 - **Onyx** — black obsidian glass, chrome edges, gold seams &amp; black pearl charms, black cat pet
 - **Blush** — pink pearl card feed, rose-petal flakes &amp; heart bubbles, champagne-gold glints, blush bunny pet **Pamuk**
 - **Lotus** — dark emerald water, sage-jade veins &amp; rose-gold seams, lotus blossoms and a white swan pet **Kuğu**
+- **Autumn Deluxe (Maple)** — full autumn garland, hanging maple leaves, glowing berries, warm amber lights &amp; a fox companion
+- **Blossom Deluxe (Sakura)** — full spring garland, blooming cherry branches, drifting petals, soft pink glow &amp; a blossom bird companion
 
 Pets are their own pack: **Kiro Pets** (₺149) unlocks every pet on both the dock
 and the notch — including cursor-following companions, petting, and every pet
