@@ -93,7 +93,7 @@ out of the way the moment a game goes fullscreen.
 
 ## Themes and seasons
 
-Kiro ships four surfaces and nineteen seasonal themes that work together. Everything
+Kiro ships four surfaces and twenty-one seasonal themes that work together. Everything
 lives in **Settings › Appearance**, behind a live preview of the notch and dock.
 
 <div align="center">
@@ -120,7 +120,7 @@ dew and wet leaves. **Autumn** hangs leaves and berries. **Blossom** adds petals
 and closed buds. Free alongside them: **Aurora**, **Gilded**, **Black
 Eclipse** and **Solar Halo**; the store adds **Venom**, **Blood**, **Black
 Tentacles**, **Great Wave**, **Marble Ivy**, **RDR Frontier**, **Minecraft
-Lantern**, **Christmas**, **Wizarding**, **Mosaic** and **Onyx**. Each theme brings its own pet. **Automatic** follows the
+Lantern**, **Christmas**, **Wizarding**, **Mosaic**, **Onyx**, **Blush** and **Lotus**. Each theme brings its own pet. **Automatic** follows the
 calendar month, or pin one effect, or turn the layer off. The effect is about
 twenty composited spans per window — no canvas, no timers, no per-frame React
 work — so it costs no measurable memory, and
@@ -134,7 +134,7 @@ splash and Settings at once.
 ## Premium themes and pets
 
 Kiro ships with eight free seasonal themes (Snow &amp; Ice, Aurora, Rain Ivy,
-Autumn, Blossom, Gilded, Black Eclipse, Solar Halo). The store adds eleven more,
+Autumn, Blossom, Gilded, Black Eclipse, Solar Halo). The store adds thirteen more,
 delivered as signed external `.kiropack` bundles — sold individually or as one
 lifetime bundle:
 
@@ -149,6 +149,8 @@ lifetime bundle:
 - **Wizarding** — midnight indigo, brass stars, glowing parchment &amp; owl/cat charms
 - **Mosaic** — bright white card feed, rounded photo tiles, heart reactions &amp; chat bubbles, photo-card buddy pet
 - **Onyx** — black obsidian glass, chrome edges, gold seams &amp; black pearl charms, black cat pet
+- **Blush** — pink pearl card feed, rose-petal flakes &amp; heart bubbles, champagne-gold glints, blush bunny pet **Pamuk**
+- **Lotus** — dark emerald water, sage-jade veins &amp; rose-gold seams, lotus blossoms and a white swan pet **Kuğu**
 
 Pets are their own pack: **Kiro Pets** (₺149) unlocks every pet on both the dock
 and the notch — including cursor-following companions, petting, and every pet

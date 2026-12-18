@@ -10,7 +10,7 @@ import {
   productForBenefit,
   type StoreProduct,
 } from "./catalog";
-import { syncPacksForKey } from "../packs/packStore";
+import { hasLoadedPack, reloadInstalledPacks, syncPacksForKey } from "../packs/packStore";
 
 /**
  * Where the build before licence activation kept its records. It is only read
@@ -39,6 +39,7 @@ export interface Entitlements {
   themes: SeasonEffect[];
   allAccess: boolean;
   pets: boolean;
+  audioReactive: boolean;
   checkedAt: number;
 }
 
@@ -60,7 +61,7 @@ interface PolarLicenseKey {
   expires_at?: string | null;
 }
 
-const EMPTY: Entitlements = { themes: [], allAccess: false, pets: false, checkedAt: 0 };
+const EMPTY: Entitlements = { themes: [], allAccess: false, pets: false, audioReactive: false, checkedAt: 0 };
 
 function parseList(raw: string | null | undefined): StoredLicense[] {
   if (!raw) return [];
@@ -98,6 +99,7 @@ function compute(list: StoredLicense[]): Entitlements {
   const themes = new Set<SeasonEffect>();
   let allAccess = false;
   let pets = false;
+  let audioReactive = false;
   let checkedAt = 0;
   for (const license of list) {
     if (!license.activationId || !isGranted(license.status) || isExpired(license)) continue;
@@ -105,14 +107,16 @@ function compute(list: StoredLicense[]): Entitlements {
     if (!product) continue;
     if (product.allAccess) {
       allAccess = true;
+      audioReactive = true;
       for (const theme of product.themes) themes.add(theme);
     } else {
       for (const theme of product.themes) themes.add(theme);
     }
     if (product.includesPets) pets = true;
+    if (product.includesAudioReactive) audioReactive = true;
     checkedAt = Math.max(checkedAt, license.checkedAt);
   }
-  return { themes: Array.from(themes), allAccess, pets, checkedAt };
+  return { themes: Array.from(themes), allAccess, pets, audioReactive, checkedAt };
 }
 
 let rawLicenses: StoredLicense[] = [];
@@ -191,6 +195,9 @@ listen("kiro-license-changed", () => {
       if (stored.length === 0 && rawLicenses.length === 0) return;
       rawLicenses = stored;
       notify();
+      // A key activated in another window (or a reinstall that restored the
+      // keychain) must also repair packs that are not on disk yet.
+      void ensurePacksSynced();
     } catch {
       /* offline or no keychain: keep the current view */
     }
@@ -216,12 +223,114 @@ function packIdsForProduct(product: StoreProduct): string[] {
   return ids;
 }
 
-function triggerPackSync(license: StoredLicense, product: StoreProduct): void {
+const packSyncJobs = new Map<string, Promise<boolean>>();
+/** Backoff for pack downloads after a failure (network down at login, 5xx, ...). */
+const PACK_SYNC_RETRY_MS = [5_000, 15_000, 45_000, 120_000, 300_000];
+let packRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let packRetryAttempt = 0;
+
+function resetPackRetry() {
+  if (packRetryTimer !== null) {
+    clearTimeout(packRetryTimer);
+    packRetryTimer = null;
+  }
+  packRetryAttempt = 0;
+}
+
+function schedulePackRetry() {
+  if (typeof window === "undefined" || packRetryTimer !== null) return;
+  if (packRetryAttempt >= PACK_SYNC_RETRY_MS.length) return;
+  const delay = PACK_SYNC_RETRY_MS[packRetryAttempt];
+  packRetryAttempt += 1;
+  packRetryTimer = setTimeout(() => {
+    packRetryTimer = null;
+    void ensurePacksSynced();
+  }, delay);
+}
+
+function requestPackSync(serverUrl: string, license: StoredLicense, packIds: string[]): Promise<boolean> {
+  const ids = Array.from(new Set(packIds)).sort();
+  const jobKey = `${license.activationId}:${ids.join(",")}`;
+  const running = packSyncJobs.get(jobKey);
+  if (running) return running;
+  const job = syncPacksForKey(serverUrl, license.key, license.activationId, ids)
+    .catch(() => false)
+    .finally(() => {
+      if (packSyncJobs.get(jobKey) === job) packSyncJobs.delete(jobKey);
+    });
+  packSyncJobs.set(jobKey, job);
+  return job;
+}
+
+export interface PackSyncOptions {
+  /** Re-download every pack even when it is already loaded. */
+  force?: boolean;
+  /** Restrict the repair to these pack ids (for example the theme just picked). */
+  ids?: string[];
+  /** Clear the backoff counter, used by explicit Retry buttons. */
+  immediate?: boolean;
+}
+
+/**
+ * Downloads every entitled pack that is missing on disk and retries failures
+ * with a backoff. Packs used to be synced fire-and-forget only from
+ * `refreshLicenses`: a start made before the network was ready (or any
+ * transient error) left a licensed premium theme with no .kiropack, so
+ * `SeasonLayer` painted nothing and no error was ever shown.
+ */
+export async function ensurePacksSynced(options: PackSyncOptions = {}): Promise<boolean> {
+  if (options.immediate) resetPackRetry();
   const serverUrl = getPackServerUrl();
-  if (!serverUrl || !license.activationId) return;
-  const packIds = packIdsForProduct(product);
-  if (packIds.length === 0) return;
-  void syncPacksForKey(serverUrl, license.key, license.activationId, packIds);
+  if (!serverUrl) return false;
+  try {
+    await reloadInstalledPacks();
+  } catch {
+    /* browser preview: no pack backend */
+  }
+  const eligible = rawLicenses.filter(
+    (license) => !!license.activationId && isGranted(license.status) && !isExpired(license)
+  );
+  if (eligible.length === 0) {
+    resetPackRetry();
+    return true;
+  }
+  const jobs: Promise<boolean>[] = [];
+  for (const license of eligible) {
+    const product = productForBenefit(license.benefitId);
+    if (!product) continue;
+    let ids = packIdsForProduct(product);
+    if (options.ids) ids = ids.filter((id) => options.ids!.includes(id));
+    const target = options.force ? ids : ids.filter((id) => !hasLoadedPack(id));
+    if (target.length === 0) continue;
+    jobs.push(requestPackSync(serverUrl, license, target));
+  }
+  if (jobs.length === 0) {
+    resetPackRetry();
+    return true;
+  }
+  const results = await Promise.all(jobs);
+  // The backend returns Ok when at least one pack of a batch downloaded, so a
+  // boolean result alone is not enough: check whether any entitled pack is
+  // still missing and keep retrying until the set is complete.
+  const stillMissing = eligible.some((license) => {
+    const product = productForBenefit(license.benefitId);
+    return !!product && packIdsForProduct(product).some((id) => !hasLoadedPack(id));
+  });
+  const ok = results.every(Boolean) && !stillMissing;
+  if (ok) resetPackRetry();
+  else schedulePackRetry();
+  return ok;
+}
+
+/** Re-check missing packs right away; used by the "retry download" buttons. */
+export function retryPacksNow(): Promise<boolean> {
+  return ensurePacksSynced({ immediate: true });
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("online", () => {
+    void ensurePacksSynced({ immediate: true });
+  });
 }
 
 export function areLicensesLoaded(): boolean {
@@ -244,6 +353,11 @@ export function entitlementHasTheme(
   if (!isPremiumTheme(season)) return true;
   if (DEV_UNLOCK) return true;
   return entitlements.allAccess || entitlements.themes.includes(season);
+}
+
+export function entitlementHasAudioReactive(entitlements: Entitlements): boolean {
+  if (DEV_UNLOCK) return true;
+  return entitlements.allAccess || entitlements.audioReactive;
 }
 
 function unwrapLicenseKey(result: PolarActivation | PolarLicenseKey): PolarLicenseKey {
@@ -362,7 +476,7 @@ export async function activateLicense(rawKey: string): Promise<ActivationResult>
     const list = rawLicenses.filter((item) => item.key !== key);
     list.push(license);
     await persist(list);
-    triggerPackSync(license, product);
+    void ensurePacksSynced({ ids: packIdsForProduct(product) });
     return { product, license };
   } finally {
     activationLock = false;
@@ -450,12 +564,10 @@ export async function refreshLicenses(): Promise<RefreshResult> {
     rawLicenses = next;
     notify();
   }
-  if (!offline) {
-    for (const lic of next) {
-      const prod = productForBenefit(lic.benefitId);
-      if (prod) triggerPackSync(lic, prod);
-    }
-  }
+  // Sync regardless of the Polar result: the pack worker may still be
+  // reachable (or every pack already on disk, which makes this a no-op), and a
+  // missing pack gets retried with backoff instead of waiting for next launch.
+  void ensurePacksSynced();
   return { offline, dropped, reactivated };
 }
 

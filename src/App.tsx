@@ -1268,16 +1268,30 @@ function App() {
       event.preventDefault();
       closeAi();
     };
+    // Borrowing the keyboard moves activation onto the notch, and WebView2
+    // emits a transient window blur while that happens. Closing on the first
+    // blur event killed the AI panel a few milliseconds after clicking the AI
+    // button (the same trap the dock menu had). Wait, then close only when
+    // focus has really left the notch.
+    let blurTimer: ReturnType<typeof setTimeout> | undefined;
     const onBlur = () => {
-      invoke("set_window_keyboard_focus", { enabled: false, restorePrevious: false }).catch(() => {});
-      setAiOpen(false);
+      clearTimeout(blurTimer);
+      blurTimer = setTimeout(() => {
+        if (document.hasFocus()) return;
+        invoke("set_window_keyboard_focus", { enabled: false, restorePrevious: false }).catch(() => {});
+        closeAi();
+      }, 350);
     };
+    const onFocus = () => clearTimeout(blurTimer);
     window.addEventListener("keydown", onKey);
     window.addEventListener("blur", onBlur);
+    window.addEventListener("focus", onFocus);
     return () => {
       clearTimeout(timer);
+      clearTimeout(blurTimer);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("blur", onBlur);
+      window.removeEventListener("focus", onFocus);
       invoke("set_window_keyboard_focus", { enabled: false, restorePrevious: false }).catch(() => {});
     };
   }, [aiOpen, closeAi]);
@@ -2705,7 +2719,13 @@ function App() {
     e.stopPropagation();
     const nextMode = notchMode === "fixed" ? "smart" : notchMode === "smart" ? "peek" : "fixed";
     setNotchMode(nextMode);
+    // Persist the global mode like the dock tile does. The per-monitor setter
+    // alone was ignored on single-monitor setups (resolve_mode_for_label reads
+    // only the global key there), so the settings-changed refresh reverted the
+    // tile to the old mode right after the click.
+    localStorage.setItem("kiro-notch-mode", nextMode);
     try {
+      await invoke("save_setting", { key: "kiro-notch-mode", value: nextMode });
       await invoke("set_notch_mode_for_window", { mode: nextMode });
       await invoke("change_notch_mode", { mode: nextMode });
     } catch (err) {
@@ -3232,6 +3252,31 @@ function App() {
       setCompactVolumeExpanded(false);
     }
   }, [isHovered, mediaLayout, kiroMode]);
+
+  // While the AI panel is open, leaving the notch on purpose keeps it hovered
+  // so the user can type. Once the panel closes because focus/pointer left
+  // (outside click, clicking another window), that held-open state was never
+  // released: the command center stayed stuck on screen with the pointer
+  // elsewhere, swallowing clicks meant for the window underneath. onMouseLeave
+  // is the reliable local signal that the pointer is really off the notch, so
+  // collapse when it is false.
+  const isNotchHoveredRef = useRef(false);
+  isNotchHoveredRef.current = isNotchHovered;
+  const aiWasOpenRef = useRef(false);
+  useEffect(() => {
+    if (aiOpen) {
+      aiWasOpenRef.current = true;
+      return;
+    }
+    if (!aiWasOpenRef.current) return;
+    aiWasOpenRef.current = false;
+    if (isNotchHoveredRef.current) return;
+    setIsHovered(false);
+    if (kiroMode === 'command-center' || kiroMode === 'calendar' || kiroMode === 'shelf') {
+      rememberedModeRef.current = kiroMode;
+    }
+    setKiroMode(mediaInfo.has_media && isPlaying && settingsMusicCompactNotch ? 'music' : 'status');
+  }, [aiOpen, kiroMode, mediaInfo.has_media, isPlaying, settingsMusicCompactNotch]);
 
 
 

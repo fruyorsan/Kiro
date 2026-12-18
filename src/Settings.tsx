@@ -330,6 +330,8 @@ function SettingsApp() {
               handleScaleChange={settings.handleScaleChange}
               fpsThrottled={settings.fpsThrottled}
               toggleFpsThrottled={settings.toggleFpsThrottled}
+              audioReactive={settings.audioReactive}
+              toggleAudioReactive={settings.toggleAudioReactive}
               launchThemePreview={settings.launchThemePreview}
               toggleLaunchThemePreview={settings.toggleLaunchThemePreview}
             />

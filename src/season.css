@@ -5,6 +5,7 @@
   z-index: 6;
   border-radius: var(--season-radius, 18px);
   clip-path: inset(-80px -28px -80px -28px);
+  transition: opacity 0.15s ease-out;
 }
 
 .season-layer.is-paused {
@@ -31,6 +32,31 @@ html.perf-lite .season-layer {
   position: absolute;
   pointer-events: none;
   overflow: visible;
+}
+
+.season-perimeter-canvas {
+  position: absolute;
+  pointer-events: none;
+}
+
+.season-perimeter-motion {
+  position: absolute;
+  pointer-events: none;
+  overflow: visible;
+  transform-origin: 18px 18px;
+  will-change: transform;
+}
+
+/* Disable ornament CSS animations during the ~250ms open/close resize so live
+   contour updates don't spawn Web Animations on rebuilt frames, while keeping
+   full resting opacity and the theme's drop-shadow filter so the settle handoff
+   to the cached canvas is visually seamless. */
+.season-layer.is-resizing * {
+  animation: none !important;
+}
+
+.season-perimeter-dynamic {
+  transform-origin: 18px 18px;
 }
 
 .season-frost-canvas {
@@ -107,7 +133,15 @@ html.perf-lite .season-layer {
   overflow: visible;
 }
 
-.season-flake,
+.season-flake {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
 .season-scattered,
 .season-ripple {
   position: absolute;
@@ -115,7 +149,6 @@ html.perf-lite .season-layer {
   left: 0;
   pointer-events: none;
   opacity: 0;
-  will-change: transform, opacity;
 }
 
 /* Snowflakes */
@@ -1340,4 +1373,48 @@ html.perf-lite .season-layer {
   opacity: 0;
   box-shadow: 0 3px 8px rgba(0, 0, 0, 0.48);
   transition: opacity 0.18s ease;
+}
+
+/* Lifetime Audio-Reactive Aura & Dancing Pet Notes */
+.season-audio-aura {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  will-change: opacity, transform;
+  --aura-color: var(--kiro-accent, rgba(255, 94, 138, 0.72));
+  box-shadow:
+    0 0 18px 2px color-mix(in srgb, var(--aura-color) 55%, transparent),
+    inset 0 0 14px color-mix(in srgb, var(--aura-color) 32%, transparent);
+}
+
+.season-lotus .season-audio-aura { --aura-color: #fb86ad; }
+.season-aurora .season-audio-aura { --aura-color: #2ee6a6; }
+.season-arcane .season-audio-aura { --aura-color: #f5c84c; }
+.season-christmas .season-audio-aura { --aura-color: #ff6b6b; }
+.season-rdr .season-audio-aura { --aura-color: #ff7a33; }
+.season-venom .season-audio-aura { --aura-color: #d8e6f5; }
+.season-blush .season-audio-aura { --aura-color: #ff85b3; }
+.season-gilded .season-audio-aura { --aura-color: #ffd166; }
+.season-snow .season-audio-aura { --aura-color: #93d5ff; }
+
+.season-pet-note {
+  position: absolute;
+  top: -12px;
+  left: 0;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  color: #fff;
+  text-shadow: 0 0 8px var(--kiro-accent, #ff5e8a), 0 1px 3px rgba(0, 0, 0, 0.75);
+  pointer-events: none;
+  opacity: 0;
+  will-change: transform, opacity;
+  z-index: 12;
+}
+
+.season-pet-note-bottom {
+  top: auto;
+  bottom: -12px;
 }

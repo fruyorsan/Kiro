@@ -49,6 +49,8 @@ export const PREMIUM_THEMES: SeasonEffect[] = [
   // them as "soon" until their ids and checkout links are filled in.
   "mosaic",
   "onyx",
+  "blush",
+  "lotus",
 ];
 
 export function isPremiumTheme(season: string | null | undefined): season is SeasonEffect {
@@ -74,6 +76,7 @@ export interface StoreProduct {
   themes: SeasonEffect[];
   allAccess: boolean;
   includesPets: boolean;
+  includesAudioReactive?: boolean;
 }
 
 /**
@@ -212,30 +215,58 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     includesPets: false,
   },
   {
-    // Polar product not created yet: these placeholder ids match no real
-    // licence, and the empty checkoutUrl keeps the button on "soon".
-    id: "pending-polar-product-mosaic",
-    benefitId: "pending-polar-benefit-mosaic",
+    id: "535f5d48-5a15-47aa-b6eb-af2c2ed6f99c",
+    benefitId: "6baa6a7a-a703-427f-82d1-f410c3226b17",
     kind: "theme",
     nameKey: "store.product.mosaic",
     descKey: "store.product.mosaic.desc",
     price: "₺99",
     usd: "~$2.99",
-    checkoutUrl: "",
+    doner: "≈ 1 döner 🥙",
+    checkoutUrl: "https://buy.polar.sh/polar_cl_24yXJAQngRZz1SRDdZrOyRhoNkhW3mGhUL6jD2m1KWZ",
     themes: ["mosaic"],
     allAccess: false,
     includesPets: false,
   },
   {
-    id: "pending-polar-product-onyx",
-    benefitId: "pending-polar-benefit-onyx",
+    id: "a6933966-ba52-482e-9284-098386f4e40b",
+    benefitId: "2d8868ef-2671-4b5e-a2b0-7cac357e43a7",
     kind: "theme",
     nameKey: "store.product.onyx",
     descKey: "store.product.onyx.desc",
     price: "₺99",
     usd: "~$2.99",
-    checkoutUrl: "",
+    doner: "≈ 1 döner 🥙",
+    checkoutUrl: "https://buy.polar.sh/polar_cl_D6dFcBeklAnUcGzBSvFNwzMo0MaBIpV5HiNMl0MWxm0",
     themes: ["onyx"],
+    allAccess: false,
+    includesPets: false,
+  },
+  {
+    id: "0e1f4999-c0a7-417c-bab9-8a08c41a4648",
+    benefitId: "1c4e71b9-1351-4192-aadb-674a724761a3",
+    kind: "theme",
+    nameKey: "store.product.blush",
+    descKey: "store.product.blush.desc",
+    price: "₺99",
+    usd: "~$2.99",
+    doner: "≈ 1 döner 🥙",
+    checkoutUrl: "https://buy.polar.sh/polar_cl_IvCdfFzbFMG8W4GyplfaW4xziMa3yVFLNBBIh3H7kzq",
+    themes: ["blush"],
+    allAccess: false,
+    includesPets: false,
+  },
+  {
+    id: "60a65570-5285-43e9-9627-a63390b4536f",
+    benefitId: "83649f2b-802a-4df9-afe4-1e77d8a3bff8",
+    kind: "theme",
+    nameKey: "store.product.lotus",
+    descKey: "store.product.lotus.desc",
+    price: "₺99",
+    usd: "~$2.99",
+    doner: "≈ 1 döner 🥙",
+    checkoutUrl: "https://buy.polar.sh/polar_cl_gp38bX1y1NWHY2H0Of9Q13RNeMnlOP9hyUijs4C4sfH",
+    themes: ["lotus"],
     allAccess: false,
     includesPets: false,
   },
@@ -269,6 +300,7 @@ export const LIFETIME_PRODUCT: StoreProduct = {
   themes: PREMIUM_THEMES,
   allAccess: true,
   includesPets: true,
+  includesAudioReactive: true,
 };
 
 export function productForBenefit(benefitId: string): StoreProduct | undefined {

@@ -11,7 +11,7 @@ import { DEFAULT_DUAL_CLOCK_ZONE } from "../dualClock";
 import type { WidgetConfig, MonitorInfo, MonitorMode } from "./types";
 import { parseWidgetConfig } from "../widgetCatalog";
 import { hydrateStorageFromSettings } from "../storage";
-import { getEntitlements } from "../store/entitlements";
+import { entitlementHasAudioReactive, getEntitlements } from "../store/entitlements";
 
 function saveSetting(key: string, value: string) {
   localStorage.setItem(key, value);
@@ -163,6 +163,9 @@ export function useSettings() {
   // ignored for anyone without a licence.
   const [boostPlus, setBoostPlus] = useState(
     () => localStorage.getItem("kiro-boost-plus") === "true"
+  );
+  const [audioReactive, setAudioReactive] = useState(
+    () => localStorage.getItem("kiro-audio-reactive") === "true"
   );
   const [fpsThrottled, setFpsThrottled] = useState(
     () => localStorage.getItem("kiro-fps-boost-throttled") === "true"
@@ -370,6 +373,7 @@ export function useSettings() {
       apply(getVal("kiro-game-boost"), setGameBoost, (v) => v !== "false");
       apply(getVal("kiro-fps-boost"), setFpsBoost, (v) => v !== "false");
       apply(getVal("kiro-boost-plus"), setBoostPlus, (v) => v === "true");
+      apply(getVal("kiro-audio-reactive"), setAudioReactive, (v) => v === "true");
       apply(getVal("kiro-fps-boost-throttled"), setFpsThrottled, readBool);
       apply(getVal("kiro-launch-preview-enabled"), setLaunchThemePreview, (v) => v === "true");
       apply(getVal("kiro-auto-update"), setAutoUpdate, readBool);
@@ -556,6 +560,7 @@ export function useSettings() {
     "kiro-game-boost": (v) => setGameBoost(v !== false && v !== "false"),
     "kiro-fps-boost": (v) => setFpsBoost(v !== false && v !== "false"),
     "kiro-boost-plus": (v) => setBoostPlus(v === true || v === "true"),
+    "kiro-audio-reactive": (v) => setAudioReactive(v === true || v === "true"),
     "kiro-fps-boost-throttled": (v) => setFpsThrottled(v === true || v === "true"),
     "kiro-launch-preview-enabled": (v) => setLaunchThemePreview(v === true || v === "true"),
     "kiro-low-battery-threshold": setLowBatteryThreshold,
@@ -904,6 +909,13 @@ export function useSettings() {
     const next = !boostPlus;
     setBoostPlus(next);
     saveSetting("kiro-boost-plus", String(next));
+  };
+
+  const toggleAudioReactive = () => {
+    if (!entitlementHasAudioReactive(getEntitlements())) return;
+    const next = !audioReactive;
+    setAudioReactive(next);
+    saveSetting("kiro-audio-reactive", String(next));
   };
 
   const toggleFpsThrottled = () => {
@@ -1440,6 +1452,8 @@ export function useSettings() {
     toggleFpsBoost,
     boostPlus,
     toggleBoostPlus,
+    audioReactive,
+    toggleAudioReactive,
     fpsThrottled,
     toggleFpsThrottled,
     launchThemePreview,

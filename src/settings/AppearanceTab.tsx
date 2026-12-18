@@ -1,4 +1,4 @@
-import { Palette, Droplet, Contrast, Droplets, Sun, Square, Maximize2, Layers, SwatchBook, Highlighter, ImagePlus, Snowflake, Zap, Sparkles, Lock } from "lucide-react";
+import { Palette, Droplet, Contrast, Droplets, Sun, Square, Maximize2, Layers, SwatchBook, Highlighter, ImagePlus, Snowflake, Zap, Sparkles, Lock, Music } from "lucide-react";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
@@ -34,7 +34,8 @@ import {
 import { THEME_PRESETS, hexToHsl, hslToHex, type ThemePreset } from "../theme";
 import { prepareKiroLogo, resetKiroLogo, setKiroLogoSrc, useKiroLogo } from "../kiroLogo";
 import { isPremiumTheme } from "../store/catalog";
-import { entitlementHasTheme, useEntitlements } from "../store/entitlements";
+import { ensurePacksSynced, entitlementHasAudioReactive, entitlementHasTheme, retryPacksNow, useEntitlements } from "../store/entitlements";
+import { arePacksLoaded, getPackSyncError, hasLoadedPack, useInstalledPacks } from "../packs/packStore";
 
 const STYLES = ["solid", "frosted", "liquid", "material"];
 
@@ -67,6 +68,8 @@ interface AppearanceTabProps {
   legacyMode: boolean;
   fpsThrottled?: boolean;
   toggleFpsThrottled?: () => void;
+  audioReactive: boolean;
+  toggleAudioReactive: () => void;
   launchThemePreview: boolean;
   toggleLaunchThemePreview: () => void;
 }
@@ -96,12 +99,16 @@ export function AppearanceTab({
   legacyMode,
   fpsThrottled,
   toggleFpsThrottled,
+  audioReactive,
+  toggleAudioReactive,
   launchThemePreview,
   toggleLaunchThemePreview,
 }: AppearanceTabProps) {
   const t = useT();
   const kiroLogo = useKiroLogo();
   const entitlements = useEntitlements();
+  const audioReactiveOwned = entitlementHasAudioReactive(entitlements);
+  useInstalledPacks();
   const [logoBusy, setLogoBusy] = useState(false);
   const [logoError, setLogoError] = useState("");
   // The dropdown only knows the current effect names; a setting written by an
@@ -119,9 +126,31 @@ export function AppearanceTab({
     setSeasonThemeState(value);
     setSeasonTheme(value);
     invoke("save_setting", { key: SEASON_SETTING, value }).catch(() => {});
+    if (isPremiumTheme(value) && entitlementHasTheme(entitlements, value) && !hasLoadedPack(value)) {
+      void ensurePacksSynced({ ids: [value] });
+    }
   };
   const selectedLocked =
     isPremiumTheme(seasonTheme) && !entitlementHasTheme(entitlements, seasonTheme);
+  // Licensed theme whose .kiropack is not on disk: the card is selectable and
+  // looks active, but SeasonLayer has nothing to paint until the download lands.
+  const packMissing =
+    arePacksLoaded() &&
+    isPremiumTheme(seasonTheme) &&
+    !selectedLocked &&
+    !hasLoadedPack(seasonTheme);
+  const [packRetrying, setPackRetrying] = useState(false);
+  useEffect(() => {
+    if (packMissing) void ensurePacksSynced({ ids: [seasonTheme] });
+  }, [packMissing, seasonTheme]);
+  const handleRetryPack = async () => {
+    setPackRetrying(true);
+    try {
+      await retryPacksNow();
+    } finally {
+      setPackRetrying(false);
+    }
+  };
   const openStore = () => {
     void emit("settings-navigate", "store");
   };
@@ -219,6 +248,8 @@ export function AppearanceTab({
     { value: "arcane", label: t("appearance.season.arcane"), tone: "arcane" },
     { value: "mosaic", label: t("appearance.season.mosaic"), tone: "mosaic" },
     { value: "onyx", label: t("appearance.season.onyx"), tone: "onyx" },
+    { value: "blush", label: t("appearance.season.blush"), tone: "blush" },
+    { value: "lotus", label: t("appearance.season.lotus"), tone: "lotus" },
     { value: "off", label: t("appearance.season.off"), tone: "off" },
   ] as const;
 
@@ -514,6 +545,24 @@ export function AppearanceTab({
                           <path d="M17.6 3.2l.5 1.4 1.4.5-1.4.5-.5 1.4-.5-1.4-1.4-.5 1.4-.5z" fill="currentColor" stroke="none" />
                         </svg>
                       )}
+                      {opt.value === "blush" && (
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                          {/* A glossy heart with a pearl glint and a sparkle. */}
+                          <path d="M12 19.6S5.2 15.4 5.2 10.4c0-2.2 1.7-3.8 3.6-3.8 1.4 0 2.5.8 3.2 1.9.7-1.1 1.8-1.9 3.2-1.9 1.9 0 3.6 1.6 3.6 3.8 0 5-6.8 9.2-6.8 9.2z" fill="currentColor" fillOpacity="0.24" />
+                          <path d="M8.4 10.2c.3-1 1.1-1.6 2-1.6" opacity="0.8" />
+                          <path d="M18.6 3.2l.45 1.3 1.3.45-1.3.45-.45 1.3-.45-1.3-1.3-.45 1.3-.45z" fill="currentColor" stroke="none" />
+                        </svg>
+                      )}
+                      {opt.value === "lotus" && (
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                          {/* A lotus blossom floating on a ripple. */}
+                          <path d="M12 4.2c1.6 1.9 2.4 3.9 2.4 5.8 0 1.6-.8 2.9-2.4 3.9-1.6-1-2.4-2.3-2.4-3.9 0-1.9.8-3.9 2.4-5.8z" fill="currentColor" fillOpacity="0.24" />
+                          <path d="M9.6 5.8c1.9 1.4 3 3.1 3.3 5.1M14.4 5.8c-1.9 1.4-3 3.1-3.3 5.1" />
+                          <path d="M6.4 8.6c1.7 1 2.9 2.4 3.6 4.2M17.6 8.6c-1.7 1-2.9 2.4-3.6 4.2" />
+                          <path d="M4.2 15.6c2.6 1.2 5.2 1.8 7.8 1.8s5.2-.6 7.8-1.8" />
+                          <path d="M7.4 18.6c1.6.7 3.1 1 4.6 1s3-.3 4.6-1" opacity="0.7" />
+                        </svg>
+                      )}
                       {opt.value === "off" && (
                         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
                           <circle cx="12" cy="12" r="8" />
@@ -532,6 +581,15 @@ export function AppearanceTab({
                 );
               })}
             </div>
+            {packMissing && (
+              <div className="season-locked-note" title={getPackSyncError() ?? undefined}>
+                <Sparkles size={13} strokeWidth={2} />
+                <span>{t("appearance.season.packMissing")}</span>
+                <button type="button" disabled={packRetrying} onClick={() => void handleRetryPack()}>
+                  {packRetrying ? t("appearance.season.packRetrying") : t("appearance.season.packRetry")}
+                </button>
+              </div>
+            )}
             {selectedLocked && (
               <div className="season-locked-note">
                 <Lock size={13} strokeWidth={2} />
@@ -571,6 +629,33 @@ export function AppearanceTab({
                     />
                     <span className="slider"></span>
                   </label>
+                </SettingRow>
+
+                <SettingRow
+                  icon={Music}
+                  label={t("appearance.audioReactive")}
+                  desc={audioReactiveOwned ? t("appearance.audioReactive.desc") : t("appearance.audioReactive.locked")}
+                  divider={false}
+                >
+                  {audioReactiveOwned ? (
+                    <label className="toggle-switch">
+                      <input
+                        type="checkbox"
+                        checked={audioReactive}
+                        onChange={toggleAudioReactive}
+                      />
+                      <span className="slider"></span>
+                    </label>
+                  ) : (
+                    <button
+                      type="button"
+                      className="boost-plus-locked"
+                      onClick={() => void emit("settings-navigate", "store")}
+                    >
+                      <Lock size={12} strokeWidth={2.1} />
+                      {t("appearance.audioReactive.open")}
+                    </button>
+                  )}
                 </SettingRow>
 
                 {(seasonTheme === "snow" || seasonTheme === "auto") && (

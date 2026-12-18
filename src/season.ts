@@ -2,8 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useSettingsSync } from "./hooks/useSettingsSync";
 import { areLicensesLoaded, entitlementHasTheme, getEntitlements, useEntitlements } from "./store/entitlements";
-import { arePacksLoaded, hasLoadedPack } from "./packs/packStore";
-import { PREMIUM_THEMES } from "./store/catalog";
+import { arePacksLoaded, hasLoadedPack, useInstalledPacks } from "./packs/packStore";
+import { PREMIUM_THEMES, isPremiumTheme } from "./store/catalog";
 import { SETTINGS_HYDRATED_EVENT } from "./storage";
 
 /**
@@ -34,7 +34,9 @@ export type SeasonEffect =
   | "christmas"
   | "arcane"
   | "mosaic"
-  | "onyx";
+  | "onyx"
+  | "blush"
+  | "lotus";
 
 export const SEASON_SETTING = "kiro-season-theme";
 
@@ -58,6 +60,8 @@ export const SEASON_EFFECTS: SeasonEffect[] = [
   "arcane",
   "mosaic",
   "onyx",
+  "blush",
+  "lotus",
 ];
 
 /** Themes that grow the ivy-style vine on the perimeter. */
@@ -68,7 +72,8 @@ export function isVineSeason(season: string | null | undefined): boolean {
     season === "eclipse" || season === "helios" || season === "wave" ||
     season === "minecraft" || season === "rdr" ||
     season === "aurora" || season === "christmas" || season === "arcane" ||
-    season === "mosaic" || season === "onyx";
+    season === "mosaic" || season === "onyx" || season === "blush" ||
+    season === "lotus";
 }
 
 /** The calendar pick, for `auto`. Northern hemisphere, month-based. */
@@ -98,6 +103,10 @@ export function resolveSeason(raw: string | null | undefined, now = new Date()):
   // Card-feed light theme and the obsidian black theme.
   if (value === "mosaic" || value === "feed" || value === "cards") return "mosaic";
   if (value === "onyx" || value === "obsidian" || value === "black") return "onyx";
+  // Pink card-feed theme for the girls ("pembe" / "pink" shortcuts).
+  if (value === "blush" || value === "pink" || value === "pembe") return "blush";
+  // Dark botanical lotus theme ("nilüfer" / "lily" shortcuts).
+  if (value === "lotus" || value === "lily" || value === "nilufer" || value === "nilüfer" || value === "nilüfer") return "lotus";
   // Legacy names from the first release of the effect.
   if (value === "winter") return "snow";
   if (value === "spring") return "blossom";
@@ -361,6 +370,8 @@ export function useSeason(): SeasonEffect | null {
     localStorage.getItem(SEASON_PREVIEW_SETTING)
   );
   const entitlements = useEntitlements();
+  // Re-render when an installed pack finishes loading or a repair download lands.
+  const packVersion = useInstalledPacks();
 
   useEffect(() => {
     const onStorage = () => {
@@ -416,8 +427,15 @@ export function useSeason(): SeasonEffect | null {
     // is gone (or never existed) fall back to the calendar instead of painting
     // a paid effect for free.
     if (season && !entitlementHasTheme(entitlements, season)) return resolveSeason("auto");
+    // A licensed premium theme whose .kiropack is not on disk yet has no
+    // perimeter blueprint, no pack CSS and no pet: it used to paint nothing at
+    // all while the card stayed selected. Keep the saved choice but show the
+    // calendar effect until the pack arrives (and let the retry logic fetch it).
+    if (season && isPremiumTheme(season) && arePacksLoaded() && !hasLoadedPack(season)) {
+      return resolveSeason("auto");
+    }
     return season;
-  }, [raw, entitlements, preview]);
+  }, [raw, entitlements, preview, packVersion]);
 }
 
 export const PET_ENABLED_SETTING = "kiro-pet-enabled";
@@ -431,6 +449,7 @@ export const PET_PERCH_SETTING = "kiro-pet-perch";
 export const PET_NAME_SETTING = "kiro-pet-name";
 /** Spreading ice crystals and frost mist on the snow theme. */
 export const FROST_SPREAD_SETTING = "kiro-frost-spread";
+export const AUDIO_REACTIVE_SETTING = "kiro-audio-reactive";
 
 export function useFrostSpread(): boolean {
   const [raw, setRaw] = useState<string | null>(() => localStorage.getItem(FROST_SPREAD_SETTING));
@@ -446,6 +465,26 @@ export function useFrostSpread(): boolean {
   });
 
   return raw !== "false";
+}
+
+export function useAudioReactive(): boolean {
+  const [raw, setRaw] = useState<string | null>(() => localStorage.getItem(AUDIO_REACTIVE_SETTING));
+
+  useEffect(() => {
+    const sync = () => setRaw(localStorage.getItem(AUDIO_REACTIVE_SETTING));
+    window.addEventListener("storage", sync);
+    window.addEventListener(SETTINGS_HYDRATED_EVENT, sync);
+    return () => {
+      window.removeEventListener("storage", sync);
+      window.removeEventListener(SETTINGS_HYDRATED_EVENT, sync);
+    };
+  }, []);
+
+  useSettingsSync({
+    [AUDIO_REACTIVE_SETTING]: (v) => setRaw(String(v)),
+  });
+
+  return raw === "true";
 }
 
 export type PetSurfaceMode = "both" | "dock" | "notch";

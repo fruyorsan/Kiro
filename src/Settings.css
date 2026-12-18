@@ -3818,6 +3818,8 @@ input:checked + .slider:before {
 .season-tone-arcane .season-card-glyph { color: #e0c47e; }
 .season-tone-mosaic .season-card-glyph { color: #7cc4ff; }
 .season-tone-onyx .season-card-glyph { color: #e9d08a; }
+.season-tone-blush .season-card-glyph { color: #fb7185; }
+.season-tone-lotus .season-card-glyph { color: #f48fb4; }
 .season-tone-rdr .season-card-glyph { color: #e2b887; }
 .season-tone-off .season-card-glyph { color: rgba(255, 255, 255, 0.52); }
 
@@ -3921,6 +3923,18 @@ input:checked + .slider:before {
   background: rgba(15, 18, 26, 0.78);
   border-color: rgba(232, 194, 102, 0.72);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42), inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+
+.season-tone-blush.active {
+  background: rgba(251, 113, 133, 0.16);
+  border-color: rgba(253, 164, 175, 0.78);
+  box-shadow: 0 4px 14px rgba(244, 63, 94, 0.24);
+}
+
+.season-tone-lotus.active {
+  background: rgba(12, 32, 26, 0.78);
+  border-color: rgba(244, 143, 180, 0.75);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4), inset 0 0 0 1px rgba(255, 214, 229, 0.12);
 }
 
 .season-tone-minecraft.active {
@@ -4151,7 +4165,17 @@ input:checked + .slider:before {
   background: linear-gradient(120deg, rgba(200, 40, 70, 0.2), rgba(200, 40, 70, 0.05));
 }
 
-.store-preview-bar.store-tone-tentacle {
+.store-preview-bar.store-tone-blush {
+  color: #fda4af;
+  background: rgba(251, 113, 133, 0.15);
+}
+
+.store-tone-lotus {
+  color: #f9b8d0;
+  background: rgba(131, 186, 162, 0.16);
+}
+
+.store-tone-tentacle {
   border-color: rgba(168, 120, 224, 0.36);
   background: linear-gradient(120deg, rgba(150, 90, 220, 0.18), rgba(150, 90, 220, 0.05));
 }

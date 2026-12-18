@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronLeft, Lock, X, Bluetooth, Check, Speaker } from "lucide-react";
+import { ChevronLeft, Lock, X, Bluetooth, Check, Speaker, Volume2, VolumeX } from "lucide-react";
 import { useT } from "../i18n";
 import { setVisibleInterval } from "../hooks/visibleInterval";
 
@@ -22,6 +22,14 @@ interface OutputDevice {
   id: string;
   name: string;
   is_default: boolean;
+}
+
+interface AudioAppSession {
+  pid: number;
+  name: string;
+  process_path?: string | null;
+  volume: number;
+  is_muted: boolean;
 }
 
 interface Props {
@@ -48,12 +56,27 @@ export function ConnectionsView({ kind, onBack, onOpenWindowsSettings }: Props) 
   const [networks, setNetworks] = useState<WifiNetwork[] | null>(null);
   const [devices, setDevices] = useState<BluetoothDeviceInfo[] | null>(null);
   const [outputs, setOutputs] = useState<OutputDevice[] | null>(null);
+  const [sessions, setSessions] = useState<AudioAppSession[] | null>(null);
+  const [audioTab, setAudioTab] = useState<"mixer" | "devices">("mixer");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [passwordFor, setPasswordFor] = useState<string | null>(null);
   const [password, setPassword] = useState("");
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   const refreshTimeoutRef = useRef<number | null>(null);
+  const draggingAppRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const clearDrag = () => {
+      draggingAppRef.current = null;
+    };
+    window.addEventListener("pointerup", clearDrag);
+    window.addEventListener("pointercancel", clearDrag);
+    return () => {
+      window.removeEventListener("pointerup", clearDrag);
+      window.removeEventListener("pointercancel", clearDrag);
+    };
+  }, []);
 
   useEffect(() => {
     if (passwordFor === null) return;
@@ -66,20 +89,34 @@ export function ConnectionsView({ kind, onBack, onOpenWindowsSettings }: Props) 
   const refresh = useCallback(async () => {
     try {
       if (kind === "wifi") setNetworks(await invoke<WifiNetwork[]>("wifi_scan"));
-      else if (kind === "audio") setOutputs(await invoke<OutputDevice[]>("get_audio_devices"));
-      else setDevices(await invoke<BluetoothDeviceInfo[]>("bluetooth_devices"));
+      else if (kind === "audio") {
+        if (audioTab === "mixer") {
+          const fresh = await invoke<AudioAppSession[]>("get_audio_sessions");
+          setSessions((prev) => {
+            if (!draggingAppRef.current || !prev) return fresh;
+            const dragged = prev.find((p) => p.pid === draggingAppRef.current);
+            if (!dragged) return fresh;
+            return fresh.map((item) => (item.pid === dragged.pid ? dragged : item));
+          });
+        } else {
+          setOutputs(await invoke<OutputDevice[]>("get_audio_devices"));
+        }
+      } else setDevices(await invoke<BluetoothDeviceInfo[]>("bluetooth_devices"));
       setError("");
     } catch (e) {
       setError(String(e));
       if (kind === "wifi") setNetworks((prev) => prev ?? []);
-      else if (kind === "audio") setOutputs((prev) => prev ?? []);
-      else setDevices((prev) => prev ?? []);
+      else if (kind === "audio") {
+        if (audioTab === "mixer") setSessions((prev) => prev ?? []);
+        else setOutputs((prev) => prev ?? []);
+      } else setDevices((prev) => prev ?? []);
     }
-  }, [kind]);
+  }, [kind, audioTab]);
 
   useEffect(() => {
     void refresh();
-    const timer = setVisibleInterval(() => void refresh(), REFRESH_MS);
+    const intervalMs = kind === "audio" && audioTab === "mixer" ? 2500 : REFRESH_MS;
+    const timer = setVisibleInterval(() => void refresh(), intervalMs);
     return () => {
       clearInterval(timer);
       if (refreshTimeoutRef.current !== null) {
@@ -87,7 +124,7 @@ export function ConnectionsView({ kind, onBack, onOpenWindowsSettings }: Props) 
         refreshTimeoutRef.current = null;
       }
     };
-  }, [refresh]);
+  }, [refresh, kind, audioTab]);
 
   const t = useT();
   const run = async (label: string, action: () => Promise<unknown>) => {
@@ -126,11 +163,37 @@ export function ConnectionsView({ kind, onBack, onOpenWindowsSettings }: Props) 
     void run(ssid, () => invoke("wifi_connect", { ssid, password: key }));
   };
 
-  const list = kind === "wifi" ? networks : kind === "audio" ? outputs : devices;
+  const handleAppVolume = (pid: number, vol: number) => {
+    const clamped = Math.max(0, Math.min(1, vol));
+    setSessions((prev) =>
+      prev
+        ? prev.map((s) =>
+            s.pid === pid
+              ? { ...s, volume: clamped, is_muted: clamped > 0 ? false : s.is_muted }
+              : s
+          )
+        : prev
+    );
+    invoke("set_app_volume", { pid, volume: clamped }).catch(() => {});
+  };
+
+  const handleAppMute = (pid: number, nextMuted: boolean) => {
+    setSessions((prev) =>
+      prev ? prev.map((s) => (s.pid === pid ? { ...s, is_muted: nextMuted } : s)) : prev
+    );
+    invoke("set_app_mute", { pid, muted: nextMuted }).catch(() => {});
+  };
+
+  const list =
+    kind === "wifi"
+      ? networks
+      : kind === "audio"
+      ? (audioTab === "mixer" ? sessions : outputs)
+      : devices;
   const loading = list === null;
   const empty = list?.length === 0;
-  const title = t(kind === "wifi" ? "connections.wifi.title" : kind === "audio" ? "connections.audio.title" : "connections.bluetooth.title");
-  const emptyText = t(kind === "wifi" ? "connections.wifi.empty" : kind === "audio" ? "connections.audio.empty" : "connections.bluetooth.empty");
+  const title = t(kind === "wifi" ? "connections.wifi.title" : kind === "audio" ? (audioTab === "mixer" ? "connections.audio.mixer" : "connections.audio.title") : "connections.bluetooth.title");
+  const emptyText = t(kind === "wifi" ? "connections.wifi.empty" : kind === "audio" ? (audioTab === "mixer" ? "connections.audio.mixerEmpty" : "connections.audio.empty") : "connections.bluetooth.empty");
 
   return (
     <div className="cv-root" onClick={(e) => e.stopPropagation()}>
@@ -139,6 +202,24 @@ export function ConnectionsView({ kind, onBack, onOpenWindowsSettings }: Props) 
           <ChevronLeft size={16} />
         </button>
         <span className="cv-title">{title}</span>
+        {kind === "audio" && (
+          <div className="cv-tabs" role="tablist">
+            <button
+              type="button"
+              className={`cv-tab${audioTab === "mixer" ? " active" : ""}`}
+              onClick={() => setAudioTab("mixer")}
+            >
+              {t("connections.audio.mixer")}
+            </button>
+            <button
+              type="button"
+              className={`cv-tab${audioTab === "devices" ? " active" : ""}`}
+              onClick={() => setAudioTab("devices")}
+            >
+              {t("connections.audio.devices")}
+            </button>
+          </div>
+        )}
         <button className="cv-link" onClick={onOpenWindowsSettings}>{t("connections.windowsSettings")}</button>
       </div>
 
@@ -146,7 +227,51 @@ export function ConnectionsView({ kind, onBack, onOpenWindowsSettings }: Props) 
         {loading && <div className="cv-hint">{kind === "wifi" ? t("connections.scanning") : t("connections.loading")}</div>}
         {!loading && empty && !error && <div className="cv-hint">{emptyText}</div>}
 
-        {kind === "audio" && outputs?.map((o) => (
+        {kind === "audio" && audioTab === "mixer" && sessions?.map((s) => {
+          const shownVol = s.is_muted ? 0 : s.volume;
+          return (
+            <div key={s.pid} className={`cv-mixer-row${s.is_muted ? " is-muted" : ""}`}>
+              <div className="cv-mixer-top">
+                <button
+                  type="button"
+                  className={`cv-mixer-mute${s.is_muted ? " is-muted" : ""}`}
+                  title={s.is_muted ? t("connections.audio.unmute") : t("connections.audio.mute")}
+                  onClick={() => handleAppMute(s.pid, !s.is_muted)}
+                >
+                  {s.is_muted || s.volume <= 0.005 ? <VolumeX size={13} /> : <Volume2 size={13} />}
+                </button>
+                <span className="cv-mixer-name">{s.name}</span>
+                <span className="cv-mixer-pct">{Math.round(shownVol * 100)}%</span>
+              </div>
+              <div className="cv-mixer-slider-wrap">
+                <div className="cv-mixer-track">
+                  <div className="cv-mixer-fill" style={{ width: `${shownVol * 100}%` }} />
+                  <input
+                    type="range"
+                    min="0"
+                    max="1"
+                    step="0.01"
+                    value={s.volume}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      draggingAppRef.current = s.pid;
+                    }}
+                    onPointerUp={() => {
+                      draggingAppRef.current = null;
+                    }}
+                    onPointerCancel={() => {
+                      draggingAppRef.current = null;
+                    }}
+                    onChange={(e) => handleAppVolume(s.pid, parseFloat(e.target.value))}
+                    className="cv-mixer-input"
+                  />
+                </div>
+              </div>
+            </div>
+          );
+        })}
+
+        {kind === "audio" && audioTab === "devices" && outputs?.map((o) => (
           <div
             key={o.id}
             className={`cv-row${o.is_default ? " connected" : ""}${busy === o.id ? " busy" : ""}`}

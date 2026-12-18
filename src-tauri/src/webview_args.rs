@@ -14,6 +14,14 @@
 //! private working set, same idle CPU). The opt-in "maximum memory saving"
 //! mode still appends `--disable-gpu`, which moves compositing to the CPU and
 //! stays opt-in.
+//!
+//! `--js-flags=--max-old-space-size=192` caps V8's old-generation heap. Without
+//! a cap V8 happily lets the renderer grow past 300 MB before a major GC, and
+//! it rarely gives those pages back: on an always-on dock/notch the JS live set
+//! is ~25 MB, so 192 MB is several times headroom while keeping the parked
+//! renderer far smaller. It does not touch the young-generation nursery (the
+//! 1 MB nursery is what caused the old GC stalls). Disk/shader caches are cut
+//! to a few MB because WebView2 re-fetches none of Kiro's bundled assets.
 
 const BASE_ARGS: &str = concat!(
     "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,",
@@ -24,7 +32,9 @@ const BASE_ARGS: &str = concat!(
     "--no-first-run --no-default-browser-check --disable-sync ",
     "--disable-background-networking --disable-component-update ",
     "--disable-domain-reliability --disable-breakpad ",
-    "--disk-cache-size=16777216 --media-cache-size=8388608 ",
+    "--disable-gpu-shader-disk-cache --disable-speech-api ",
+    "--js-flags=--max-old-space-size=192 ",
+    "--disk-cache-size=4194304 --media-cache-size=2097152 ",
     "--num-raster-threads=4 ",
     "--process-per-site"
 );
@@ -93,5 +103,13 @@ mod tests {
         // The stall flags that caused the dock freeze stay out.
         assert!(!BASE_ARGS.contains("--renderer-process-limit"));
         assert!(!BASE_ARGS.contains("--enable-low-end-device-mode"));
+        assert!(!BASE_ARGS.contains("max-semi-space-size"));
+    }
+
+    #[test]
+    fn renderer_heap_and_caches_are_capped() {
+        assert!(BASE_ARGS.contains("--js-flags=--max-old-space-size=192"));
+        assert!(BASE_ARGS.contains("--disk-cache-size=4194304"));
+        assert!(BASE_ARGS.contains("--disable-gpu-shader-disk-cache"));
     }
 }

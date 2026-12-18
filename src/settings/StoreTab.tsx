@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Boxes, Check, Crown, Diamond, Eye, Gem, KeyRound, LayoutGrid, PawPrint, RefreshCw, Skull, Sparkles, Square, Sunset, Trash2, Wand2, Waves, Wine } from "lucide-react";
+import { Boxes, Check, Crown, Diamond, Eye, Flower2, Gem, Heart, KeyRound, LayoutGrid, PawPrint, RefreshCw, Skull, Sparkles, Square, Sunset, Trash2, Wand2, Waves, Wine } from "lucide-react";
 import { useT } from "../i18n";
 import { hasLoadedPack, useInstalledPacks } from "../packs/packStore";
 import {
@@ -25,6 +25,7 @@ import {
 import { useStorePrices } from "../store/prices";
 import {
   activateLicense,
+  ensurePacksSynced,
   entitlementHasTheme,
   getEntitlements,
   getLicenses,
@@ -48,6 +49,8 @@ function ThemeIcon({ theme }: { theme: SeasonEffect }) {
   if (theme === "arcane") return <Wand2 size={19} strokeWidth={1.7} />;
   if (theme === "mosaic") return <LayoutGrid size={19} strokeWidth={1.7} />;
   if (theme === "onyx") return <Diamond size={19} strokeWidth={1.7} />;
+  if (theme === "blush") return <Heart size={19} strokeWidth={1.7} />;
+  if (theme === "lotus") return <Flower2 size={19} strokeWidth={1.7} />;
   return <Waves size={19} strokeWidth={1.7} />;
 }
 
@@ -178,8 +181,11 @@ export function StoreTab() {
       const result = await refreshLicenses();
       syncLicenses();
       if (result.dropped > 0) resetThemeIfLocked();
+      const packsOk = await ensurePacksSynced();
       if (result.offline) {
         setMessage({ kind: "err", text: t("store.licenses.offline") });
+      } else if (!packsOk) {
+        if (manual) setMessage({ kind: "err", text: t("store.licenses.packFailed") });
       } else if (manual) {
         setMessage({ kind: "ok", text: t("store.licenses.refreshed") });
       }
@@ -295,6 +301,7 @@ export function StoreTab() {
             <span><Check size={13} /> {t("store.hero.perk2")}</span>
             <span><Check size={13} /> {t("store.hero.perk3")}</span>
             <span><Check size={13} /> {t("store.hero.perk4")}</span>
+            <span><Check size={13} /> {t("store.hero.perk5")}</span>
           </div>
         </div>
         <div className="store-hero-buy">

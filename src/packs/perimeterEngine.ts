@@ -40,6 +40,17 @@ export interface PerimeterHelpers {
   clamp: (v: number, lo: number, hi: number) => number;
 }
 
+export interface PerimeterRenderResult {
+  defsSvg: string;
+  staticSvg: string;
+  dynamicSvg: string;
+}
+
+const DYNAMIC_MARKUP_RE = /animation-delay|-(?:twinkle|sway|hover|shimmer|bob)\b|mc-lantern/;
+function isDynamicMarkup(markup: string | undefined): boolean {
+  return !!markup && DYNAMIC_MARKUP_RE.test(markup);
+}
+
 const fmt = (n: number) => n.toFixed(1);
 
 // Values substituted into a template always land inside an attribute (a colour,
@@ -73,6 +84,10 @@ interface CompiledTemplate {
 const TEMPLATE_CACHE = new Map<string, CompiledTemplate>();
 const PLACEHOLDER = /\{\{(\w+)\}\}/g;
 
+export function clearTemplateCache(): void {
+  TEMPLATE_CACHE.clear();
+}
+
 function compileTemplate(tpl: string): CompiledTemplate {
   const lits: string[] = [];
   const keys: string[] = [];
@@ -93,6 +108,9 @@ function interpolate(tpl: string | undefined, vars: Record<string, string | numb
   if (!tpl) return "";
   let compiled = TEMPLATE_CACHE.get(tpl);
   if (compiled === undefined) {
+    if (TEMPLATE_CACHE.size > 160) {
+      TEMPLATE_CACHE.clear();
+    }
     compiled = compileTemplate(tpl);
     TEMPLATE_CACHE.set(tpl, compiled);
   }
@@ -116,7 +134,8 @@ function renderTentacleArms(
   spanLen: number,
   isNotch: boolean,
   topFlush: boolean,
-  helpers: PerimeterHelpers
+  helpers: PerimeterHelpers,
+  motionLite = false
 ): string {
   const { samplePerimeter } = helpers;
   const specList = isNotch ? bp.notchArms : bp.dockArms;
@@ -127,7 +146,7 @@ function renderTentacleArms(
     const spec = specList[ai];
     const start = spanStart + spanLen * (spec.startFrac ?? 0) + (spec.startOffset ?? 0);
     const len = Math.min(spanLen * spec.lenFrac, spec.lenMax);
-    const segs = Math.max(28, Math.round(len / 4));
+    const segs = Math.max(motionLite ? 22 : 28, Math.round(len / (motionLite ? 5 : 4)));
     const leftEdge: string[] = [];
     const rightEdge: string[] = [];
     const ridgePts: string[] = [];
@@ -228,13 +247,14 @@ function renderVineGarland(
   isNotch: boolean,
   topFlush: boolean,
   openBottom: boolean,
-  helpers: PerimeterHelpers
-): string {
+  helpers: PerimeterHelpers,
+  motionLite = false
+): PerimeterRenderResult {
   const { samplePerimeter, seededNoise, clamp } = helpers;
 
   const vineClosed = spanLen >= total - 0.5;
-  const step = 2.5;
-  const segCount = Math.max(48, Math.round(spanLen / step));
+  const step = motionLite ? 3.5 : 2.5;
+  const segCount = Math.max(motionLite ? 36 : 48, Math.round(spanLen / step));
   const aPts: { x: number; y: number; zone: string }[] = [];
   const bPts: { x: number; y: number }[] = [];
   const cPts: { x: number; y: number }[] = [];
@@ -310,8 +330,8 @@ function renderVineGarland(
     const chord = Math.hypot(B.x - A.x, B.y - A.y);
     if (o0 >= 0.995 && o1 >= 0.995) {
       stemChunks.push(`<g>${layers}</g>`);
-    } else if (chord < 0.6) {
-      stemChunks.push(`<g opacity="${Math.max(o0, o1).toFixed(3)}">${layers}</g>`);
+    } else if (chord < 0.6 || motionLite) {
+      stemChunks.push(`<g opacity="${(motionLite ? (o0 + o1) * 0.5 : Math.max(o0, o1)).toFixed(3)}">${layers}</g>`);
     } else {
       const k = stemDefs.length;
       const gid = `sv${uid}-${k}`;
@@ -484,10 +504,11 @@ function renderVineGarland(
       const count = rule.minCount + Math.floor(seededNoise(idxSeed, rule.countSeedOffset) * rule.countSpan);
       const len = rule.baseLen + count * rule.stepLen;
       const sc = ornScale * 1.08;
+      const twigDeg = outAng + tilt * 0.55;
       let out = interpolate(bp.templates[rule.twigTemplate], {
         x: fmt(ox),
         y: fmt(oy),
-        ang: fmt(outAng + tilt * 0.55),
+        ang: fmt(twigDeg),
         scale: fmt(sc),
         halfLen: fmt(len * 0.5),
         len: fmt(len),
@@ -507,21 +528,50 @@ function renderVineGarland(
           fill: rule.leafColors[i % rule.leafColors.length] ?? leafShades[0],
         });
       }
-      if (rule.tipTemplate) {
-        out += interpolate(bp.templates[rule.tipTemplate], {
-          x: fmt(len * 0.99),
-          y: "0.5",
-          r: "1.35",
-          r17: "0.23",
-          rNeg: "-1.35",
-          rNeg17: "-0.23",
-          r24: "0.32",
-          uid,
-          delay: "0",
-        });
+      const tipTpl = rule.tipTemplate ? bp.templates[rule.tipTemplate] : undefined;
+      if (tipTpl && isDynamicMarkup(tipTpl)) {
+        out += `</g>`;
+        pushOrn(out);
+        const rad = (twigDeg * Math.PI) / 180;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+        const localX = len * 0.99 * sc;
+        const localY = 0.5 * sc;
+        const tipX = ox + localX * cos - localY * sin;
+        const tipY = oy + localX * sin + localY * cos;
+        const tipR = 1.35 * sc;
+        (motionLite ? pushOrn : pushLight)(
+          interpolate(tipTpl, {
+            x: fmt(tipX),
+            y: fmt(tipY),
+            scale: fmt(sc),
+            scalex: fmt(sc),
+            r: fmt(tipR),
+            r17: fmt(tipR * 0.17),
+            rNeg: fmt(-tipR),
+            rNeg17: fmt(-tipR * 0.17),
+            r24: fmt(tipR * 0.24),
+            uid,
+            delay: (seededNoise(idxSeed, 83) * 4).toFixed(2),
+          })
+        );
+      } else {
+        if (tipTpl) {
+          out += interpolate(tipTpl, {
+            x: fmt(len * 0.99),
+            y: "0.5",
+            r: "1.35",
+            r17: "0.23",
+            rNeg: "-1.35",
+            rNeg17: "-0.23",
+            r24: "0.32",
+            uid,
+            delay: "0",
+          });
+        }
+        out += `</g>`;
+        pushOrn(out);
       }
-      out += `</g>`;
-      pushOrn(out);
       return true;
     }
 
@@ -572,7 +622,13 @@ function renderVineGarland(
       delay: (seededNoise(idxSeed, 69) * 3).toFixed(2),
       delay4: (seededNoise(idxSeed, 81) * 4).toFixed(2),
     };
-    let html = interpolate(bp.templates[tplName], vars);
+    const mainHtml = interpolate(bp.templates[tplName], vars);
+    let staticHtml = "";
+    if (motionLite || !isDynamicMarkup(mainHtml)) {
+      staticHtml += mainHtml;
+    } else {
+      pushLight(mainHtml);
+    }
 
     if (rule.children) {
       for (const ch of rule.children) {
@@ -602,7 +658,7 @@ function renderVineGarland(
             : ang;
         const chDelay = (seededNoise(idxSeed, ch.delaySeedOffset ?? 81) * (ch.delayMult ?? 4)).toFixed(2);
         const starR = 1.5 + sizeRand * 0.9;
-        html += interpolate(bp.templates[ch.template], {
+        const childHtml = interpolate(bp.templates[ch.template], {
           x: fmt(cx),
           y: fmt(cy),
           ang: fmt(chAng),
@@ -618,10 +674,15 @@ function renderVineGarland(
           rNeg17: fmt(-starR * 0.17),
           r24: fmt(starR * 0.24),
         });
+        if (!motionLite && isDynamicMarkup(childHtml)) {
+          pushLight(childHtml);
+        } else {
+          staticHtml += childHtml;
+        }
       }
     }
 
-    pushOrn(html);
+    if (staticHtml) pushOrn(staticHtml);
     return true;
   };
 
@@ -748,19 +809,19 @@ function renderVineGarland(
           ornT = v;
         },
         pushOrn,
-        pushLight,
+        motionLite ? pushOrn : pushLight,
         helpers
       );
     }
   }
 
   const defsSvg = bp.defs ? `<defs>${interpolate(bp.defs, { uid, W, H })}</defs>` : "";
-  const lightsWrap =
-    animatedOrnaments.length && bp.lightsClass
-      ? `<g class="${bp.lightsClass}">${animatedOrnaments.join("")}</g>`
-      : "";
+  const staticSvg = `<g class="season-perim-vine">${defsSvg}${stemsSvg}${ornaments.join("")}</g>`;
+  const dynamicSvg = animatedOrnaments.length
+    ? `${defsSvg}<g class="${bp.lightsClass || "season-perim-dynamic"}">${animatedOrnaments.join("")}</g>`
+    : "";
 
-  return `<g class="season-perim-vine">${defsSvg}${stemsSvg}${ornaments.join("")}</g>${lightsWrap}`;
+  return { defsSvg, staticSvg, dynamicSvg };
 }
 
 function renderStemFoliage(
@@ -914,7 +975,9 @@ function runAnimatedPass(
 ) {
   const { samplePerimeter, seededNoise, clamp } = helpers;
   const emit = pass.kind === "scatterLights" || pass.kind === "hangingBaubles"
-    ? pass.inLightsGroup ? pushLight : pushOrn
+    ? pass.inLightsGroup || isDynamicMarkup(bp.templates[pass.template]) || (pass.templateAlt ? isDynamicMarkup(bp.templates[pass.templateAlt]) : false)
+      ? pushLight
+      : pushOrn
     : pushOrn;
 
   if (pass.kind === "scatterLights") {
@@ -1069,7 +1132,8 @@ function runAnimatedPass(
 
       let out = interpolate(bp.templates[pass.stemTemplate], { d });
       const chord = Math.hypot(b.x - a.x, b.y - a.y);
-      const leafN = Math.max(pass.leafMin, Math.min(pass.leafMax, Math.round(chord / pass.leafStepDiv)));
+      const stepDiv = pass.leafStepDiv;
+      const leafN = Math.max(pass.leafMin, Math.min(pass.leafMax, Math.round(chord / stepDiv)));
       const outSign = Math.sign(a.ny + b.ny) || 1;
 
       for (let i = 0; i < leafN; i++) {
@@ -1179,18 +1243,19 @@ function runAnimatedPass(
   }
 }
 
-export function renderPerimeterFromBlueprint(
+export function renderPerimeterLayersFromBlueprint(
   bp: PerimeterBlueprint,
   W: number,
   H: number,
   c: EngineCorners,
   m: EngineContour,
   uid: string,
-  helpers: PerimeterHelpers
-): string {
-  if (W < 24 || H < 18) return "";
+  helpers: PerimeterHelpers,
+  motionLite = false
+): PerimeterRenderResult {
+  if (W < 24 || H < 18) return { defsSvg: "", staticSvg: "", dynamicSvg: "" };
   const total = helpers.perimeterLength(W, H, c, m);
-  if (total < 40) return "";
+  if (total < 40) return { defsSvg: "", staticSvg: "", dynamicSvg: "" };
 
   const { closed, edge, openBottom } = m;
   const topFlush = edge === "bottom" && !closed;
@@ -1200,7 +1265,26 @@ export function renderPerimeterFromBlueprint(
     : helpers.vineSpan(W, H, c, m);
 
   if (bp.mode === "tentacleArms") {
-    return renderTentacleArms(bp, W, H, c, m, uid, spanStart, spanLen, isNotch, topFlush, helpers);
+    return {
+      defsSvg: "",
+      staticSvg: renderTentacleArms(bp, W, H, c, m, uid, spanStart, spanLen, isNotch, topFlush, helpers, motionLite),
+      dynamicSvg: "",
+    };
   }
-  return renderVineGarland(bp, W, H, c, m, uid, spanStart, spanLen, total, isNotch, topFlush, openBottom, helpers);
+  return renderVineGarland(bp, W, H, c, m, uid, spanStart, spanLen, total, isNotch, topFlush, openBottom, helpers, motionLite);
+}
+
+export function renderPerimeterFromBlueprint(
+  bp: PerimeterBlueprint,
+  W: number,
+  H: number,
+  c: EngineCorners,
+  m: EngineContour,
+  uid: string,
+  helpers: PerimeterHelpers
+): string {
+  const res = renderPerimeterLayersFromBlueprint(bp, W, H, c, m, uid, helpers);
+  if (!res.dynamicSvg) return res.staticSvg;
+  const dynNoDefs = res.defsSvg ? res.dynamicSvg.replace(res.defsSvg, "") : res.dynamicSvg;
+  return `${res.staticSvg}${dynNoDefs}`;
 }

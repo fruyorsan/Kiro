@@ -939,8 +939,13 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
                                         let due = last_emit.is_none_or(|t| t.elapsed().as_millis() >= 33);
                                         if due {
                                             last_emit = Some(std::time::Instant::now());
+                                            let dock_reactive = crate::utils::get_setting_str(&app_handle, "kiro-audio-reactive")
+                                                .as_deref()
+                                                == Some("true");
                                             for (label, _) in app_handle.webview_windows() {
-                                                if crate::state::is_notch_label(&label) {
+                                                if crate::state::is_notch_label(&label)
+                                                    || (dock_reactive && crate::state::is_dock_label(&label))
+                                                {
                                                     let _ = app_handle.emit_to(
                                                         label.as_str(),
                                                         "audio-visualization",

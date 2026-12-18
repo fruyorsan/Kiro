@@ -181,14 +181,29 @@ pub fn resolve_mode_for_label(app: &AppHandle, kind: WindowKind, label: &str) ->
 /// Sets the mode override for whichever monitor a window is currently on,
 /// so an in-notch/in-dock mode switcher affects only that screen.
 pub fn set_mode_for_label(app: &AppHandle, kind: WindowKind, label: &str, mode: &str) -> Result<(), String> {
-    let (_, map_key) = mode_setting_keys(kind);
+    let (default_key, map_key) = mode_setting_keys(kind);
+    let normalized = normalize_mode(kind, mode);
+    // With a single monitor `resolve_mode_for_label` ignores the per-monitor
+    // map on purpose (stale overrides from older builds must not win). Writing
+    // only the map here therefore threw the switch away: the next resolve read
+    // the unchanged global key and the notch toggle snapped back to the old
+    // mode. Persist to the global key in that case so both the switcher and
+    // the Settings dropdown use the same source of truth.
+    if available_monitors(app).len() < 2 {
+        return crate::commands::save_setting_sync(
+            app.clone(),
+            default_key.to_string(),
+            serde_json::Value::String(normalized),
+        );
+    }
+
     let monitor = monitor_for_window_label(app, kind, label).ok_or("no monitor for this window")?;
     let monitor_id = monitor.name().cloned().ok_or("monitor has no stable id")?;
 
     let mut map: HashMap<String, String> = get_setting_str(app, map_key)
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
-    map.insert(monitor_id, normalize_mode(kind, mode));
+    map.insert(monitor_id, normalized);
     let json = serde_json::to_string(&map).map_err(|e| e.to_string())?;
     crate::commands::save_setting_sync(app.clone(), map_key.to_string(), serde_json::Value::String(json))
 }
