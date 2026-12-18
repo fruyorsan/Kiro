@@ -21,4 +21,19 @@ pub fn trim_tree() -> usize {
     0
 }
 
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct KiroMemoryStats {
+    pub working_set_mb: f64,
+    pub private_mb: f64,
+    pub process_count: usize,
+}
+
+pub fn collect_tree_stats() -> KiroMemoryStats {
+    KiroMemoryStats {
+        working_set_mb: 0.0,
+        private_mb: 0.0,
+        process_count: 1,
+    }
+}
+
 pub fn start_reclaim_worker(_app: tauri::AppHandle) {}

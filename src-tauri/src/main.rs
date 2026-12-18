@@ -69,6 +69,9 @@ mod native_notch;
 #[cfg_attr(not(kiro_windows), path = "unix/fps_boost.rs")]
 mod fps_boost;
 mod ai;
+mod lyrics;
+mod clipboard;
+mod notifications;
 
 use tauri::Manager;
 #[cfg(kiro_windows)]
@@ -327,6 +330,7 @@ fn main() {
             get_system_metrics,
             get_cpu_usage,
             get_ram_usage,
+            get_kiro_memory_stats,
             get_disk_space,
             get_uptime_secs,
             get_pet_ambient,
@@ -348,7 +352,15 @@ fn main() {
             calendar_sync::caldav_get_cache,
             ics::ics_add_link,
             ics::ics_remove_link,
-            ics::ics_detect
+            ics::ics_detect,
+            lyrics::get_synced_lyrics,
+            clipboard::clipboard_get_history,
+            clipboard::clipboard_copy_item,
+            clipboard::clipboard_delete_item,
+            clipboard::clipboard_toggle_pin,
+            clipboard::clipboard_clear,
+            notifications::test_notch_notification,
+            notifications::notifications_listener_status
         ])
         .setup(|app| {
             init_taskbar_marker(app.handle());
@@ -473,17 +485,26 @@ fn main() {
             memory_saver::start_reclaim_worker(app.handle().clone());
             perf::init(app.handle());
             idle_freeze::init(app.handle());
-            // The pet window starts hidden and is only shown while the pet
-            // follows the cursor or perches on a window. Suspend its WebView2
-            // after startup finishes so its renderer is not kept alive for a
-            // window nobody can see.
+            clipboard::start_worker(app.handle().clone());
+            notifications::start_worker(app.handle().clone());
+            // The pet and overlay windows start hidden and are only shown when
+            // active (pet follower, splash, or volume/brightness OSD). Suspend
+            // their WebView2s after startup finishes so idle renderers sleep.
             {
                 let ah = app.handle().clone();
                 std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(4_000));
+                    std::thread::sleep(std::time::Duration::from_millis(5_000));
                     if let Some(w) = ah.get_webview_window("pet") {
                         if !w.is_visible().unwrap_or(false) {
+                            let _ = w.set_size(tauri::PhysicalSize::new(1, 1));
                             crate::on_demand_windows::suspend_now(&w);
+                        }
+                    }
+                    if let Some(w) = ah.get_webview_window("overlay") {
+                        if !crate::state::OVERLAY_IN_SPLASH.load(Ordering::Relaxed)
+                            && !w.is_visible().unwrap_or(false)
+                        {
+                            crate::services::park_overlay(&w);
                         }
                     }
                 });

@@ -33,9 +33,9 @@ const BASE_ARGS: &str = concat!(
     "--disable-background-networking --disable-component-update ",
     "--disable-domain-reliability --disable-breakpad ",
     "--disable-gpu-shader-disk-cache --disable-speech-api ",
-    "--js-flags=--max-old-space-size=192 ",
-    "--disk-cache-size=4194304 --media-cache-size=2097152 ",
-    "--num-raster-threads=4 ",
+    "--js-flags=--max-old-space-size=96 ",
+    "--disk-cache-size=2097152 --media-cache-size=1048576 --gpu-program-cache-size-kb=2048 ",
+    "--num-raster-threads=2 ",
     "--process-per-site"
 );
 
@@ -108,8 +108,11 @@ mod tests {
 
     #[test]
     fn renderer_heap_and_caches_are_capped() {
-        assert!(BASE_ARGS.contains("--js-flags=--max-old-space-size=192"));
-        assert!(BASE_ARGS.contains("--disk-cache-size=4194304"));
+        assert!(BASE_ARGS.contains("--js-flags=--max-old-space-size=96"));
+        assert!(BASE_ARGS.contains("--num-raster-threads=2"));
+        assert!(BASE_ARGS.contains("--disk-cache-size=2097152"));
+        assert!(BASE_ARGS.contains("--media-cache-size=1048576"));
+        assert!(BASE_ARGS.contains("--gpu-program-cache-size-kb=2048"));
         assert!(BASE_ARGS.contains("--disable-gpu-shader-disk-cache"));
     }
 }

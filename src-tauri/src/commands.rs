@@ -559,8 +559,10 @@ pub async fn init_notch_window(app: &AppHandle, main_win: tauri::WebviewWindow, 
             ));
             let _ = main_win.set_size(tauri::PhysicalSize::new(target_width, target_height));
         } else {
-            let _ = main_win.set_position(tauri::PhysicalPosition::new(m_pos.x, m_pos.y));
-            let _ = main_win.set_size(tauri::PhysicalSize::new(m_size.width, target_height));
+            let target_width = ((760.0 * kiro_scale * scale).round() as u32).min(m_size.width);
+            let target_x = m_pos.x + (m_size.width as i32 - target_width as i32) / 2;
+            let _ = main_win.set_position(tauri::PhysicalPosition::new(target_x, m_pos.y));
+            let _ = main_win.set_size(tauri::PhysicalSize::new(target_width, target_height));
         }
     }
 
@@ -3166,7 +3168,13 @@ fn notch_anchor(app: &AppHandle) -> Option<(i32, i32)> {
 
 #[tauri::command]
 pub fn hide_overlay(app: AppHandle) {
-    if let Some(win) = app.get_webview_window("overlay") { let _ = win.hide(); }
+    if let Some(win) = app.get_webview_window("overlay") {
+        if !crate::state::OVERLAY_IN_SPLASH.load(Ordering::Relaxed) {
+            crate::services::park_overlay(&win);
+        } else {
+            let _ = win.hide();
+        }
+    }
     crate::memory_saver::trim_soon();
 }
 
@@ -3230,6 +3238,11 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
     let mut off_y = 22.0_f64;
     let mut cur_x = initial.x + off_x - 75.0;
     let mut cur_y = initial.y + off_y - 85.0;
+    let p_scale = win.scale_factor().unwrap_or(1.0);
+    let _ = win.set_size(tauri::PhysicalSize::new(
+        (150.0 * p_scale).round() as u32,
+        (170.0 * p_scale).round() as u32,
+    ));
     let _ = win.set_position(tauri::PhysicalPosition::new(cur_x as i32, cur_y as i32));
     crate::on_demand_windows::resume_now(&win);
     let _ = win.show();
@@ -3393,6 +3406,7 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
         }
         if let Some(w) = app.get_webview_window("pet") {
             let _ = w.hide();
+            let _ = w.set_size(tauri::PhysicalSize::new(1, 1));
             crate::on_demand_windows::suspend_now(&w);
         }
         let _ = app.emit("kiro-pet-follow-mood", "idle");
@@ -3411,6 +3425,7 @@ pub fn set_splash_fullscreen(app: AppHandle, fullscreen: bool) {
             if already_fullscreen && win.is_visible().unwrap_or(false) {
                 return;
             }
+            crate::on_demand_windows::resume_now(&win);
             let _ = win.hide();
             if let Ok(Some(monitor)) = win.primary_monitor() {
                 let size = monitor.size();
@@ -3420,8 +3435,7 @@ pub fn set_splash_fullscreen(app: AppHandle, fullscreen: bool) {
             }
             let _ = win.show();
         } else {
-            let _ = win.hide();
-            crate::services::sync_overlays(&app);
+            crate::services::park_overlay(&win);
         }
     }
 }
@@ -5015,6 +5029,11 @@ pub fn get_cpu_usage() -> Result<u32, String> {
     }
 }
 
+#[tauri::command]
+pub fn get_kiro_memory_stats() -> crate::memory_saver::KiroMemoryStats {
+    crate::memory_saver::collect_tree_stats()
+}
+
 #[cfg(kiro_windows)]
 #[tauri::command]
 pub fn get_ram_usage() -> Result<f32, String> {
@@ -5191,6 +5210,7 @@ fn perch_watcher(app: AppHandle) {
     let hide = |app: &AppHandle| {
         if let Some(win) = pet_window(app) {
             let _ = win.hide();
+            let _ = win.set_size(tauri::PhysicalSize::new(1, 1));
             crate::on_demand_windows::suspend_now(&win);
         }
         let _ = app.emit("kiro-pet-perch", "leave");
@@ -5209,6 +5229,7 @@ fn perch_watcher(app: AppHandle) {
                 std::thread::sleep(Duration::from_millis(20));
             }
             let _ = win.hide();
+            let _ = win.set_size(tauri::PhysicalSize::new(1, 1));
             crate::on_demand_windows::suspend_now(&win);
         }
         let _ = app.emit("kiro-pet-perch", "leave");
@@ -5312,6 +5333,11 @@ fn perch_watcher(app: AppHandle) {
         if cooled && stable_since.elapsed() >= SETTLE {
             let (px, py) = perch_position(&app, &rect);
             if let Some(win) = pet_window(&app) {
+                let p_scale = win.scale_factor().unwrap_or(1.0);
+                let _ = win.set_size(tauri::PhysicalSize::new(
+                    (150.0 * p_scale).round() as u32,
+                    (170.0 * p_scale).round() as u32,
+                ));
                 let _ = win.set_position(tauri::PhysicalPosition::new(px, py));
                 crate::on_demand_windows::resume_now(&win);
                 let _ = win.show();

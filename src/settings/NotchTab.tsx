@@ -88,6 +88,13 @@ interface NotchTabProps {
   toggleMusicCompactNotch: () => void;
   mediaLayout: "classic" | "compact";
   toggleMediaLayout: (layout: "classic" | "compact") => void;
+  mediaSkin: "cover" | "vinyl" | "cassette";
+  changeMediaSkin: (skin: "cover" | "vinyl" | "cassette") => void;
+  notchNotifications: boolean;
+  toggleNotchNotifications: () => void;
+  notchNotificationsPrivate: boolean;
+  toggleNotchNotificationsPrivate: () => void;
+  testNotchNotification: () => void;
   mediaAmbienceEnabled: boolean;
   toggleAmbience: () => void;
   mediaCompactGlowEnabled: boolean;
@@ -165,6 +172,13 @@ export function NotchTab({
   toggleMusicCompactNotch,
   mediaLayout,
   toggleMediaLayout,
+  mediaSkin,
+  changeMediaSkin,
+  notchNotifications,
+  toggleNotchNotifications,
+  notchNotificationsPrivate,
+  toggleNotchNotificationsPrivate,
+  testNotchNotification,
   mediaAmbienceEnabled,
   toggleAmbience,
   mediaCompactGlowEnabled,
@@ -401,6 +415,20 @@ export function NotchTab({
               </div>
             </SettingRow>
 
+            <SettingRow icon={Sparkles} label={t("notch.mediaSkin")} desc={t("notch.mediaSkin.desc")}>
+              <div className="unit-toggle-minimal wide">
+                <span className={mediaSkin === "cover" ? "active" : ""} onClick={() => changeMediaSkin("cover")}>
+                  {t("notch.mediaSkin.cover")}
+                </span>
+                <span className={mediaSkin === "vinyl" ? "active" : ""} onClick={() => changeMediaSkin("vinyl")}>
+                  {t("notch.mediaSkin.vinyl")}
+                </span>
+                <span className={mediaSkin === "cassette" ? "active" : ""} onClick={() => changeMediaSkin("cassette")}>
+                  {t("notch.mediaSkin.cassette")}
+                </span>
+              </div>
+            </SettingRow>
+
             <SettingRow icon={Palette} label={t("notch.artworkTheme")} desc={t("notch.artworkTheme.desc")}>
               <label className="toggle-switch">
                 <input type="checkbox" checked={artworkThemeEnabled} onChange={toggleArtworkTheme} />
@@ -489,12 +517,35 @@ export function NotchTab({
               </label>
             </SettingRow>
 
-        <SettingRow icon={Pin} label={t("notch.shelfPersist")} desc={t("notch.shelfPersist.desc")} divider={false}>
+        <SettingRow icon={Pin} label={t("notch.shelfPersist")} desc={t("notch.shelfPersist.desc")}>
               <label className="toggle-switch">
                 <input type="checkbox" checked={shelfPersist} onChange={toggleShelfPersist} />
                 <span className="slider"></span>
               </label>
             </SettingRow>
+
+        <SettingRow icon={BellRing} label={t("notch.notifications")} desc={t("notch.notifications.desc")}>
+              <label className="toggle-switch">
+                <input type="checkbox" checked={notchNotifications} onChange={toggleNotchNotifications} />
+                <span className="slider"></span>
+              </label>
+            </SettingRow>
+
+        {notchNotifications && (
+          <>
+            <SettingRow icon={BellRing} label={t("notch.notificationsPrivate")} desc={t("notch.notificationsPrivate.desc")}>
+              <label className="toggle-switch">
+                <input type="checkbox" checked={notchNotificationsPrivate} onChange={toggleNotchNotificationsPrivate} />
+                <span className="slider"></span>
+              </label>
+            </SettingRow>
+            <SettingRow icon={BellRing} label={t("notch.notificationsTest")} desc={t("notch.notificationsTest.desc")} divider={false}>
+              <button type="button" className="btn-secondary" onClick={testNotchNotification}>
+                {t("notch.notificationsTestBtn")}
+              </button>
+            </SettingRow>
+          </>
+        )}
       </SettingSection>
 
       <SettingSection id="notch-weather" title={t("notch.weather.group")}>

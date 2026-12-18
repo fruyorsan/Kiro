@@ -36,7 +36,9 @@ export type SeasonEffect =
   | "mosaic"
   | "onyx"
   | "blush"
-  | "lotus";
+  | "lotus"
+  | "maple"
+  | "sakura";
 
 export const SEASON_SETTING = "kiro-season-theme";
 
@@ -62,6 +64,8 @@ export const SEASON_EFFECTS: SeasonEffect[] = [
   "onyx",
   "blush",
   "lotus",
+  "maple",
+  "sakura",
 ];
 
 /** Themes that grow the ivy-style vine on the perimeter. */
@@ -73,7 +77,7 @@ export function isVineSeason(season: string | null | undefined): boolean {
     season === "minecraft" || season === "rdr" ||
     season === "aurora" || season === "christmas" || season === "arcane" ||
     season === "mosaic" || season === "onyx" || season === "blush" ||
-    season === "lotus";
+    season === "lotus" || season === "maple" || season === "sakura";
 }
 
 /** The calendar pick, for `auto`. Northern hemisphere, month-based. */
@@ -107,6 +111,9 @@ export function resolveSeason(raw: string | null | undefined, now = new Date()):
   if (value === "blush" || value === "pink" || value === "pembe") return "blush";
   // Dark botanical lotus theme ("nilüfer" / "lily" shortcuts).
   if (value === "lotus" || value === "lily" || value === "nilufer" || value === "nilüfer" || value === "nilüfer") return "lotus";
+  // Deluxe vine-garland editions of the free autumn / blossom themes.
+  if (value === "maple" || value === "autumn-deluxe" || value === "sonbahar-deluxe") return "maple";
+  if (value === "sakura" || value === "blossom-deluxe" || value === "kiraz-deluxe") return "sakura";
   // Legacy names from the first release of the effect.
   if (value === "winter") return "snow";
   if (value === "spring") return "blossom";

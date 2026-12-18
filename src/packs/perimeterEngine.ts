@@ -986,8 +986,9 @@ function runAnimatedPass(
       const t = (i + 0.1 + seededNoise(i, pass.seedBase) * 0.8) / count;
       setOrnT(t);
       const p = samplePerimeter(spanStart + t * spanLen, W, H, c, m);
-      if (p.zone !== freeZone && p.zone !== "corner") continue;
-      const off = pass.dropBase + seededNoise(i, pass.seedBase + 2) * pass.dropRand;
+      if (p.zone !== freeZone && (p.zone !== "corner" || pass.template === "blossomHover")) continue;
+      const rawOff = pass.dropBase + seededNoise(i, pass.seedBase + 2) * pass.dropRand;
+      const off = pass.template === "blossomHover" ? Math.min(rawOff, 1.5) : rawOff;
       const sc = pass.scaleBase + seededNoise(i, pass.seedBase + 6) * pass.scaleRand;
       const dy = pass.dropJitterY ? (seededNoise(i, pass.seedBase + 10) - 0.5) * pass.dropJitterY : 0;
       const alt =

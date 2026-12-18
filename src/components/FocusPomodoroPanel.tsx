@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 import { ChevronLeft, Minus, Pause, Play, Plus, RotateCcw, SkipForward } from "lucide-react";
 import { useT } from "../i18n";
+import { WaterTracker } from "./WaterTracker";
 import type { PomodoroPhase, PomodoroPreset, PomodoroState } from "../hooks/usePomodoro";
 
-export type WellbeingTab = "pomodoro" | "breath";
+export type WellbeingTab = "pomodoro" | "breath" | "water";
 
 interface HubIconProps {
   active: boolean;
@@ -117,6 +118,15 @@ export function WellbeingHubPanel({
           >
             {t("cc.wellbeing.tabBreath")}
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "water"}
+            className={`cc-wellbeing-tab ${tab === "water" ? "active" : ""}`}
+            onClick={() => onTabChange("water")}
+          >
+            {t("cc.wellbeing.tabWater")}
+          </button>
         </div>
 
         {tab === "pomodoro" && pomo.completedSessions > 0 && (
@@ -212,6 +222,8 @@ export function WellbeingHubPanel({
             <span className="cc-focus-auto-label">{t("cc.pomo.autoDnd")}</span>
           </button>
         </div>
+      ) : tab === "water" ? (
+        <WaterTracker />
       ) : (
         breathContent
       )}

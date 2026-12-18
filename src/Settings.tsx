@@ -17,6 +17,7 @@ import {
 } from "./settings/index";
 import type { SettingsTab } from "./settings/index";
 import { initTheme } from "./theme";
+import { initUiFont } from "./uiFont";
 import { useKiroLogo } from "./kiroLogo";
 import { useT } from "./i18n";
 import "./Settings.css";
@@ -375,6 +376,13 @@ function SettingsApp() {
               toggleMusicCompactNotch={settings.toggleMusicCompactNotch}
               mediaLayout={settings.mediaLayout}
               toggleMediaLayout={settings.toggleMediaLayout}
+              mediaSkin={settings.mediaSkin}
+              changeMediaSkin={settings.changeMediaSkin}
+              notchNotifications={settings.notchNotifications}
+              toggleNotchNotifications={settings.toggleNotchNotifications}
+              notchNotificationsPrivate={settings.notchNotificationsPrivate}
+              toggleNotchNotificationsPrivate={settings.toggleNotchNotificationsPrivate}
+              testNotchNotification={settings.testNotchNotification}
               mediaAmbienceEnabled={settings.mediaAmbienceEnabled}
               toggleAmbience={settings.toggleAmbience}
               mediaCompactGlowEnabled={settings.mediaCompactGlowEnabled}
@@ -522,6 +530,8 @@ function SettingsApp() {
     </div>
   );
 }
+
+initUiFont();
 
 createRoot(document.getElementById("root") as HTMLElement).render(
   <StrictMode>

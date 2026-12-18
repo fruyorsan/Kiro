@@ -37,6 +37,33 @@ static MOUSE_HOOK_THREAD: std::sync::atomic::AtomicU32 = std::sync::atomic::Atom
 const HOOK_MSG_DISABLE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x41;
 const HOOK_MSG_ENABLE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x42;
 
+pub(crate) fn park_overlay(win: &tauri::WebviewWindow) {
+    let _ = win.hide();
+    let _ = win.set_size(tauri::PhysicalSize::new(1, 1));
+    crate::on_demand_windows::suspend_now(win);
+}
+
+pub(crate) fn wake_overlay(app: &AppHandle) {
+    if let Some(ov) = app.get_webview_window("overlay") {
+        crate::on_demand_windows::resume_now(&ov);
+        let parked = ov
+            .outer_size()
+            .map(|s| s.width <= 4 || s.height <= 4)
+            .unwrap_or(true);
+        if parked {
+            if let Ok(Some(monitor)) = ov.primary_monitor() {
+                let size = monitor.size();
+                let pos = monitor.position();
+                let _ = ov.set_position(tauri::PhysicalPosition::new(pos.x, pos.y));
+                let _ = ov.set_size(tauri::PhysicalSize::new(size.width, size.height));
+            }
+            if let Ok(hwnd) = ov.hwnd() {
+                re_assert_topmost(hwnd);
+            }
+        }
+    }
+}
+
 /// Whether a HUD overlay is enabled. When it's off, its keys and the native flyout stay with Windows.
 fn overlay_enabled(app: &AppHandle, key: &str) -> bool {
     crate::utils::get_setting_str(app, key).map(|v| v != "false").unwrap_or(true)
@@ -1127,6 +1154,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                                 let new_val = (CURRENT_BRIGHTNESS.load(Ordering::Relaxed) + 10).min(100);
                                 CURRENT_BRIGHTNESS.store(new_val, Ordering::Relaxed);
                                 LAST_BRIGHTNESS_CHANGE.store(get_now_ms(), Ordering::Relaxed);
+                                wake_overlay(&handle_system);
                                 let _ = handle_system.emit("brightness-change", BrightnessChangeEvent { brightness: new_val });
                                 if let Some(tx) = BRIGHTNESS_SENDER.get() { let _ = tx.send(new_val); }
                                 hide_osd("kiro-brightness-overlay-enabled");
@@ -1136,6 +1164,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                                 let new_val = current.saturating_sub(10);
                                 CURRENT_BRIGHTNESS.store(new_val, Ordering::Relaxed);
                                 LAST_BRIGHTNESS_CHANGE.store(get_now_ms(), Ordering::Relaxed);
+                                wake_overlay(&handle_system);
                                 let _ = handle_system.emit("brightness-change", BrightnessChangeEvent { brightness: new_val });
                                 if let Some(tx) = BRIGHTNESS_SENDER.get() { let _ = tx.send(new_val); }
                                 hide_osd("kiro-brightness-overlay-enabled");
@@ -1149,6 +1178,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                         if (vol - last_volume).abs() > 0.001 || is_muted != last_muted {
                             last_volume = vol; last_muted = is_muted;
                             crate::state::CURRENT_VOLUME.store((vol * 100.0) as u32, Ordering::Relaxed);
+                            wake_overlay(&handle_system);
                             let _ = handle_system.emit("volume-change", VolumeChangeEvent { volume: vol, is_muted });
                             hide_osd("kiro-volume-overlay-enabled");
                         }
@@ -1309,7 +1339,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
             if let Ok(results) = wmi_con.query::<WmiMonitorBrightness>() {
                 if let Some(b) = results.first() {
                     let brightness = b.current_brightness as u32;
-                    if brightness != last_brightness { last_brightness = brightness; CURRENT_BRIGHTNESS.store(brightness, Ordering::Relaxed); let _ = handle_brightness.emit("brightness-change", BrightnessChangeEvent { brightness }); }
+                    if brightness != last_brightness { last_brightness = brightness; CURRENT_BRIGHTNESS.store(brightness, Ordering::Relaxed); wake_overlay(&handle_brightness); let _ = handle_brightness.emit("brightness-change", BrightnessChangeEvent { brightness }); }
                 }
             }
             // A WMI query is not free. With a fullscreen app in front the
@@ -1538,7 +1568,12 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                                                         should_notch_overlap = true;
                                                     }
                                                 } else {
-                                                    let n_left = (nr.x as f64 * scale) as i32;
+                                                    let win_left = crate::state::main_window_rects()
+                                                        .lock()
+                                                        .ok()
+                                                        .and_then(|m| m.get("main").map(|(p, _)| p.x))
+                                                        .unwrap_or(screen_rect.left);
+                                                    let n_left = win_left + (nr.x as f64 * scale) as i32;
                                                     let n_right = n_left + (nr.width as f64 * scale) as i32;
                                                     let trigger_y = screen_rect.top + res_h;
                                                     if rect.left < n_right - 4 && rect.right > n_left + 4
@@ -1706,8 +1741,13 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                                     rect.left < d_right - 4 && rect.right > d_left + 4 && rect.bottom > trigger_y + 4
                                 })
                             } else {
+                                let win_left = crate::state::main_window_rects()
+                                    .lock()
+                                    .ok()
+                                    .and_then(|m| m.get(&label).map(|(p, _)| p.x))
+                                    .unwrap_or(mx);
                                 crate::state::notch_rects().lock().ok().and_then(|m| m.get(&label).copied()).is_some_and(|nr| {
-                                    let n_left = mx + (nr.x as f64 * cached_scale) as i32;
+                                    let n_left = win_left + (nr.x as f64 * cached_scale) as i32;
                                     let n_right = n_left + (nr.width as f64 * cached_scale) as i32;
                                     let trigger_y = screen.top + (36.0 * cached_scale) as i32;
                                     rect.left < n_right - 4 && rect.right > n_left + 4 && rect.top < trigger_y - 4
@@ -3361,8 +3401,13 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                     ));
 
                     let dragging_other_window = is_foreground_in_movesize() && !DOCK_IS_DRAGGING.load(Ordering::Relaxed);
+                    // Only block the whole dock window when a menu is open without a known rect
+                    // (e.g. a native Win32 menu). When MENU_RECT is known, clicks outside the
+                    // dock pill and menu must fall through to the app underneath.
+                    let menu_blocks_all = MENU_IS_OPEN.load(Ordering::Relaxed)
+                        && MENU_RECT.try_lock().ok().and_then(|g| *g).is_none();
                     let should_ignore = dock_fg_fs || shell_focused || dragging_other_window || (!is_click_interactive
-                        && !MENU_IS_OPEN.load(Ordering::Relaxed)
+                        && !menu_blocks_all
                         && !DOCK_IS_DRAGGING.load(Ordering::Relaxed));
                     let prev_ignore = MH_LAST_DOCK_IGNORE.load(Ordering::Relaxed);
                     let new_ignore = if should_ignore { 1 } else { 0 };
@@ -3605,6 +3650,9 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                 let prev = MH_LAST_LEFT_EDGE_HOVER.load(Ordering::Relaxed);
                 let new_val = if final_volume_hover { 1 } else { 0 };
                 if prev != new_val {
+                    if final_volume_hover {
+                        wake_overlay(app_handle);
+                    }
                     let _ = app_handle.emit("volume-edge-hover", final_volume_hover);
                     MH_LAST_LEFT_EDGE_HOVER.store(new_val, Ordering::Relaxed);
                     crate::diagnostics::log(&format!("edge osd: volume {final_volume_hover}"));
@@ -3635,6 +3683,9 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                 let prev = MH_LAST_RIGHT_EDGE_HOVER.load(Ordering::Relaxed);
                 let new_val = if final_brightness_hover { 1 } else { 0 };
                 if prev != new_val {
+                    if final_brightness_hover {
+                        wake_overlay(app_handle);
+                    }
                     let _ = app_handle.emit("brightness-edge-hover", final_brightness_hover);
                     MH_LAST_RIGHT_EDGE_HOVER.store(new_val, Ordering::Relaxed);
                     crate::diagnostics::log(&format!("edge osd: brightness {final_brightness_hover}"));
@@ -3814,8 +3865,10 @@ fn hit_test_extra_dock_windows(app_handle: &AppHandle, cursor: windows::Win32::F
         }
 
         let dragging_other_window = is_foreground_in_movesize() && !DOCK_IS_DRAGGING.load(Ordering::Relaxed);
+        let menu_blocks_all = MENU_IS_OPEN.load(Ordering::Relaxed)
+            && MENU_RECT.try_lock().ok().and_then(|g| *g).is_none();
         let should_ignore = dragging_other_window || (!is_click_interactive
-            && !MENU_IS_OPEN.load(Ordering::Relaxed)
+            && !menu_blocks_all
             && !DOCK_IS_DRAGGING.load(Ordering::Relaxed));
         let prev_ignore = crate::state::get_i32(crate::state::dock_extra_last_ignore(), &label, -1);
         let new_ignore = if should_ignore { 1 } else { 0 };
@@ -4333,6 +4386,9 @@ pub fn sync_overlays(app: &AppHandle) {
     // Full-screen overlay — notches render at left/right edges via CSS
     // The window covers the entire primary monitor so it never needs repositioning
     if let Some(ov_win) = app.get_webview_window("overlay") {
+        if !ov_win.is_visible().unwrap_or(false) {
+            return;
+        }
         if let Ok(Some(monitor)) = ov_win.primary_monitor() {
             let size = monitor.size();
             let pos = monitor.position();
@@ -4384,7 +4440,10 @@ pub fn register_appbar(window: tauri::WebviewWindow) {
                     w,
                 )
             } else {
-                (m_pos.x, m_pos.y, m_size.width as i32)
+                let w = ((760.0 * kiro_scale) * scale).round() as i32;
+                let w = w.min(m_size.width as i32);
+                let left = m_pos.x + (m_size.width as i32 - w) / 2;
+                (left, m_pos.y, w)
             };
 
             let mut current_rect = RECT::default();

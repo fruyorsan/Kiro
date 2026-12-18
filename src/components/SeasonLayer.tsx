@@ -293,7 +293,7 @@ interface TumbleweedSpec {
 }
 /** Short pause between one ball being set down and the next being rolled. */
 const CLUMP_COOLDOWN = 0.7;
-const MAX_PILE = 140;
+const MAX_PILE = 84;
 /** Half-width of one heap on the ridge, in px. */
 const PILE_SPREAD = 44;
 /** How high a heap may grow before leaves slide off it. */
@@ -302,7 +302,7 @@ const DRIFT_BIN_PX = 2;
 const PERIM_PAD = 18;
 const STATIC_PAD_X = 36;
 const STATIC_PAD_Y = 56;
-const RASTER_CACHE_MAX = 8;
+const RASTER_CACHE_MAX = 2;
 const MOTION_PAINT_MS = 20;
 
 const BUILTIN_VINE_FILTERS: Partial<Record<SeasonEffect, string>> = {
@@ -394,7 +394,7 @@ const AMBIENT_STEP_MS = 1000 / 12;
  * ~70 Hz (every second frame on a 144 Hz screen) still looks continuous while
  * halving the work, both when the user is active and while idle.
  */
-const AMBIENT_FRAME_MS = 1000 / 70;
+const AMBIENT_FRAME_MS = 1000 / 60;
 
 /**
  * How long the box has to be still before the ambient animations are taken over.
@@ -2607,7 +2607,7 @@ export function SeasonLayer({
       return;
     }
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     const qW = Math.round(w);
     const qH = Math.round(h);
     const perimKey = `${season}|${qW}|${qH}|${Math.round(sim.corners.tl / 2)},${Math.round(sim.corners.tr / 2)},${Math.round(sim.corners.br / 2)},${Math.round(sim.corners.bl / 2)}|${edge}|${openBottom ? 1 : 0}|${packVer}|${dpr}`;
@@ -3374,6 +3374,7 @@ export function SeasonLayer({
     simRef.current.pileDirty = true;
 
     let rafId = 0;
+    let timeoutId = 0;
     let lastTs = performance.now();
     let petClassFlags = "";
 
@@ -3382,13 +3383,24 @@ export function SeasonLayer({
         seasonCancelRaf(rafId);
         rafId = 0;
       }
+      if (timeoutId !== 0) {
+        window.clearTimeout(timeoutId);
+        timeoutId = 0;
+      }
     };
 
-    const scheduleNext = () => {
-      if (rafId !== 0) return;
-      // Always advance on the display clock, idle included: swapping to a slow
-      // timer while the machine was idle made the snow visibly step at 12 fps.
-      rafId = seasonRaf(step);
+    const scheduleNext = (delayMs = 0) => {
+      if (rafId !== 0 || timeoutId !== 0) return;
+      if (delayMs > 0) {
+        timeoutId = window.setTimeout(() => {
+          timeoutId = 0;
+          if (!document.hidden && rafId === 0) {
+            rafId = seasonRaf(step);
+          }
+        }, delayMs);
+      } else {
+        rafId = seasonRaf(step);
+      }
     };
 
     const wakeRaf = () => {
@@ -3454,10 +3466,25 @@ export function SeasonLayer({
     const step = (now: number) => {
       rafId = 0;
       if (document.hidden) return;
-      // Skip display frames faster than the simulation cap; reschedule at once
-      // so the next display frame is still considered.
-      if (now - lastTs < AMBIENT_FRAME_MS - 0.5) {
-        scheduleNext();
+      const idleFrozen = Boolean(
+        (window as { __kiroIdleState?: { frozen?: boolean } }).__kiroIdleState?.frozen
+      );
+      if (idleFrozen && rasterCacheRef.current.size > 1) {
+        const keepKey = simRef.current.lastPerimKey;
+        for (const [k, entry] of rasterCacheRef.current.entries()) {
+          if (k === keepKey) continue;
+          if (entry.canvas) {
+            entry.canvas.width = 0;
+            entry.canvas.height = 0;
+          }
+          rasterCacheRef.current.delete(k);
+        }
+      }
+      const frameBudget = idleFrozen ? 1000 / 18 : AMBIENT_FRAME_MS;
+      // Skip display frames faster than the simulation cap; when idle-frozen,
+      // sleep via setTimeout instead of spinning rAF at 60–144 Hz.
+      if (now - lastTs < frameBudget - 0.5) {
+        scheduleNext(idleFrozen ? Math.max(16, Math.round(frameBudget - (now - lastTs))) : 0);
         return;
       }
       const dt = Math.min(0.05, (now - lastTs) / 1000);
@@ -3668,8 +3695,8 @@ export function SeasonLayer({
         el.style.opacity = (p.alpha * fadeY).toFixed(2);
         el.style.transform =
           sim.season === "rain"
-            ? `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0) rotate(9deg) scale(${p.scale.toFixed(2)})`
-            : `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0) rotate(${p.rot.toFixed(0)}deg) scale(${p.scale.toFixed(2)})`;
+            ? `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px) rotate(9deg) scale(${p.scale.toFixed(2)})`
+            : `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px) rotate(${p.rot.toFixed(0)}deg) scale(${p.scale.toFixed(2)})`;
       }
 
       if (isSnowSurface(sim.season) && sim.dirtyDrift) {
@@ -3719,7 +3746,7 @@ export function SeasonLayer({
         el.dataset.kind = sp.kind;
         el.dataset.variant = String(sp.variant);
         el.style.opacity = alpha.toFixed(2);
-        el.style.transform = `translate3d(${sp.x.toFixed(1)}px, ${sp.y.toFixed(1)}px, 0) rotate(${sp.rot.toFixed(0)}deg) scale(${(sp.scale * (1 - 0.25 * t)).toFixed(2)})`;
+        el.style.transform = `translate(${sp.x.toFixed(1)}px, ${sp.y.toFixed(1)}px) rotate(${sp.rot.toFixed(0)}deg) scale(${(sp.scale * (1 - 0.25 * t)).toFixed(2)})`;
       }
 
       for (let i = 0; i < MAX_RIPPLES; i++) {
@@ -3745,7 +3772,7 @@ export function SeasonLayer({
         const p = rp.age / rp.maxAge;
         const rad = rp.maxR * p;
         el.style.opacity = ((1 - p) * 0.55).toFixed(2);
-        el.style.transform = `translate3d(${rp.x.toFixed(1)}px, ${rp.y.toFixed(1)}px, 0) scale(${(rad / 10).toFixed(2)}, ${(rad / 24).toFixed(2)})`;
+        el.style.transform = `translate(${rp.x.toFixed(1)}px, ${rp.y.toFixed(1)}px) scale(${(rad / 10).toFixed(2)}, ${(rad / 24).toFixed(2)})`;
       }
 
       // ---- The heap of leaves on the ridge --------------------------------
@@ -3782,7 +3809,7 @@ export function SeasonLayer({
         // A leaf fades in where it lands instead of popping into the heap.
         el.style.opacity = Math.min(1, leaf.age * 5).toFixed(2);
         el.style.transform =
-          `translate3d(${drawX.toFixed(1)}px, ${drawY.toFixed(1)}px, 0) ` +
+          `translate(${drawX.toFixed(1)}px, ${drawY.toFixed(1)}px) ` +
           `rotate(${leaf.rot.toFixed(0)}deg) scale(${leaf.scale.toFixed(2)})`;
       }
       sim.pileDirty = false;
@@ -4057,7 +4084,7 @@ export function SeasonLayer({
           const edgeFade = clamp(Math.min((tw.x + 16) / 22, (sim.w + 16 - tw.x) / 22), 0, 1);
           const baseY = tw.hopY * twEdgeSign;
           twEl.style.opacity = (0.94 * edgeFade).toFixed(2);
-          twEl.style.transform = `translate3d(${tw.x.toFixed(1)}px, ${baseY.toFixed(1)}px, 0) scale(${tw.scale.toFixed(2)}) rotate(${tw.rot.toFixed(0)}deg)`;
+          twEl.style.transform = `translate(${tw.x.toFixed(1)}px, ${baseY.toFixed(1)}px) scale(${tw.scale.toFixed(2)}) rotate(${tw.rot.toFixed(0)}deg)`;
         }
       }
 
@@ -4400,7 +4427,7 @@ export function SeasonLayer({
         const alpha = progress < 0.2 ? progress / 0.2 : Math.max(0, 1 - (progress - 0.2) / 0.8);
         if (noteEl.textContent !== note.glyph) noteEl.textContent = note.glyph;
         noteEl.style.opacity = alpha.toFixed(2);
-        noteEl.style.transform = `translate3d(${note.x.toFixed(1)}px, ${note.y.toFixed(1)}px, 0) scale(${(0.85 + progress * 0.35).toFixed(2)})`;
+        noteEl.style.transform = `translate(${note.x.toFixed(1)}px, ${note.y.toFixed(1)}px) scale(${(0.85 + progress * 0.35).toFixed(2)})`;
       }
 
       for (let i = 0; i < MAX_POP_PIECES; i++) {
@@ -4463,11 +4490,11 @@ export function SeasonLayer({
         if (el.dataset.kind !== pc.kind) el.dataset.kind = pc.kind;
         el.style.opacity = clamp(pc.alpha, 0, 1).toFixed(2);
         el.style.transform =
-          `translate3d(${pc.x.toFixed(1)}px, ${pc.y.toFixed(1)}px, 0) ` +
+          `translate(${pc.x.toFixed(1)}px, ${pc.y.toFixed(1)}px) ` +
           `rotate(${pc.rot.toFixed(0)}deg)`;
       }
 
-      scheduleNext();
+      scheduleNext(idleFrozen ? 55 : 0);
     };
 
     wakeRaf();
@@ -4569,6 +4596,8 @@ export function SeasonLayer({
         onyx: ["Gece parıltısı ✦", "Oniks gibi ♥", "Siyah cam!"],
         blush: ["Pembe rüya! ♥", "Kalp yağmuru", "Pamuk gibi!"],
         lotus: ["Nilüfer açtı! ♥", "Karanlık suda ışık ✦", "Kuğu süzülüyor"],
+        maple: ["Akçaağaç yağmuru 🍁", "Sıcacık sonbahar ♥", "Tilki geldi!"],
+        sakura: ["Sakura açtı! 🌸", "Pembe rüzgâr ♥", "Kuş şarkı söylüyor"],
       };
       const themeQuotesEn: Partial<Record<SeasonEffect, string[]>> = {
         aurora: ["Northern glow! ✨", "Stardust ♥", "Crisp polar breeze!"],
@@ -4581,6 +4610,8 @@ export function SeasonLayer({
         onyx: ["Midnight glint ✦", "Sharp as onyx ♥", "Black glass!"],
         blush: ["Pink dream! ♥", "Petal shower", "Soft as cotton!"],
         lotus: ["Lotus in bloom! ♥", "Light on dark water ✦", "Swan gliding by"],
+        maple: ["Maple shower 🍁", "Warm autumn ♥", "Fox is here!"],
+        sakura: ["Sakura in bloom! 🌸", "Pink breeze ♥", "A bird is singing"],
       };
       const lines = tr
         ? [

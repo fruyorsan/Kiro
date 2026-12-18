@@ -4,7 +4,7 @@
   pointer-events: none;
   z-index: 6;
   border-radius: var(--season-radius, 18px);
-  clip-path: inset(-80px -28px -80px -28px);
+  clip-path: inset(-80px -64px -80px -64px);
   transition: opacity 0.15s ease-out;
 }
 
@@ -102,7 +102,6 @@ html.perf-lite .season-layer {
   animation-name: season-sparkle-twinkle;
   animation-iteration-count: infinite;
   animation-timing-function: ease-in-out;
-  will-change: opacity;
 }
 
 @keyframes season-sparkle-twinkle {
@@ -122,7 +121,6 @@ html.perf-lite .season-layer {
 }
 
 .season-icicle-node {
-  will-change: transform, opacity;
   filter: drop-shadow(0 1px 2px rgba(100, 175, 240, 0.35));
 }
 
@@ -131,6 +129,7 @@ html.perf-lite .season-layer {
   inset: 0;
   pointer-events: none;
   overflow: visible;
+  contain: layout style;
 }
 
 .season-flake {
@@ -139,7 +138,6 @@ html.perf-lite .season-layer {
   left: 0;
   pointer-events: none;
   opacity: 0;
-  will-change: transform, opacity;
 }
 
 .season-scattered,
@@ -460,7 +458,6 @@ html.perf-lite .season-layer {
   border-radius: 50%;
   opacity: 0;
   pointer-events: none;
-  will-change: transform, opacity;
   transform-origin: 50% 50%;
 }
 
@@ -472,7 +469,6 @@ html.perf-lite .season-layer {
   border-radius: 50%;
   transform-origin: 50% 50%;
   transition: opacity 160ms ease-out;
-  will-change: opacity;
 }
 
 /* Snow: a soft white ball with a cool underside and a few crumbs. */
@@ -517,7 +513,6 @@ html.perf-lite .season-layer {
   opacity: 0;
   pointer-events: none;
   cursor: pointer;
-  will-change: transform, opacity;
   filter: drop-shadow(0 2px 3px rgba(70, 120, 170, 0.4));
 }
 
@@ -640,7 +635,6 @@ html.perf-lite .season-layer {
   left: 0;
   opacity: 0;
   pointer-events: none;
-  will-change: transform, opacity;
 }
 
 .season-snowman-debris[data-kind="ball"] {
@@ -795,7 +789,6 @@ html.perf-lite .season-layer {
   animation: aurora-twinkle 4.8s ease-in-out infinite;
   transform-box: fill-box;
   transform-origin: center;
-  will-change: opacity;
 }
 
 @keyframes aurora-twinkle {
@@ -1041,7 +1034,6 @@ html.perf-lite .season-layer {
   height: 22px;
   pointer-events: none;
   z-index: 6;
-  will-change: transform, opacity;
   filter: drop-shadow(0 2px 3px rgba(14, 5, 2, 0.78));
 }
 
@@ -1229,7 +1221,6 @@ html.perf-lite .season-layer {
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
   pointer-events: none;
   opacity: 0;
-  will-change: transform, opacity;
 }
 
 .season-pet-heart-burst {
@@ -1242,7 +1233,6 @@ html.perf-lite .season-layer {
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
   pointer-events: none;
   opacity: 0;
-  will-change: transform, opacity;
 }
 
 .season-pet-heart-burst:nth-of-type(3) {
@@ -1382,7 +1372,6 @@ html.perf-lite .season-layer {
   border-radius: inherit;
   pointer-events: none;
   opacity: 0;
-  will-change: opacity, transform;
   --aura-color: var(--kiro-accent, rgba(255, 94, 138, 0.72));
   box-shadow:
     0 0 18px 2px color-mix(in srgb, var(--aura-color) 55%, transparent),
@@ -1390,6 +1379,8 @@ html.perf-lite .season-layer {
 }
 
 .season-lotus .season-audio-aura { --aura-color: #fb86ad; }
+.season-maple .season-audio-aura { --aura-color: #f59a3c; }
+.season-sakura .season-audio-aura { --aura-color: #ffb3cf; }
 .season-aurora .season-audio-aura { --aura-color: #2ee6a6; }
 .season-arcane .season-audio-aura { --aura-color: #f5c84c; }
 .season-christmas .season-audio-aura { --aura-color: #ff6b6b; }
@@ -1410,7 +1401,6 @@ html.perf-lite .season-layer {
   text-shadow: 0 0 8px var(--kiro-accent, #ff5e8a), 0 1px 3px rgba(0, 0, 0, 0.75);
   pointer-events: none;
   opacity: 0;
-  will-change: transform, opacity;
   z-index: 12;
 }
 

@@ -138,7 +138,16 @@ fn build(app: &AppHandle, spec: &Spec) -> Option<WebviewWindow> {
                 // hidden tab resident for the rest of the session. Reopening
                 // builds a fresh window through `open()`.
                 if win.label() == SETTINGS || win.label() == CALENDAR {
-                    crate::memory_saver::trim_soon();
+                    let ah = win.app_handle().clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(700));
+                        for label in ["main", "dock"] {
+                            if let Some(w) = ah.get_webview_window(label) {
+                                crate::idle_freeze::collect_garbage(&w);
+                            }
+                        }
+                        crate::memory_saver::trim_soon();
+                    });
                     return;
                 }
                 api.prevent_close();
@@ -245,6 +254,7 @@ fn present(win: &WebviewWindow) {
 /// Release a hidden WebView2 (e.g. the pet follow window) so it stops holding
 /// a renderer process's worth of memory while it is not on screen.
 pub fn suspend_now(win: &WebviewWindow) {
+    crate::idle_freeze::collect_garbage(win);
     set_memory_level(win, true);
     set_suspended(win, true);
 }

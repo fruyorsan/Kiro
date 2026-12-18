@@ -11,6 +11,9 @@ import { initTheme } from "./theme";
 import { hydrateStorageFromSettings } from "./storage";
 import { PlayIcon, PauseIcon, SkipBackIcon, SkipForwardIcon, VolumeLowIcon, VolumeHighIcon, MusicNoteIcon } from "./icons";
 import { CompactMediaPlayer } from "./CompactMediaPlayer";
+import { MediaArtworkSkin, nextMediaSkin, type MediaSkin } from "./components/MediaArtworkSkin";
+import { SyncedLyrics } from "./components/SyncedLyrics";
+import { executeLocalCommand, parseLocalCommand } from "./localCommands";
 import { artTheme, FALLBACK_THEME, type ArtTheme } from "./music/palette";
 import { useWeather } from "./hooks/useWeather";
 import { useAirQuality, AQI_COLORS } from "./hooks/useAirQuality";
@@ -56,7 +59,17 @@ import {
   HardDrive,
   ArrowUpDown,
   Timer,
+  Disc3,
+  AlignLeft,
+  Bell,
+  Landmark,
+  Sunrise,
+  Sun,
+  Sunset,
+  MoonStar,
 } from "lucide-react";
+import { usePrayerTimes } from "./hooks/usePrayerTimes";
+import { PRAYER_KEYS } from "./prayerTimes";
 import { setVisibleInterval, setRegionInterval } from "./hooks/visibleInterval";
 
 const AI_PROVIDERS = ["claude", "openai", "gemini", "openrouter", "groq", "deepseek", "mistral", "freebuff"] as const;
@@ -732,7 +745,8 @@ function App() {
   const [wellbeingOpen, setWellbeingOpen] = useState(false);
   const [wellbeingTab, setWellbeingTab] = useState<WellbeingTab>(() => {
     try {
-      return localStorage.getItem("kiro-wellbeing-tab") === "breath" ? "breath" : "pomodoro";
+      const v = localStorage.getItem("kiro-wellbeing-tab");
+      return v === "breath" || v === "water" ? v : "pomodoro";
     } catch {
       return "pomodoro";
     }
@@ -819,6 +833,7 @@ function App() {
   const [isImpacted, setIsImpacted] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
   const [startupAnimating, setStartupAnimating] = useState(false);
+  const [startupGreeting, setStartupGreeting] = useState<{ text: string; period: "morning" | "noon" | "evening" | "night" } | null>(null);
 
   const [dockMode, setDockMode] = useState(() => {
     const raw = localStorage.getItem("kiro-dock-mode") || "smart";
@@ -1023,6 +1038,33 @@ function App() {
     const prompt = typed || (images.length ? t("ai.attach.prompt") : "");
     if ((!prompt && !images.length) || aiBusy || aiImageBusy) return;
     setAiNotice(null);
+
+    if (images.length === 0) {
+      const local = parseLocalCommand(prompt);
+      if (local) {
+        try {
+          const reply = await executeLocalCommand(local, {
+            onStartTimer: (secs) => {
+              setAiOpen(false);
+              setKiroMode("calendar");
+              startTimerSeconds(secs);
+            },
+            onOpenPomodoro: () => {
+              setAiOpen(false);
+              selectWellbeingTab("pomodoro");
+              setWellbeingOpen(true);
+            },
+            onDndChange: (en) => setDndActive(en),
+          });
+          setAiError(null);
+          setAiAnswer(reply);
+          setAiPrompt("");
+        } catch (err) {
+          setAiError(typeof err === "string" ? err : String(err));
+        }
+        return;
+      }
+    }
 
     // Claude with no key is answered by the local Claude Code CLI. That CLI is
     // often logged out and then takes seconds to fail, so when the user already
@@ -1387,6 +1429,7 @@ function App() {
       let interval: ReturnType<typeof setInterval> | undefined;
       let startTimer1: ReturnType<typeof setTimeout> | undefined;
       let startTimer2: ReturnType<typeof setTimeout> | undefined;
+      let greetingTimer: ReturnType<typeof setTimeout> | undefined;
       const checkVisibility = async () => {
         try {
           const win = getCurrentWebviewWindow();
@@ -1400,7 +1443,19 @@ function App() {
               setIsImpacted(true);
               setIsExpanded(true);
             }, 240);
-            startTimer2 = setTimeout(() => setStartupAnimating(false), 1500);
+            startTimer2 = setTimeout(() => {
+              setStartupAnimating(false);
+              if (localStorage.getItem("kiro-startup-greeting") === "false") return;
+              const h = new Date().getHours();
+              const period: "morning" | "noon" | "evening" | "night" =
+                h >= 5 && h < 12 ? "morning"
+                : h >= 12 && h < 18 ? "noon"
+                : h >= 18 && h < 23 ? "evening"
+                : "night";
+              setStartupGreeting({ text: t(`greeting.${period}`), period });
+              triggerEventPeek(3800);
+              greetingTimer = setTimeout(() => setStartupGreeting(null), 3600);
+            }, 1500);
             return true;
           }
         } catch { }
@@ -1420,6 +1475,7 @@ function App() {
         if (interval !== undefined) clearInterval(interval);
         if (startTimer1 !== undefined) clearTimeout(startTimer1);
         if (startTimer2 !== undefined) clearTimeout(startTimer2);
+        if (greetingTimer !== undefined) clearTimeout(greetingTimer);
       };
     };
 
@@ -1567,6 +1623,45 @@ function App() {
   const [settingsCornersEnabled, setSettingsCornersEnabled] = useState(() => localStorage.getItem("kiro-corners-enabled") === "true");
   const [mediaLayout, setMediaLayout] = useState<'classic' | 'compact'>(() => (localStorage.getItem("kiro-media-layout") as 'classic' | 'compact') || 'classic');
   const [compactVolumeExpanded, setCompactVolumeExpanded] = useState(false);
+  const [mediaSkin, setMediaSkin] = useState<MediaSkin>(
+    () => (localStorage.getItem("kiro-media-skin") as MediaSkin) || "cover"
+  );
+  const [lyricsOpen, setLyricsOpen] = useState(
+    () => localStorage.getItem("kiro-media-lyrics") === "true"
+  );
+  const [notchNotifsEnabled, setNotchNotifsEnabled] = useState(
+    () => localStorage.getItem("kiro-notch-notifications") !== "false"
+  );
+  const [notchNotifPrivate, setNotchNotifPrivate] = useState(
+    () => localStorage.getItem("kiro-notch-notifications-private") === "true"
+  );
+  const [activeNotif, setActiveNotif] = useState<{
+    id: number;
+    app: string;
+    title: string;
+    body: string;
+  } | null>(null);
+  const notifTimerRef = useRef<any>(null);
+
+  const cycleMediaSkin = useCallback((e: React.MouseEvent) => {
+    e.stopPropagation();
+    setMediaSkin((cur) => {
+      const next = nextMediaSkin(cur);
+      localStorage.setItem("kiro-media-skin", next);
+      invoke("save_setting", { key: "kiro-media-skin", value: next }).catch(() => {});
+      return next;
+    });
+  }, []);
+
+  const toggleLyricsOpen = useCallback((e: React.MouseEvent) => {
+    e.stopPropagation();
+    setLyricsOpen((cur) => {
+      const next = !cur;
+      localStorage.setItem("kiro-media-lyrics", String(next));
+      invoke("save_setting", { key: "kiro-media-lyrics", value: String(next) }).catch(() => {});
+      return next;
+    });
+  }, []);
 
   // Album-art color grading: extract the palette once per artwork URL and cache
   // it (Rust re-emits the same data URL for the same track, see services.rs).
@@ -1582,7 +1677,12 @@ function App() {
     }
     let cancelled = false;
     artTheme(albumArtUrl).then((theme) => {
-      musicThemeCache.current.set(albumArtUrl, theme);
+      const cache = musicThemeCache.current;
+      if (cache.size >= 10) {
+        const oldest = cache.keys().next().value;
+        if (oldest !== undefined) cache.delete(oldest);
+      }
+      cache.set(albumArtUrl, theme);
       if (!cancelled) setMusicTheme(theme);
     });
     return () => {
@@ -1596,6 +1696,9 @@ function App() {
   // Air quality is only polled while its widget is actually placed on a side.
   const airQuality = useAirQuality(
     statusWidgets.left.includes("aqi") || statusWidgets.right.includes("aqi"),
+  );
+  const prayer = usePrayerTimes(
+    statusWidgets.left.includes("prayer") || statusWidgets.right.includes("prayer"),
   );
 
   const refreshNotchMode = () => {
@@ -1670,6 +1773,13 @@ function App() {
       setSettingsAmbienceEnabled(readBoolSetting("kiro-media-ambience-enabled", true));
       setSettingsCompactGlowEnabled(readBoolSetting("kiro-media-compact-glow-enabled", true));
       setSettingsArtworkTheme(readBoolSetting("kiro-media-artwork-theme", false));
+      const skinVal = getVal("kiro-media-skin", "cover");
+      if (skinVal === "vinyl" || skinVal === "cassette" || skinVal === "cover") {
+        setMediaSkin(skinVal);
+      }
+      setLyricsOpen(readBoolSetting("kiro-media-lyrics", false));
+      setNotchNotifsEnabled(readBoolSetting("kiro-notch-notifications", true));
+      setNotchNotifPrivate(readBoolSetting("kiro-notch-notifications-private", false));
       setSettingsCornersEnabled(readBoolSetting("kiro-corners-enabled", false));
       setNotchBottomRight(getVal("kiro-notch-position", "top") === "bottom-right");
       setAiProvider(getVal("kiro-ai-provider", "claude") || "claude");
@@ -1858,6 +1968,12 @@ function App() {
       "kiro-media-compact-glow-enabled": setSettingsCompactGlowEnabled,
       "kiro-media-artwork-theme": setSettingsArtworkTheme,
       "kiro-media-layout": setMediaLayout,
+      "kiro-media-skin": (v) => {
+        if (v === "cover" || v === "vinyl" || v === "cassette") setMediaSkin(v);
+      },
+      "kiro-media-lyrics": (v) => setLyricsOpen(v === true || v === "true"),
+      "kiro-notch-notifications": (v) => setNotchNotifsEnabled(v !== false && v !== "false"),
+      "kiro-notch-notifications-private": (v) => setNotchNotifPrivate(v === true || v === "true"),
       "kiro-corners-enabled": setSettingsCornersEnabled,
       "kiro-scale": setScale,
       "kiro-low-battery-threshold": setLowBatteryThreshold,
@@ -2966,6 +3082,18 @@ function App() {
             <span className="label">↑{formatBytes(netUpSpeed)} ↓{formatBytes(netDownSpeed)}</span>
           </div>
         );
+      case "prayer": {
+        if (!prayer.next || !prayer.times) return null;
+        const fmt = (d: Date) =>
+          d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+        const all = PRAYER_KEYS.map((k) => `${t(`prayer.${k}`)} ${fmt(prayer.times![k])}`).join(" · ");
+        return (
+          <div className="passive-feature" key="prayer" {...tip(all)}>
+            <Landmark size={12} strokeWidth={2} />
+            <span className="label">{t(`prayer.${prayer.next.key}`)} {fmt(prayer.next.at)}</span>
+          </div>
+        );
+      }
       case "uptime":
         return (
           <div className="passive-feature" key="uptime" {...tip(t("widgets.uptime.tip"))}>
@@ -3113,6 +3241,28 @@ function App() {
     if (kiroMode === 'agent' && !agentActivity) setKiroMode('status');
   }, [kiroMode, agentActivity]);
 
+  useEffect(() => {
+    if (!isNotchWindow) return;
+    let alive = true;
+    const unlisten = listen<{ id: number; app: string; title: string; body: string }>(
+      "notch-notification",
+      (event) => {
+        if (!alive || !notchNotifsEnabled) return;
+        setActiveNotif(event.payload);
+        if (notchMode === "peek") triggerEventPeek(4800);
+        if (notifTimerRef.current) clearTimeout(notifTimerRef.current);
+        notifTimerRef.current = setTimeout(() => {
+          setActiveNotif(null);
+        }, 4500);
+      }
+    );
+    return () => {
+      alive = false;
+      unlisten.then((fn) => fn());
+      if (notifTimerRef.current) clearTimeout(notifTimerRef.current);
+    };
+  }, [isNotchWindow, notchNotifsEnabled, notchMode, triggerEventPeek]);
+
   // Music mode shows any time we have media info (playing or paused) and music mode setting is enabled
   const isMusicMode = mediaInfo.has_media && kiroMode === 'music' && settingsMusicModeEnabled;
 
@@ -3159,7 +3309,8 @@ function App() {
       const totalWidgets = statusWidgets.left.length + statusWidgets.right.length;
       return Math.min(200 + totalWidgets * 65, 460) + dualClockExtra;
     }
-    if (isMusicMode && isHovered) return mediaLayout === 'compact' ? 300 : 340;
+    if (isMusicMode && isHovered) return mediaLayout === 'compact' ? (lyricsOpen ? 340 : 300) : 340;
+    if (activeNotif && !isHovered) return 356;
     if ((showPowerPulse || showLowBatteryPulse || showUpdatePulse) && !isHovered) return 200;
 
     let w = 140 + dualClockExtra + (agentWings ? (isMusicMode ? 24 : 34) : 0);
@@ -3187,7 +3338,9 @@ function App() {
     // notch window is 420 px tall, so 320 still fits.
     if (aiVisible) return aiAnswer || aiError ? 320 : 250;
     if (wellbeingVisible) {
-      return wellbeingTab === "breath" ? 280 : (pomo.preset === "custom" ? 256 : 224);
+      if (wellbeingTab === "breath") return 280;
+      if (wellbeingTab === "water") return 264;
+      return 264;
     }
     if (pomoAlertVisible) return 86;
     if (kiroMode === 'tour') return 210;
@@ -3199,7 +3352,7 @@ function App() {
       const hasUnsaved = shelf.items.some((i) => i.tempConverted);
       if (shelf.convertSession) return shelf.compressOpen ? 286 : 224;
       if (shelf.dropActive && shelf.dropConvertible) return shelf.items.length === 0 ? 134 : 214;
-      if (shelf.items.length === 0) return 116;
+      if (shelf.items.length === 0) return 168;
       return hasUnsaved ? 248 : 214;
     }
     if (kiroMode === 'calendar') return calendarColumn ? (caldav.connected ? 372 : 330) : 262;
@@ -3218,6 +3371,7 @@ function App() {
       if (mediaLayout === 'compact') {
         if (compactVolumeExpanded) h += 36;
       }
+      if (lyricsOpen) h += 72;
       return h;
     }
     return 36;
@@ -3562,6 +3716,10 @@ function App() {
                         onAnimateNext={animateNext}
                         sessions={mediaSessions}
                         onNextPanel={cycleNotchMode}
+                        mediaSkin={mediaSkin}
+                        onCycleSkin={cycleMediaSkin}
+                        lyricsOpen={lyricsOpen}
+                        onToggleLyrics={toggleLyricsOpen}
                         onLayoutChange={(layout) => {
                           setMediaLayout(layout);
                           localStorage.setItem("kiro-media-layout", layout);
@@ -3569,6 +3727,7 @@ function App() {
                         }}
                       />
                     ) : (
+                    <div className="classic-music-wrap">
                     <div className="compact-premium-layout">
                       <div className="album-art-section">
                         <motion.div
@@ -3583,31 +3742,14 @@ function App() {
                           }}
                           style={{ cursor: 'pointer' }}
                         >
-                          <AnimatePresence mode="wait" initial={false}>
-                            {albumArtUrl ? (
-                              <motion.img
-                                key={`art-${albumArtKey}`}
-                                src={albumArtUrl}
-                                alt={t("media.art")}
-                                initial={{ rotateY: 90, opacity: 0 }}
-                                animate={{ rotateY: 0, opacity: 1 }}
-                                exit={{ rotateY: -90, opacity: 0 }}
-                                transition={{ duration: 0.3, ease: "easeInOut" }}
-                                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                              />
-                            ) : (
-                              <motion.div
-                                key="placeholder"
-                                className="art-placeholder-mini"
-                                initial={{ rotateY: 90, opacity: 0 }}
-                                animate={{ rotateY: 0, opacity: 1 }}
-                                exit={{ rotateY: -90, opacity: 0 }}
-                                transition={{ duration: 0.3, ease: "easeInOut" }}
-                              >
-                                <MusicNoteIcon size={32} className="music-placeholder-svg" />
-                              </motion.div>
-                            )}
-                          </AnimatePresence>
+                          <MediaArtworkSkin
+                            skin={mediaSkin}
+                            albumArtUrl={albumArtUrl}
+                            albumArtKey={albumArtKey}
+                            isPlaying={isPlaying}
+                            size="classic"
+                            alt={t("media.art")}
+                          />
                         </motion.div>
                       </div>
 
@@ -3618,6 +3760,22 @@ function App() {
                             <span className="premium-artist">{mediaInfo.artist}</span>
                           </div>
                           <div className="header-visualizer-wrap">
+                            <button
+                              className={`music-calendar-btn${mediaSkin !== 'cover' ? ' is-on' : ''}`}
+                              onClick={cycleMediaSkin}
+                              title={t("music.cycleSkin")}
+                              aria-label={t("music.cycleSkin")}
+                            >
+                              <Disc3 size={14} strokeWidth={1.85} />
+                            </button>
+                            <button
+                              className={`music-calendar-btn${lyricsOpen ? ' is-on' : ''}`}
+                              onClick={toggleLyricsOpen}
+                              title={t("music.lyricsToggle")}
+                              aria-label={t("music.lyricsToggle")}
+                            >
+                              <AlignLeft size={14} strokeWidth={1.85} />
+                            </button>
                             <MediaSourceButton sessions={mediaSessions} />
                             <button className="music-calendar-btn" onClick={cycleNotchMode} title={t("music.nextPanel")} aria-label={t("music.nextPanel")}>
                               <ChevronRight size={16} strokeWidth={1.75} />
@@ -3706,6 +3864,17 @@ function App() {
                       </div>
 
                     </div>
+                    {lyricsOpen && (
+                      <SyncedLyrics
+                        title={mediaInfo.title}
+                        artist={mediaInfo.artist}
+                        positionMs={mediaInfo.position_ms}
+                        positionUpdatedAt={mediaInfo.position_updated_at}
+                        durationMs={mediaInfo.duration_ms}
+                        isPlaying={isPlaying}
+                      />
+                    )}
+                    </div>
                     )}
                   </motion.div>
                 ) : (
@@ -3719,7 +3888,62 @@ function App() {
                   >
                     <div className="main-row">
                       <AnimatePresence mode="wait">
-                        {(showPowerPulse || showLowBatteryPulse || showUpdatePulse) && !isHovered ? (
+                        {startupGreeting && !isHovered ? (
+                          <motion.div
+                            key="startup-greeting"
+                            className={`startup-greeting-row is-${startupGreeting.period}`}
+                            initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                            animate={{ opacity: 1, y: 0, scale: 1 }}
+                            exit={{ opacity: 0, y: 4, scale: 0.98 }}
+                            transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
+                          >
+                            <motion.span
+                              className="startup-greeting-icon"
+                              initial={{ rotate: -18, scale: 0.6, opacity: 0 }}
+                              animate={{ rotate: 0, scale: 1, opacity: 1 }}
+                              transition={{ delay: 0.12, type: "spring", stiffness: 280, damping: 18 }}
+                            >
+                              {startupGreeting.period === "morning" ? (
+                                <Sunrise size={14} strokeWidth={2} />
+                              ) : startupGreeting.period === "noon" ? (
+                                <Sun size={14} strokeWidth={2} />
+                              ) : startupGreeting.period === "evening" ? (
+                                <Sunset size={14} strokeWidth={2} />
+                              ) : (
+                                <MoonStar size={14} strokeWidth={2} />
+                              )}
+                            </motion.span>
+                            <span className="startup-greeting-text">{startupGreeting.text}</span>
+                          </motion.div>
+                        ) : activeNotif && !isHovered ? (
+                          <motion.div
+                            key={`notif-${activeNotif.id}`}
+                            className="notif-pill-row"
+                            initial={{ opacity: 0, y: -6, filter: "blur(4px)" }}
+                            animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+                            exit={{ opacity: 0, y: 6, filter: "blur(4px)" }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActiveNotif(null);
+                              invoke("open_notification_center").catch(() => {});
+                            }}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setActiveNotif(null);
+                            }}
+                          >
+                            <span className="notif-pill-badge">
+                              <Bell size={11} />
+                              <span>{activeNotif.app}</span>
+                            </span>
+                            <span className="notif-pill-text">
+                              {notchNotifPrivate
+                                ? t("notch.notif.hidden")
+                                : [activeNotif.title, activeNotif.body].filter(Boolean).join(" · ")}
+                            </span>
+                          </motion.div>
+                        ) : (showPowerPulse || showLowBatteryPulse || showUpdatePulse) && !isHovered ? (
                           showUpdatePulse ? (
                             <motion.div
                               key="update-pulse-view"

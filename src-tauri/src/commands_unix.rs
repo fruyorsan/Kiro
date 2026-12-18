@@ -947,6 +947,11 @@ pub fn get_cpu_usage() -> Result<u32, String> {
 }
 
 #[tauri::command]
+pub fn get_kiro_memory_stats() -> crate::memory_saver::KiroMemoryStats {
+    crate::memory_saver::collect_tree_stats()
+}
+
+#[tauri::command]
 pub fn get_ram_usage() -> Result<f32, String> {
     let meminfo = std::fs::read_to_string("/proc/meminfo").map_err(|e| e.to_string())?;
     let mut total = 0f64;

@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { AnimatePresence, Reorder } from "framer-motion";
-import { Check, Download, FolderInput, Loader2, SlidersHorizontal, X, Zap } from "lucide-react";
+import { Check, Clipboard, Download, FolderInput, Loader2, Pin, SlidersHorizontal, Trash2, X, Zap } from "lucide-react";
 import { useT } from "../i18n";
 
 export type ShelfItem = {
@@ -438,6 +438,14 @@ type Props = {
   onDragOutEnd: () => void;
 };
 
+type ClipboardEntry = {
+  id: number;
+  text: string;
+  preview: string;
+  timestamp_ms: number;
+  pinned: boolean;
+};
+
 const CARD_SPRING = { type: "spring", stiffness: 520, damping: 34 } as const;
 
 const extOf = (name: string) => {
@@ -479,8 +487,32 @@ export function NotchShelf({
   const [resetKey, setResetKey] = useState(0);
   const [scalePct, setScalePct] = useState<number | undefined>(undefined);
   const [keepFormat, setKeepFormat] = useState(false);
+  const [shelfTab, setShelfTab] = useState<"shelf" | "clipboard">("shelf");
+  const [clipItems, setClipItems] = useState<ClipboardEntry[]>([]);
+  const [clipCopiedId, setClipCopiedId] = useState<number | null>(null);
   const dragState = useRef<{ out: boolean } | null>(null);
   const dragIcon = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (dropActive || convertSession) setShelfTab("shelf");
+  }, [dropActive, convertSession]);
+
+  useEffect(() => {
+    let alive = true;
+    const refresh = () => {
+      invoke<ClipboardEntry[]>("clipboard_get_history")
+        .then((list) => {
+          if (alive && Array.isArray(list)) setClipItems(list);
+        })
+        .catch(() => {});
+    };
+    refresh();
+    const unlisten = listen("clipboard-updated", refresh);
+    return () => {
+      alive = false;
+      unlisten.then((fn) => fn());
+    };
+  }, []);
 
   useEffect(() => {
     invoke<string | null>("shelf_drag_icon").then((icon) => { dragIcon.current = icon; }).catch(() => { });
@@ -551,6 +583,40 @@ export function NotchShelf({
       className={`shelf-panel${dropActive && !showSplitOverlay ? " drop-active" : ""}`}
       onClick={(e) => e.stopPropagation()}
     >
+      {!showSplitOverlay && !convertSession && (
+        <div className="shelf-tabs-bar">
+          <button
+            type="button"
+            className={`shelf-tab-btn${shelfTab === "shelf" ? " active" : ""}`}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => setShelfTab("shelf")}
+          >
+            <FolderInput size={11} />
+            <span>{t("shelf.tab.files")}</span>
+            {items.length > 0 && <span className="shelf-tab-count">{items.length}</span>}
+          </button>
+          <button
+            type="button"
+            className={`shelf-tab-btn${shelfTab === "clipboard" ? " active" : ""}`}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => setShelfTab("clipboard")}
+          >
+            <Clipboard size={11} />
+            <span>{t("shelf.tab.clipboard")}</span>
+            {clipItems.length > 0 && <span className="shelf-tab-count">{clipItems.length}</span>}
+          </button>
+          {shelfTab === "clipboard" && clipItems.length > 0 && (
+            <button
+              type="button"
+              className="shelf-tab-clear"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => invoke("clipboard_clear").catch(() => {})}
+            >
+              {t("shelf.clear")}
+            </button>
+          )}
+        </div>
+      )}
       {showSplitOverlay ? (
         <div className="shelf-drop-split">
           <div className={`shelf-drop-zone${dropZone === "shelf" ? " active" : ""}`}>
@@ -669,6 +735,58 @@ export function NotchShelf({
             </>
           )}
         </div>
+      ) : shelfTab === "clipboard" ? (
+        clipItems.length === 0 ? (
+          <div className="shelf-empty">{t("clipboard.empty")}</div>
+        ) : (
+          <div className="clipboard-list" onWheel={(e) => e.stopPropagation()}>
+            {clipItems.map((entry) => (
+              <div
+                key={entry.id}
+                className={`clipboard-row${clipCopiedId === entry.id ? " copied" : ""}`}
+                title={entry.text}
+                onClick={() => {
+                  invoke("clipboard_copy_item", { id: entry.id })
+                    .then(() => {
+                      setClipCopiedId(entry.id);
+                      setTimeout(() => setClipCopiedId((c) => (c === entry.id ? null : c)), 1100);
+                    })
+                    .catch(() => {});
+                }}
+              >
+                <span className="clipboard-preview">
+                  {clipCopiedId === entry.id ? t("shelf.copied") : entry.preview}
+                </span>
+                <div className="clipboard-actions">
+                  <button
+                    type="button"
+                    className={`clipboard-act${entry.pinned ? " pinned" : ""}`}
+                    title={t("clipboard.pin")}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      invoke("clipboard_toggle_pin", { id: entry.id }).catch(() => {});
+                    }}
+                  >
+                    <Pin size={11} />
+                  </button>
+                  <button
+                    type="button"
+                    className="clipboard-act danger"
+                    title={t("shelf.remove")}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      invoke("clipboard_delete_item", { id: entry.id }).catch(() => {});
+                    }}
+                  >
+                    <Trash2 size={11} />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )
       ) : items.length === 0 ? (
         <div className="shelf-empty">{t("shelf.empty")}</div>
       ) : (

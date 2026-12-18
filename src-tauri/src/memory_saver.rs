@@ -2,17 +2,20 @@
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::Duration;
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
-use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
+use windows::Win32::System::ProcessStatus::{
+    EmptyWorkingSet, K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
+};
 use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, SetProcessInformation, ProcessMemoryPriority,
     MEMORY_PRIORITY_INFORMATION, MEMORY_PRIORITY_NORMAL, MEMORY_PRIORITY_VERY_LOW,
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, PROCESS_SET_QUOTA,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 
 // EmptyWorkingSet pushes pages out to the pagefile. Doing that every couple of
 // seconds keeps the always-on dock/notch renderers and the GPU process at a
@@ -23,13 +26,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINF
 // 20 s (was 10 s): a short break -- reading a page, checking the desktop with
 // Win+D -- used to be long enough for a trim, and the return to the notch then
 // paid for it in page faults.
-const SETTLE_MS: i64 = 20_000;
+const SETTLE_MS: i64 = 15_000;
 
-// 45 s (was 2 min): the renderers grow back quickly from timers and small
-// polls, so the old interval let the task-manager number sit ~100 MB above the
-// trimmed floor. Trimming still only happens after SETTLE_MS of real idle and
-// the whole tree is restored before the next hover, so this stays invisible.
-const RETRIM_MS: i64 = 45_000;
+// 35 s: the renderers grow back quickly from timers and small
+// polls, so trimming after SETTLE_MS of real idle keeps task-manager RAM low
+// while the whole tree is restored before the next hover.
+const RETRIM_MS: i64 = 35_000;
 
 const MEDIA_RETRIM_MS: i64 = 120_000;
 
@@ -260,6 +262,80 @@ fn set_tree_priority(low: bool) {
     set_tree_priority_pids(&pids, low);
 }
 
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct KiroMemoryStats {
+    pub working_set_mb: f64,
+    pub private_mb: f64,
+    pub process_count: usize,
+}
+
+pub fn collect_tree_stats() -> KiroMemoryStats {
+    let pids = tree_pids();
+    let me = std::process::id();
+    let mut working_bytes: u64 = 0;
+    let mut private_bytes: u64 = 0;
+    let mut count: usize = 0;
+
+    unsafe {
+        for &pid in &pids {
+            let mut pmc = PROCESS_MEMORY_COUNTERS_EX {
+                cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+                ..Default::default()
+            };
+            let ok = if pid == me {
+                K32GetProcessMemoryInfo(
+                    GetCurrentProcess(),
+                    &mut pmc as *mut PROCESS_MEMORY_COUNTERS_EX as *mut _,
+                    pmc.cb,
+                )
+                .as_bool()
+            } else if let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+                let r = K32GetProcessMemoryInfo(
+                    h,
+                    &mut pmc as *mut PROCESS_MEMORY_COUNTERS_EX as *mut _,
+                    pmc.cb,
+                )
+                .as_bool();
+                let _ = CloseHandle(h);
+                r
+            } else {
+                false
+            };
+            if ok {
+                working_bytes = working_bytes.saturating_add(pmc.WorkingSetSize as u64);
+                private_bytes = private_bytes.saturating_add(pmc.PrivateUsage as u64);
+                count += 1;
+            }
+        }
+    }
+
+    KiroMemoryStats {
+        working_set_mb: (working_bytes as f64 / (1024.0 * 1024.0) * 10.0).round() / 10.0,
+        private_mb: (private_bytes as f64 / (1024.0 * 1024.0) * 10.0).round() / 10.0,
+        process_count: count,
+    }
+}
+
+fn prune_caches() {
+    if let Some(cache) = crate::state::THUMBNAIL_CACHE.get() {
+        if let Ok(mut guard) = cache.lock() {
+            let now = crate::utils::get_now_ms();
+            guard.retain(|&hwnd_raw, (_, ts)| {
+                now.saturating_sub(*ts) < 300_000
+                    && unsafe { IsWindow(Some(HWND(hwnd_raw as *mut _))).as_bool() }
+            });
+            if guard.len() > 6 {
+                let mut entries: Vec<(isize, i64)> =
+                    guard.iter().map(|(&k, (_, ts))| (k, *ts)).collect();
+                entries.sort_by_key(|&(_, ts)| ts);
+                for (old_k, _) in entries.into_iter().take(guard.len() - 6) {
+                    guard.remove(&old_k);
+                }
+            }
+        }
+    }
+}
+
 fn ram_saver_enabled(app: &tauri::AppHandle) -> bool {
     // On by default: a taskbar replacement should not be the reason a game
     // stutters. Users can turn it off in Settings > General.
@@ -347,6 +423,7 @@ pub fn start_reclaim_worker(app: tauri::AppHandle) {
                 // Back off while the user stays away. Capped, so a returning
                 // user is never more than RETRIM_MAX_MS behind a fresh trim.
                 backoff_ms = (backoff_ms * 2).min(RETRIM_MAX_MS);
+                prune_caches();
                 let pids = tree_pids();
                 let trimmed = trim_tree_pids(&pids);
                 // Sweep every time: a settings window or a new renderer may

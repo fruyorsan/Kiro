@@ -51,6 +51,8 @@ function ThemeIcon({ theme }: { theme: SeasonEffect }) {
   if (theme === "onyx") return <Diamond size={19} strokeWidth={1.7} />;
   if (theme === "blush") return <Heart size={19} strokeWidth={1.7} />;
   if (theme === "lotus") return <Flower2 size={19} strokeWidth={1.7} />;
+  if (theme === "maple") return <Sparkles size={19} strokeWidth={1.7} />;
+  if (theme === "sakura") return <Flower2 size={19} strokeWidth={1.7} />;
   return <Waves size={19} strokeWidth={1.7} />;
 }
 

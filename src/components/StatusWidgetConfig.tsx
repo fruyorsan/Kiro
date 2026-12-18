@@ -28,6 +28,7 @@ import {
   HardDrive,
   ArrowUpDown,
   Timer,
+  Landmark,
   X,
   ArrowLeftRight,
   ChevronUp,
@@ -55,6 +56,7 @@ const WIDGET_DEFS: WidgetDef[] = [
   { id: "disk", icon: HardDrive, color: "#38bdf8" },
   { id: "net", icon: ArrowUpDown, color: "#2dd4bf" },
   { id: "uptime", icon: Timer, color: "#facc15" },
+  { id: "prayer", icon: Landmark, color: "#a78bfa" },
 ];
 
 const DEFAULT_CONFIG: WidgetConfig = {

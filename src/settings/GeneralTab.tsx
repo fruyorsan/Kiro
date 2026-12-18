@@ -5,6 +5,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { SettingRow } from "./SettingRow";
 import { SettingSection } from "./SettingSection";
 import { Dropdown } from "./Dropdown";
+import { applyUiFont, readUiFont, UI_FONT_KEY, type UiFont } from "../uiFont";
 import { LANGUAGES, getLanguagePreference, setLanguagePreference, useT } from "../i18n";
 import { useEntitlements } from "../store/entitlements";
 
@@ -401,6 +402,23 @@ export function GeneralTab({
   quitKiro,
 }: GeneralTabProps) {
   const t = useT();
+  const [uiFont, setUiFontState] = useState<UiFont>(readUiFont);
+  const [greetingOn, setGreetingOn] = useState(() => localStorage.getItem("kiro-startup-greeting") !== "false");
+  const persist = (key: string, value: string) => {
+    localStorage.setItem(key, value);
+    invoke("save_setting", { key, value }).catch(console.error);
+  };
+  const changeUiFont = (v: string) => {
+    const next: UiFont = v === "classic" ? "classic" : "modern";
+    setUiFontState(next);
+    applyUiFont(next);
+    persist(UI_FONT_KEY, next);
+  };
+  const toggleGreeting = () => {
+    const next = !greetingOn;
+    setGreetingOn(next);
+    persist("kiro-startup-greeting", String(next));
+  };
   const entitlements = useEntitlements();
   // Kiro Boost+ ships with the lifetime bundle only.
   const boostPlusOwned = entitlements.allAccess;
@@ -427,6 +445,24 @@ export function GeneralTab({
 
         <SettingRow icon={Languages} label={t("general.language")} desc={t("general.language.desc")}>
           <Dropdown value={getLanguagePreference()} options={languageOptions} onChange={setLanguagePreference} />
+        </SettingRow>
+
+        <SettingRow icon={Languages} label={t("general.uiFont")} desc={t("general.uiFont.desc")}>
+          <Dropdown
+            value={uiFont}
+            options={[
+              { value: "modern", label: t("general.uiFont.modern") },
+              { value: "classic", label: t("general.uiFont.classic") },
+            ]}
+            onChange={changeUiFont}
+          />
+        </SettingRow>
+
+        <SettingRow icon={Sparkles} label={t("general.greeting")} desc={t("general.greeting.desc")}>
+          <label className="toggle-switch">
+            <input type="checkbox" checked={greetingOn} onChange={toggleGreeting} />
+            <span className="slider"></span>
+          </label>
         </SettingRow>
 
         <SettingRow icon={Clock} label={t("general.time24h")} desc={t("general.time24h.desc")}>

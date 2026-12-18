@@ -2,7 +2,7 @@
   "name": "kiro-installer",
   "private": true,
   "license": "GPL-3.0-only",
-  "version": "1.20.30",
+  "version": "1.20.31",
   "type": "module",
   "scripts": {
     "dev": "vite",

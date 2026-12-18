@@ -229,27 +229,29 @@ export function AppearanceTab({
 
   const seasonOptions = [
     { value: "auto", label: t("appearance.season.auto"), tone: "auto" },
+    { value: "arcane", label: t("appearance.season.arcane"), tone: "arcane" },
+    { value: "bordeaux", label: t("appearance.season.bordeaux"), tone: "bordeaux" },
+    { value: "christmas", label: t("appearance.season.christmas"), tone: "christmas" },
+    { value: "minecraft", label: t("appearance.season.minecraft"), tone: "minecraft" },
+    { value: "venom", label: t("appearance.season.venom"), tone: "venom" },
+    { value: "rdr", label: t("appearance.season.rdr"), tone: "rdr" },
+    { value: "wave", label: t("appearance.season.wave"), tone: "wave" },
+    { value: "onyx", label: t("appearance.season.onyx"), tone: "onyx" },
+    { value: "maple", label: t("appearance.season.maple"), tone: "maple" },
+    { value: "sakura", label: t("appearance.season.sakura"), tone: "sakura" },
+    { value: "blush", label: t("appearance.season.blush"), tone: "blush" },
+    { value: "lotus", label: t("appearance.season.lotus"), tone: "lotus" },
+    { value: "tentacle", label: t("appearance.season.tentacle"), tone: "tentacle" },
+    { value: "marble", label: t("appearance.season.marble"), tone: "marble" },
+    { value: "mosaic", label: t("appearance.season.mosaic"), tone: "mosaic" },
     { value: "snow", label: t("appearance.season.snow"), tone: "snow" },
     { value: "aurora", label: t("appearance.season.aurora"), tone: "aurora" },
+    { value: "gilded", label: t("appearance.season.gilded"), tone: "gilded" },
+    { value: "eclipse", label: t("appearance.season.eclipse"), tone: "eclipse" },
+    { value: "helios", label: t("appearance.season.helios"), tone: "helios" },
     { value: "rain", label: t("appearance.season.rain"), tone: "rain" },
     { value: "leaves", label: t("appearance.season.leaves"), tone: "leaves" },
     { value: "blossom", label: t("appearance.season.blossom"), tone: "blossom" },
-    { value: "marble", label: t("appearance.season.marble"), tone: "marble" },
-    { value: "venom", label: t("appearance.season.venom"), tone: "venom" },
-    { value: "gilded", label: t("appearance.season.gilded"), tone: "gilded" },
-    { value: "tentacle", label: t("appearance.season.tentacle"), tone: "tentacle" },
-    { value: "bordeaux", label: t("appearance.season.bordeaux"), tone: "bordeaux" },
-    { value: "eclipse", label: t("appearance.season.eclipse"), tone: "eclipse" },
-    { value: "helios", label: t("appearance.season.helios"), tone: "helios" },
-    { value: "wave", label: t("appearance.season.wave"), tone: "wave" },
-    { value: "minecraft", label: t("appearance.season.minecraft"), tone: "minecraft" },
-    { value: "rdr", label: t("appearance.season.rdr"), tone: "rdr" },
-    { value: "christmas", label: t("appearance.season.christmas"), tone: "christmas" },
-    { value: "arcane", label: t("appearance.season.arcane"), tone: "arcane" },
-    { value: "mosaic", label: t("appearance.season.mosaic"), tone: "mosaic" },
-    { value: "onyx", label: t("appearance.season.onyx"), tone: "onyx" },
-    { value: "blush", label: t("appearance.season.blush"), tone: "blush" },
-    { value: "lotus", label: t("appearance.season.lotus"), tone: "lotus" },
     { value: "off", label: t("appearance.season.off"), tone: "off" },
   ] as const;
 
@@ -561,6 +563,24 @@ export function AppearanceTab({
                           <path d="M6.4 8.6c1.7 1 2.9 2.4 3.6 4.2M17.6 8.6c-1.7 1-2.9 2.4-3.6 4.2" />
                           <path d="M4.2 15.6c2.6 1.2 5.2 1.8 7.8 1.8s5.2-.6 7.8-1.8" />
                           <path d="M7.4 18.6c1.6.7 3.1 1 4.6 1s3-.3 4.6-1" opacity="0.7" />
+                        </svg>
+                      )}
+                      {opt.value === "maple" && (
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                          {/* Five-lobe maple leaf */}
+                          <path d="M12 3.2 13.7 7l3.9-1.1-1.4 3.7 3.6 1.7-3.4 2 1 3.3-3.9-1.2-1.5 1.8-1.5-1.8-3.9 1.2 1-3.3-3.4-2 3.6-1.7-1.4-3.7L10.3 7z" fill="currentColor" fillOpacity="0.22" />
+                          <path d="M12 16.8v4" />
+                        </svg>
+                      )}
+                      {opt.value === "sakura" && (
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                          {/* Five-petal sakura blossom */}
+                          <path d="M12 3.6c1.6 0 2.6 2.2 1.8 4.6-.5 1.3-1.2 2-1.8 2.4-.6-.4-1.3-1.1-1.8-2.4C9.4 5.8 10.4 3.6 12 3.6z" fill="currentColor" fillOpacity="0.24" />
+                          <path d="M19.8 9.2c.5 1.5-1.2 3.2-3.7 3.1-1.3 0-2.2-.5-2.7-1 .2-.7.6-1.6 1.6-2.5 1.9-1.5 4.3-1.1 4.8.4z" fill="currentColor" fillOpacity="0.2" />
+                          <path d="M16.9 18.6c-1.3 1-3.4 0-4.2-2.4-.4-1.2-.3-2.2 0-2.9.8-.1 1.7.1 2.9.7 2.1 1.2 2.6 3.6 1.3 4.6z" fill="currentColor" fillOpacity="0.2" />
+                          <path d="M7.1 18.6c-1.3-1-.8-3.4 1.3-4.6 1.2-.6 2.1-.8 2.9-.7.3.7.4 1.7 0 2.9-.8 2.4-2.9 3.4-4.2 2.4z" fill="currentColor" fillOpacity="0.2" />
+                          <path d="M4.2 9.2c.5-1.5 2.9-1.9 4.8-.4 1 .9 1.4 1.8 1.6 2.5-.5.5-1.4 1-2.7 1-2.5.1-4.2-1.6-3.7-3.1z" fill="currentColor" fillOpacity="0.2" />
+                          <circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none" />
                         </svg>
                       )}
                       {opt.value === "off" && (

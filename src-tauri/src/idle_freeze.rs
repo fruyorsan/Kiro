@@ -42,10 +42,12 @@ const TICK_MS: u64 = 500;
 /// loading and the initial entrance animations should be allowed to finish.
 const STARTUP_GRACE_MS: i64 = 10_000;
 
-/// The persistent windows that carry the visual load. On-demand panels
-/// (settings, calendar, notepad...) are suspended when hidden and only ever
-/// visible when the user is actively using them, so they are woken instead.
-const ALWAYS_ON: [&str; 4] = ["main", "dock", "overlay", "pet"];
+/// The persistent windows that carry the visual load. `overlay` and `pet`
+/// are suspended whenever hidden (by `main.rs`, `hide_overlay`, and
+/// `show_pet_follow`), so evaluating into them while idle would wake them up.
+/// Only `main` and `dock` stay always-on; visible `overlay`/`pet` windows still
+/// get frozen via the `!always_on && win.is_visible()` check below.
+const ALWAYS_ON: [&str; 2] = ["main", "dock"];
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
@@ -182,7 +184,7 @@ fn set_memory_level(_win: &tauri::WebviewWindow, _low: bool) {}
 /// collecting once on entering idle hands those pages back to Windows without
 /// touching what is rendered (the actual JS heaps are only a few MB).
 #[cfg(target_os = "windows")]
-fn collect_garbage(win: &tauri::WebviewWindow) {
+pub(crate) fn collect_garbage(win: &tauri::WebviewWindow) {
     let _ = win.with_webview(|webview| unsafe {
         use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
         let Ok(core) = webview.controller().CoreWebView2() else {
@@ -197,7 +199,7 @@ fn collect_garbage(win: &tauri::WebviewWindow) {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn collect_garbage(_win: &tauri::WebviewWindow) {}
+pub(crate) fn collect_garbage(_win: &tauri::WebviewWindow) {}
 
 fn set_active(app: &AppHandle, on: bool) {
     if ACTIVE.swap(on, Ordering::Relaxed) == on {

@@ -10,6 +10,7 @@
 
 export const WIDGET_IDS = [
   "weather",
+  "prayer",
   "aqi",
   "battery",
   "cpu",

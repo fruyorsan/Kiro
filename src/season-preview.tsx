@@ -16,7 +16,9 @@ const THEMES: SeasonEffect[] = SEASON_EFFECTS.filter(
 );
 
 function Preview() {
-  const [season, setSeason] = useState<SeasonEffect>("minecraft");
+  const [season, setSeason] = useState<SeasonEffect>(
+    ((new URLSearchParams(location.search).get("t") as SeasonEffect | null) ?? "minecraft")
+  );
 
   return (
     <div style={{ fontFamily: "system-ui", color: "#cbd5e1", padding: 16 }}>

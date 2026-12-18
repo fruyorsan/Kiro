@@ -206,6 +206,15 @@ export function useSettings() {
   const [dockShowDesktop, setDockShowDesktop] = useState(
     () => localStorage.getItem("kiro-dock-show-desktop-corner") === "true"
   );
+  const [mediaSkin, setMediaSkin] = useState<"cover" | "vinyl" | "cassette">(
+    () => (localStorage.getItem("kiro-media-skin") as "cover" | "vinyl" | "cassette") || "cover"
+  );
+  const [notchNotifications, setNotchNotifications] = useState(
+    () => localStorage.getItem("kiro-notch-notifications") !== "false"
+  );
+  const [notchNotificationsPrivate, setNotchNotificationsPrivate] = useState(
+    () => localStorage.getItem("kiro-notch-notifications-private") === "true"
+  );
   const [panelControlCenter, setPanelControlCenter] = useState(
     () => localStorage.getItem("kiro-panel-control-center-enabled") !== "false"
   );
@@ -456,6 +465,11 @@ export function useSettings() {
       apply(getVal("kiro-theme-style"), setThemeStyle, (v) => v);
       apply(getVal("kiro-theme-accent"), setThemeAccent, (v) => v);
       apply(getVal("kiro-theme-accent-color"), setThemeAccentColor, (v) => v);
+      apply(getVal("kiro-media-skin"), setMediaSkin, (v) =>
+        v === "vinyl" || v === "cassette" ? v : "cover"
+      );
+      apply(getVal("kiro-notch-notifications"), setNotchNotifications, (v) => v !== "false");
+      apply(getVal("kiro-notch-notifications-private"), setNotchNotificationsPrivate, readBool);
 
       const parsedWidgets = parseWidgetConfig(getVal("kiro-status-widgets"));
       if (parsedWidgets) setStatusWidgets(parsedWidgets);
@@ -548,6 +562,9 @@ export function useSettings() {
     "kiro-media-compact-glow-enabled": setMediaCompactGlowEnabled,
     "kiro-media-artwork-theme": setMediaArtworkThemeEnabled,
     "kiro-media-layout": setMediaLayout,
+    "kiro-media-skin": (v) => setMediaSkin(v === "vinyl" || v === "cassette" ? v : "cover"),
+    "kiro-notch-notifications": (v) => setNotchNotifications(v !== false && v !== "false"),
+    "kiro-notch-notifications-private": (v) => setNotchNotificationsPrivate(v === true || v === "true"),
     "kiro-corners-enabled": setCornersEnabled,
     "kiro-show-update-indicator": setShowUpdateIndicator,
     "kiro-time-format-24h": setTimeFormat24h,
@@ -791,6 +808,27 @@ export function useSettings() {
   const toggleMediaLayout = (layout: "classic" | "compact") => {
     setMediaLayout(layout);
     saveSetting("kiro-media-layout", layout);
+  };
+
+  const changeMediaSkin = (skin: "cover" | "vinyl" | "cassette") => {
+    setMediaSkin(skin);
+    saveSetting("kiro-media-skin", skin);
+  };
+
+  const toggleNotchNotifications = () => {
+    const next = !notchNotifications;
+    setNotchNotifications(next);
+    saveSetting("kiro-notch-notifications", String(next));
+  };
+
+  const toggleNotchNotificationsPrivate = () => {
+    const next = !notchNotificationsPrivate;
+    setNotchNotificationsPrivate(next);
+    saveSetting("kiro-notch-notifications-private", String(next));
+  };
+
+  const testNotchNotification = () => {
+    invoke("test_notch_notification").catch(() => {});
   };
 
   const toggleVolumeOverlay = () => {
@@ -1514,6 +1552,13 @@ export function useSettings() {
     toggleRememberMode,
     mediaLayout,
     toggleMediaLayout,
+    mediaSkin,
+    changeMediaSkin,
+    notchNotifications,
+    toggleNotchNotifications,
+    notchNotificationsPrivate,
+    toggleNotchNotificationsPrivate,
+    testNotchNotification,
     mediaAmbienceEnabled,
     toggleAmbience,
     mediaCompactGlowEnabled,

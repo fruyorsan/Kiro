@@ -3,7 +3,9 @@ import ReactDOM from 'react-dom/client'
 import Dock from './Dock'
 import './Dock.css'
 import { initPerfMode } from './perfMode'
+import { initUiFont } from './uiFont'
 
+initUiFont();
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 
 // Marks the dock document so CSS can compensate for what this window cannot do:

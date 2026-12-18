@@ -141,6 +141,8 @@ pub fn place_notch_window(app: &AppHandle, notch: &tauri::WebviewWindow) {
 
 /// The fullscreen overlay always covers exactly one monitor, so it only has to
 /// follow the primary monitor when the layout changes.
+pub(crate) fn park_overlay(_win: &tauri::WebviewWindow) {}
+
 pub fn sync_overlays(app: &AppHandle) {
     if OVERLAY_IN_SPLASH.load(Ordering::Relaxed) {
         return;

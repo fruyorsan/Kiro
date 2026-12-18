@@ -2,6 +2,7 @@
 import { motion } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import { useT } from "../i18n";
+import { executeLocalCommand, parseLocalCommand, type LocalCommandAction } from "../localCommands";
 
 /**
  * Kiro's launcher.
@@ -345,6 +346,12 @@ export function DockSearch({ scale, bottom, pinned, running, onClose, onLaunch, 
 
   const actions = useMemo(() => buildActions(t), [t]);
   const math = useMemo(() => evaluateExpression(query), [query]);
+  const quickCommand = useMemo<LocalCommandAction | null>(() => {
+    if (math) return null;
+    const parsed = parseLocalCommand(query);
+    if (!parsed || parsed.kind === "calc" || parsed.kind === "open-app") return null;
+    return parsed;
+  }, [math, query]);
 
   const results = useMemo(() => {
     const q = normalizeSearchText(query.trim());
@@ -397,7 +404,8 @@ export function DockSearch({ scale, bottom, pinned, running, onClose, onLaunch, 
     return actions.filter((action) => action.label.toLowerCase().includes(q)).slice(0, 2);
   }, [actions, query]);
 
-  const rowCount = results.length + (math ? 1 : 0) + actionResults.length;
+  const topOffset = (math ? 1 : 0) + (quickCommand ? 1 : 0);
+  const rowCount = results.length + topOffset + actionResults.length;
 
   useEffect(() => {
     setSelected(0);
@@ -465,6 +473,13 @@ export function DockSearch({ scale, bottom, pinned, running, onClose, onLaunch, 
     onClose();
   };
 
+  const runQuickCommand = () => {
+    if (!quickCommand) return;
+    launchingRef.current = true;
+    void executeLocalCommand(quickCommand);
+    onClose();
+  };
+
   const launch = (app: SearchApp) => {
     launchingRef.current = true;
     recordRecent(app);
@@ -495,7 +510,11 @@ export function DockSearch({ scale, bottom, pinned, running, onClose, onLaunch, 
           copyMath();
           return;
         }
-        const appIndex = selected - (math ? 1 : 0);
+        if (quickCommand && selected === (math ? 1 : 0)) {
+          runQuickCommand();
+          return;
+        }
+        const appIndex = selected - topOffset;
         if (appIndex >= 0 && appIndex < results.length) {
           launch(results[appIndex]);
           return;
@@ -521,7 +540,7 @@ export function DockSearch({ scale, bottom, pinned, running, onClose, onLaunch, 
       window.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("mousedown", onMouseDown, true);
     };
-  }, [actionResults, math, onClose, results, rowCount, selected]);
+  }, [actionResults, math, onClose, quickCommand, results, rowCount, selected, topOffset]);
 
   const queryText = query.trim();
   const pathHint = (app: SearchApp) => {
@@ -587,8 +606,21 @@ export function DockSearch({ scale, bottom, pinned, running, onClose, onLaunch, 
             </div>
           )}
 
+          {quickCommand && (
+            <div
+              data-row={math ? 1 : 0}
+              className={`search-math-row${selected === (math ? 1 : 0) ? " selected" : ""}`}
+              onMouseEnter={() => setSelected(math ? 1 : 0)}
+              onClick={runQuickCommand}
+            >
+              <span className="search-math-eq">⚡</span>
+              <span className="search-math-value">{query.trim()}</span>
+              <span className="search-math-hint">{t("dock.search.run")}</span>
+            </div>
+          )}
+
           {results.map((app, index) => {
-            const row = index + (math ? 1 : 0);
+            const row = index + topOffset;
             const icon = icons[app.path];
             return (
               <div
@@ -612,7 +644,7 @@ export function DockSearch({ scale, bottom, pinned, running, onClose, onLaunch, 
           })}
 
           {actionResults.map((action, index) => {
-            const row = results.length + index + (math ? 1 : 0);
+            const row = results.length + index + topOffset;
             return (
               <div
                 key={action.id}

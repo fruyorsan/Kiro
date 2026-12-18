@@ -3,9 +3,11 @@ import { motion, AnimatePresence, useAnimation } from 'framer-motion';
 import { invoke } from '@tauri-apps/api/core';
 import { Visualizer } from './App';
 import { useT } from './i18n';
-import { PlayIcon, PauseIcon, SkipBackIcon, SkipForwardIcon, MusicNoteIcon, SpeakerIcon, AudioOutputIcon, VolumeLowIcon, VolumeHighIcon } from './icons';
-import { ChevronRight } from 'lucide-react';
+import { PlayIcon, PauseIcon, SkipBackIcon, SkipForwardIcon, SpeakerIcon, AudioOutputIcon, VolumeLowIcon, VolumeHighIcon } from './icons';
+import { ChevronRight, Disc3, AlignLeft } from 'lucide-react';
 import { MediaSourceButton, type MediaSession } from "./components/MediaSourceButton";
+import { MediaArtworkSkin, type MediaSkin } from "./components/MediaArtworkSkin";
+import { SyncedLyrics } from "./components/SyncedLyrics";
 import { setVisibleInterval } from "./hooks/visibleInterval";
 
 interface MediaInfo {
@@ -39,6 +41,10 @@ interface CompactMediaPlayerProps {
   onLayoutChange: (layout: 'classic' | 'compact') => void;
   sessions: MediaSession[];
   onNextPanel: (e: React.MouseEvent) => void;
+  mediaSkin: MediaSkin;
+  onCycleSkin: (e: React.MouseEvent) => void;
+  lyricsOpen: boolean;
+  onToggleLyrics: (e: React.MouseEvent) => void;
 }
 
 const MARQUEE_SPEED = 30;
@@ -122,6 +128,10 @@ export function CompactMediaPlayer({
   onLayoutChange,
   sessions,
   onNextPanel,
+  mediaSkin,
+  onCycleSkin,
+  lyricsOpen,
+  onToggleLyrics,
 }: CompactMediaPlayerProps) {
   const t = useT();
 
@@ -196,36 +206,35 @@ export function CompactMediaPlayer({
       {/* Row 1: Album art + Title/Artist + Visualizer */}
       <div className="cmp-row cmp-row-info">
         <div className="cmp-art" onClick={(e) => { e.stopPropagation(); onLayoutChange('classic'); }} style={{ cursor: 'pointer' }}>
-          <AnimatePresence mode="wait" initial={false}>
-            {albumArtUrl ? (
-              <motion.img
-                key={`art-${albumArtKey}`}
-                src={albumArtUrl}
-                alt={t("media.art")}
-                draggable={false}
-                initial={{ rotateY: 90, opacity: 0 }}
-                animate={{ rotateY: 0, opacity: 1 }}
-                exit={{ rotateY: -90, opacity: 0 }}
-                transition={{ duration: 0.3, ease: "easeInOut" }}
-              />
-            ) : (
-              <motion.div
-                key="placeholder"
-                className="cmp-art-placeholder"
-                initial={{ rotateY: 90, opacity: 0 }}
-                animate={{ rotateY: 0, opacity: 1 }}
-                exit={{ rotateY: -90, opacity: 0 }}
-                transition={{ duration: 0.3, ease: "easeInOut" }}
-              >
-                <MusicNoteIcon size={22} />
-              </motion.div>
-            )}
-          </AnimatePresence>
+          <MediaArtworkSkin
+            skin={mediaSkin}
+            albumArtUrl={albumArtUrl}
+            albumArtKey={albumArtKey}
+            isPlaying={isPlaying}
+            size="compact"
+            alt={t("media.art")}
+          />
         </div>
         <div className="cmp-track">
           <TitleMarquee title={mediaInfo.title} />
           <span className="cmp-artist">{mediaInfo.artist}</span>
         </div>
+        <button
+          className={`music-calendar-btn${mediaSkin !== 'cover' ? ' is-on' : ''}`}
+          onClick={onCycleSkin}
+          title={t("music.cycleSkin")}
+          aria-label={t("music.cycleSkin")}
+        >
+          <Disc3 size={14} strokeWidth={1.85} />
+        </button>
+        <button
+          className={`music-calendar-btn${lyricsOpen ? ' is-on' : ''}`}
+          onClick={onToggleLyrics}
+          title={t("music.lyricsToggle")}
+          aria-label={t("music.lyricsToggle")}
+        >
+          <AlignLeft size={14} strokeWidth={1.85} />
+        </button>
         <MediaSourceButton sessions={sessions} />
         <button className="music-calendar-btn" onClick={onNextPanel} title={t("music.nextPanel")} aria-label={t("music.nextPanel")}>
           <ChevronRight size={16} strokeWidth={1.75} />
@@ -346,6 +355,17 @@ export function CompactMediaPlayer({
           </motion.div>
         )}
       </AnimatePresence>
+
+      {lyricsOpen && (
+        <SyncedLyrics
+          title={mediaInfo.title}
+          artist={mediaInfo.artist}
+          positionMs={mediaInfo.position_ms}
+          positionUpdatedAt={mediaInfo.position_updated_at}
+          durationMs={mediaInfo.duration_ms}
+          isPlaying={isPlaying}
+        />
+      )}
 
     </div>
   );
