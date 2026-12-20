@@ -8,12 +8,12 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{UpdaterBuilder, UpdaterExt};
 
 /// Minimum time between background update checks. Manual checks bypass this.
-const CHECK_INTERVAL_SECS: i64 = 24 * 60 * 60;
+const CHECK_INTERVAL_SECS: i64 = 2 * 60 * 60;
 /// Network timeout for a single manifest request.
 const CHECK_TIMEOUT_SECS: u64 = 10;
 /// A release must be at least this old before auto-update installs it, so a
 /// broken release cannot reach everyone within minutes of being published.
-const MIN_AUTO_INSTALL_AGE_SECS: i64 = 24 * 60 * 60;
+const MIN_AUTO_INSTALL_AGE_SECS: i64 = 3 * 60 * 60;
 const STATE_FILE: &str = "update-state.json";
 const RELEASES_API: &str = "https://api.github.com/repos/fruyorsan/Kiro/releases?per_page=10";
 /// Same manifest the updater installs from, also holds the release `notes`.

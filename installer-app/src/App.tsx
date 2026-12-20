@@ -417,7 +417,7 @@ export default function App() {
               <div className="spacer" />
               <div className="actions">
                 <SecondaryButton onClick={() => closeWindow()}>Cancel</SecondaryButton>
-                <PrimaryButton onClick={handleConfirmUninstall}>Uninstall</PrimaryButton>
+                <PrimaryButton onClick={() => handleConfirmUninstall()}>Uninstall</PrimaryButton>
               </div>
             </motion.div>
           )}
