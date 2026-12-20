@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Kiro — a notch and a dock instead of the taskbar</title>
-<meta name="description" content="Kiro replaces the Windows and Linux taskbar with a spring-animated notch and a dock: four surface styles, twelve seasonal themes, AI in the notch, and a performance layer that steps aside for fullscreen games. Free and open source, no telemetry, no account." />
+<meta name="description" content="Kiro replaces the Windows and Linux taskbar with a spring-animated notch and a dock: four surface styles, twenty-three seasonal themes, desktop widgets, AI in the notch, and a performance layer that steps aside for fullscreen games. Free and open source, no telemetry, no account." />
 <meta name="theme-color" content="#0b0d12" />
 <link rel="icon" href="logo.png" />
 <link rel="canonical" href="https://fruyorsan.github.io/Kiro/" />
@@ -31,7 +31,7 @@
   "url": "https://fruyorsan.github.io/Kiro/",
   "downloadUrl": "https://github.com/fruyorsan/Kiro/releases/latest",
   "license": "https://github.com/fruyorsan/Kiro/blob/main/LICENSE",
-  "description": "Kiro replaces the Windows and Linux taskbar with a spring-animated notch and a dock: four surface styles, twelve seasonal themes, AI in the notch, and a performance layer that steps aside for fullscreen games.",
+  "description": "Kiro replaces the Windows and Linux taskbar with a spring-animated notch and a dock: four surface styles, twenty-three seasonal themes, desktop widgets, AI in the notch, and a performance layer that steps aside for fullscreen games.",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
   "video": {
     "@type": "VideoObject",
@@ -181,6 +181,10 @@
     background: #0b0e14;
   }
   .themes-strip figcaption { font-size: 12.5px; color: var(--ink-faint); margin-top: 8px; text-align: center; }
+  .notch-strip img { aspect-ratio: 16 / 9; object-fit: cover; }
+  .hero-showcase { margin: 0 0 22px; }
+  .hero-showcase img { width: 100%; height: auto; border-radius: 16px; border: 1px solid var(--card-line); background: #0b0e14; }
+  .hero-showcase figcaption { color: var(--ink-faint); font-size: 13px; margin-top: 9px; text-align: center; }
 
   .dock-strips { display: grid; gap: 16px; margin-top: 16px; }
   .dock-strips figure { margin: 0; }
@@ -313,15 +317,15 @@
 
     <p class="lede lang-en">
       Kiro puts a spring-animated notch at the top of the screen and a dock at the
-      bottom: music, system controls, calendar, notes and AI in one island, real
-      window previews in the dock, and twelve seasonal themes on every edge. When a
-      game goes fullscreen it steps aside at the OS level.
+      bottom: music, synced lyrics, system controls, desktop widgets, calendar, notes
+      and AI in one island, real window previews in the dock, and twenty-three seasonal
+      themes on every edge. When a game goes fullscreen it steps aside at the OS level.
     </p>
     <p class="lede lang-tr">
       Kiro ekranın üstüne yay hareketli bir çentik, altına bir dock koyuyor: müzik,
-      sistem kontrolleri, takvim, notlar ve yapay zekâ tek bir adada; dock'ta gerçek
-      pencere önizlemeleri, kenarlarda on iki mevsimsel tema. Oyun tam ekrana
-      geçtiğinde işletim sistemi seviyesinde kenara çekiliyor.
+      senkronize sözler, sistem kontrolleri, masaüstü widget'ları, takvim, notlar ve
+      yapay zekâ tek bir adada; dock'ta gerçek pencere önizlemeleri, kenarlarda yirmi üç
+      mevsimsel tema. Oyun tam ekrana geçtiğinde işletim sistemi seviyesinde kenara çekiliyor.
     </p>
 
     <div class="cta">
@@ -368,7 +372,7 @@
         aria-label="A 68-second tour of Kiro: rethinking the taskbar, the notch, live panels, seventeen effects, AI in the notch and the dock"
       >
         <source src="media/kiro-demo.mp4" type="video/mp4" />
-        <img src="screenshots/season-winter.webp" width="1600" height="698" alt="Kiro's notch, dock and Control Center with the Snow and Ice theme" />
+        <img src="screenshots/desktop-hero.webp" width="1920" height="1080" alt="Kiro's Control Center notch, dock, snowman and desktop widgets with the Snow and Ice theme" />
       </video>
     </div>
     <p class="caption">
@@ -391,8 +395,8 @@
           <span class="k">◍</span>
           <h3 class="lang-en">A notch that does things</h3>
           <h3 class="lang-tr">İş yapan bir çentik</h3>
-          <p class="lang-en">Music, a Control Center you arrange yourself, battery and weather, a calendar with real events, notes and a file shelf — all in one spring-animated island.</p>
-          <p class="lang-tr">Müzik, kendi dizdiğin Control Center, pil ve hava durumu, gerçek etkinliklerle takvim, notlar ve dosya rafı — hepsi tek bir yay hareketli adada.</p>
+          <p class="lang-en">Music with synced lyrics, a Control Center you arrange yourself, battery and weather, a calendar with real events, notes and a file shelf — all in one spring-animated island.</p>
+          <p class="lang-tr">Senkronize şarkı sözlü müzik, kendi dizdiğin Control Center, pil ve hava durumu, gerçek etkinliklerle takvim, notlar ve dosya rafı — hepsi tek bir yay hareketli adada.</p>
         </div>
         <div class="card">
           <span class="k">⇄</span>
@@ -419,8 +423,8 @@
           <span class="k">❋</span>
           <h3 class="lang-en">Dressed for the season</h3>
           <h3 class="lang-tr">Mevsime göre giyinen</h3>
-          <p class="lang-en">Solid, Frosted Glass, Liquid Glass or Material You; twelve seasonal themes that curl around the edges; nine presets, your own accent, opacity and mascot.</p>
-          <p class="lang-tr">Solid, Frosted Glass, Liquid Glass veya Material You; kenarlara dolanan on iki mevsimsel tema; dokuz hazır palet, kendi vurgu rengin, saydamlık ve maskot.</p>
+          <p class="lang-en">Solid, Frosted Glass, Liquid Glass or Material You; twenty-three seasonal themes that curl around the edges; nine presets, your own accent, opacity and mascot.</p>
+          <p class="lang-tr">Solid, Frosted Glass, Liquid Glass veya Material You; kenarlara dolanan yirmi üç mevsimsel tema; dokuz hazır palet, kendi vurgu rengin, saydamlık ve maskot.</p>
         </div>
         <div class="card">
           <span class="k">✦</span>
@@ -443,6 +447,13 @@
           <p class="lang-en">Audio capture, cursor tracking and thumbnails pause when nothing needs them. Every monitor or just one. English and Turkish. Every option in a plain settings.json.</p>
           <p class="lang-tr">Ses yakalama, imleç takibi ve küçük resimler ihtiyaç yokken duruyor. Tüm monitörler ya da sadece biri. İngilizce ve Türkçe. Bütün ayarlar düz bir settings.json içinde.</p>
         </div>
+        <div class="card">
+          <span class="k">◫</span>
+          <h3 class="lang-en">Desktop widgets &amp; mascot eyes</h3>
+          <h3 class="lang-tr">Masaüstü widget'ları ve maskot gözleri</h3>
+          <p class="lang-en">Pin compact System, Clock, Weather, Focus, Water and offline Prayer Times cards right on your desktop — plus customizable mascot eyes and a startup greeting in the notch.</p>
+          <p class="lang-tr">Sistem, Saat, Hava Durumu, Odak, Su ve çevrimdışı Namaz Vakitleri kartlarını masaüstüne sabitle; çentikte özelleştirilebilir maskot gözleri ve açılış selamlamasıyla tamamla.</p>
+        </div>
       </div>
     </div>
   </section>
@@ -452,8 +463,8 @@
       <div class="sec-head">
         <p class="eyebrow lang-en">Themes</p>
         <p class="eyebrow lang-tr">Temalar</p>
-        <h2 class="lang-en">Twelve seasons, each with its own pet.</h2>
-        <h2 class="lang-tr">On iki mevsim, her birinin kendi hayvanı.</h2>
+        <h2 class="lang-en">Twenty-three seasons, each with its own pet.</h2>
+        <h2 class="lang-tr">Yirmi üç mevsim, her birinin kendi hayvanı.</h2>
         <p class="lang-en">Snow &amp; Ice frosts the rim with icicles you can break. Rain Ivy grows stems and dew. Autumn hangs leaves and berries. Blossom adds petals. Each one is about twenty composited spans — no canvas, no timers — and it stops in games or with reduced motion.</p>
         <p class="lang-tr">Snow &amp; Ice kenarı kırabileceğin buz sarkıtlarıyla kaplıyor. Rain Ivy saplar ve çiy büyütüyor. Autumn yaprak ve meyve asıyor. Blossom taç yaprakları ekliyor. Her biri yaklaşık yirmi birleştirilmiş katman — canvas yok, zamanlayıcı yok — ve oyunlarda ya da hareket azaltma açıkken duruyor.</p>
       </div>
@@ -485,6 +496,22 @@
           <img src="screenshots/season-rdr.webp" alt="RDR Frontier theme on the dock" loading="lazy" width="1920" height="112">
           <figcaption><span class="lang-en"><strong>RDR Frontier</strong> — tumbleweeds, lanterns and frontier charms rolling along the dock edge.</span><span class="lang-tr"><strong>RDR Frontier</strong> — dock kenarında sıcak fenerler, çarklar ve yuvarlanan çalılar.</span></figcaption>
         </figure>
+        <figure>
+          <img src="screenshots/season-lotus.webp" alt="Lotus theme on the dock" loading="lazy" width="1920" height="118">
+          <figcaption><span class="lang-en"><strong>Lotus</strong> — dark emerald vines, lotus blossoms and the swan pet gliding across the dock and clock.</span><span class="lang-tr"><strong>Nilüfer</strong> — koyu zümrüt sarmaşıklar, nilüfer çiçekleri ve dock ile saat üstünde süzülen kuğu.</span></figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/season-maple.webp" alt="Autumn Deluxe (Maple) theme on the dock" loading="lazy" width="1920" height="117">
+          <figcaption><span class="lang-en"><strong>Autumn Deluxe</strong> — glowing maple leaves, warm amber lights and the fox companion along the dock edge.</span><span class="lang-tr"><strong>Sonbahar Deluxe</strong> — parlayan akçaağaç yaprakları, sıcak kehribar ışıklar ve tilki arkadaş.</span></figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/season-sakura.webp" alt="Blossom Deluxe (Sakura) theme on the dock" loading="lazy" width="1920" height="121">
+          <figcaption><span class="lang-en"><strong>Blossom Deluxe</strong> — blooming cherry branches, drifting petals and the blossom bird companion on the dock and clock.</span><span class="lang-tr"><strong>Kiraz Çiçeği Deluxe</strong> — açan kiraz dalları, süzülen taç yapraklar ve kuş arkadaş.</span></figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/season-blush.webp" alt="Blush theme on the dock" loading="lazy" width="1919" height="125">
+          <figcaption><span class="lang-en"><strong>Blush</strong> — pastel pink pearl cards, floating hearts and the blush bunny pet wrapping the dock and clock.</span><span class="lang-tr"><strong>Pembe</strong> — pastel pembe kartlar, uçuşan kalpler ve dock ile saati saran tavşan arkadaş.</span></figcaption>
+        </figure>
       </div>
     </div>
   </section>
@@ -495,14 +522,32 @@
         <p class="eyebrow lang-en">Screenshots</p>
         <p class="eyebrow lang-tr">Ekran görüntüleri</p>
       </div>
+      <figure class="hero-showcase">
+        <img src="screenshots/desktop-hero.webp" alt="Kiro full-screen desktop with Snow &amp; Ice Control Center, dock, snowman and System, Clock, Weather and Focus widgets" loading="lazy" width="1920" height="1080">
+        <figcaption><span class="lang-en"><strong>Full desktop showcase</strong> — Snow &amp; Ice Control Center notch, dock, snowman and System, Clock, Weather and Focus widgets pinned directly on the desktop.</span><span class="lang-tr"><strong>Tam masaüstü görünümü</strong> — Kar &amp; Buz Kontrol Merkezi çentiği, dock, kardan adam ve masaüstüne sabitlenmiş Sistem, Saat, Hava Durumu ve Odak widget'ları.</span></figcaption>
+      </figure>
+      <div class="themes-strip notch-strip" style="margin:0 0 22px">
+        <figure><img src="screenshots/eyes-snow.webp" alt="Mascot eyes in Snow &amp; Ice notch" loading="lazy" width="246" height="142"><figcaption><span class="lang-en">Eyes · Snow &amp; Ice</span><span class="lang-tr">Gözler · Kar &amp; Buz</span></figcaption></figure>
+        <figure><img src="screenshots/eyes-minecraft.webp" alt="Winking mascot eyes in Minecraft Lantern notch" loading="lazy" width="225" height="125"><figcaption><span class="lang-en">Eyes · Minecraft</span><span class="lang-tr">Gözler · Minecraft</span></figcaption></figure>
+        <figure><img src="screenshots/eyes-venom.webp" alt="Mascot eyes in Venom notch" loading="lazy" width="256" height="134"><figcaption><span class="lang-en">Eyes · Venom</span><span class="lang-tr">Gözler · Venom</span></figcaption></figure>
+        <figure><img src="screenshots/greeting-autumn.webp" alt="Startup greeting inside Autumn Deluxe notch" loading="lazy" width="245" height="129"><figcaption><span class="lang-en">Greeting · Maple</span><span class="lang-tr">Karşılama · Sonbahar</span></figcaption></figure>
+      </div>
       <div class="gallery">
-        <figure class="wide">
-          <img src="screenshots/season-winter.webp" alt="Kiro over Red Dead Redemption 2: the notch at the top, the Control Center and the dock on top of the game, with the Snow &amp; Ice rim" loading="lazy" width="1600" height="698">
-          <figcaption><span class="lang-en"><strong>Snow &amp; Ice, over a game</strong> — the notch, the Control Center and the dock sit on top of Red Dead Redemption 2, and step aside the moment it goes fullscreen.</span><span class="lang-tr"><strong>Snow &amp; Ice, oyun üstünde</strong> — çentik, Control Center ve dock Red Dead Redemption 2'nin üstünde duruyor; oyun tam ekrana geçtiği anda kenara çekiliyor.</span></figcaption>
-        </figure>
         <figure class="wide">
           <img src="screenshots/desktop-night.webp" alt="The Kiro desktop at night with a warm accent theme" loading="lazy" width="1329" height="1080">
           <figcaption><span class="lang-en"><strong>The whole desktop</strong> — the notch, the dock and the theme, with nothing else on the screen.</span><span class="lang-tr"><strong>Bütün masaüstü</strong> — çentik, dock ve tema; ekranda başka hiçbir şey yok.</span></figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/music-lyrics.webp" alt="Music player with synced lyrics in Autumn Deluxe theme" loading="lazy" width="469" height="317">
+          <figcaption><span class="lang-en"><strong>Music &amp; synced lyrics</strong> — adaptive album glow, live lyrics, playback controls and the fox companion on the rim.</span><span class="lang-tr"><strong>Müzik ve senkronize sözler</strong> — kapağa uyumlu ışık, canlı sözler, oynatma kontrolleri ve kenarda tilki arkadaş.</span></figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/music-christmas.webp" alt="Music player in Christmas theme with reindeer pet" loading="lazy" width="483" height="280">
+          <figcaption><span class="lang-en"><strong>Music player · Christmas</strong> — pine garland, fairy lights, volume slider and the reindeer companion bobbing to the beat.</span><span class="lang-tr"><strong>Müzik çalar · Noel</strong> — çam çelengi, sıcak ışıklar, ses kaydırıcısı ve ritme eşlik eden ren geyiği.</span></figcaption>
+        </figure>
+        <figure>
+          <img src="screenshots/season-bordeaux-cc.webp" alt="Blood Control Center with crimson droplets and raven pet" loading="lazy" width="622" height="377">
+          <figcaption><span class="lang-en"><strong>Blood Control Center</strong> — crimson droplets and the raven pet wrapped around the live Control Center panel.</span><span class="lang-tr"><strong>Blood Kontrol Merkezi</strong> — canlı Kontrol Merkezi etrafında kızıl damlalar ve kuzgun arkadaş.</span></figcaption>
         </figure>
         <figure class="wide">
           <img src="screenshots/notes.webp" alt="Notes panel" loading="lazy" width="1100" height="618">
@@ -525,16 +570,16 @@
           <figcaption><span class="lang-en"><strong>Pomodoro &amp; Breathing</strong> — a focus timer in the notch: presets, pause and restart, and do-not-disturb while a session runs.</span><span class="lang-tr"><strong>Pomodoro ve Nefes</strong> — çentikte odak sayacı: hazır süreler, duraklat ve yeniden başlat, oturum sürerken rahatsız etme.</span></figcaption>
         </figure>
         <figure>
-          <img src="screenshots/music.webp" alt="Music panel" loading="lazy" width="503" height="192">
-          <figcaption><span class="lang-en"><strong>Music</strong> — album art, playback controls and a live visualizer.</span><span class="lang-tr"><strong>Müzik</strong> — albüm kapağı, oynatma kontrolleri ve canlı görselleştirici.</span></figcaption>
-        </figure>
-        <figure>
           <img src="screenshots/fps-boost.webp" alt="FPS Boost settings" loading="lazy" width="841" height="770">
           <figcaption><span class="lang-en"><strong>FPS Boost</strong> — the forced GPU profile, Game DVR off and a higher process priority while you play.</span><span class="lang-tr"><strong>FPS Boost</strong> — oyun sırasında zorunlu GPU profili, Game DVR kapalı ve daha yüksek işlem önceliği.</span></figcaption>
         </figure>
         <figure class="short">
           <img src="screenshots/dock-menu.webp" alt="Dock right-click menu" loading="lazy" width="393" height="586">
           <figcaption><span class="lang-en"><strong>Dock menu</strong> — pin, add an app, open Settings or toggle FPS Boost.</span><span class="lang-tr"><strong>Dock menüsü</strong> — sabitle, uygulama ekle, Ayarlar'ı aç veya FPS Boost'u değiştir.</span></figcaption>
+        </figure>
+        <figure class="short">
+          <img src="screenshots/desktop-widgets-sakura.webp" alt="Compact desktop widgets above the Sakura collapsed notch" loading="lazy" width="383" height="1080">
+          <figcaption><span class="lang-en"><strong>Desktop widgets · Sakura</strong> — compact System, Weather and Focus cards matching the dark surface.</span><span class="lang-tr"><strong>Masaüstü widget'ları · Sakura</strong> — koyu yüzeyle uyumlu Sistem, Hava Durumu ve Odak kartları.</span></figcaption>
         </figure>
       </div>
     </div>
@@ -640,8 +685,8 @@
         <div>
           <h3 class="lang-en">The core is free. Themes and pets are optional.</h3>
           <h3 class="lang-tr">Çekirdek ücretsiz. Temalar ve hayvanlar isteğe bağlı.</h3>
-          <p class="lang-en">Eight seasonal themes ship free. Nine premium themes — including Venom, Blood, Black Tentacles, RDR Frontier, Minecraft Lantern, Christmas and Wizarding — are one-time purchases, or one lifetime key unlocks every premium theme, every pet and Kiro Boost+, including future releases. ₺215 in Türkiye (down from ₺230), ~$6.99 everywhere else. Keys are issued by Polar and pasted in Settings → Store.</p>
-          <p class="lang-tr">Sekiz mevsimsel tema ücretsiz. Dokuz premium tema — Venom, Blood, Black Tentacles, RDR Frontier, Minecraft Fener, Noel ve Büyücülük dahil — tek seferlik satın alınıyor; ya da tek bir ömürlük anahtar bütün premium temaları, bütün hayvanları ve Kiro Boost+'ı, sonradan çıkanlar dahil açıyor. Türkiye'de ₺215 (₺230'dan indi), diğer ülkelerde ~$6.99. Anahtarları Polar üretiyor, Ayarlar → Mağaza'ya yapıştırılıyor.</p>
+          <p class="lang-en">Eight seasonal themes ship free. Fifteen premium themes — including Venom, Blood, Black Tentacles, RDR Frontier, Minecraft Lantern, Christmas, Wizarding, Lotus, Blush, Autumn Deluxe and Blossom Deluxe — are one-time purchases, or one lifetime key unlocks every premium theme, every pet and Kiro Boost+, including future releases. ₺215 in Türkiye (down from ₺230), ~$6.99 everywhere else. Keys are issued by Polar and pasted in Settings → Store.</p>
+          <p class="lang-tr">Sekiz mevsimsel tema ücretsiz. On beş premium tema — Venom, Blood, Black Tentacles, RDR Frontier, Minecraft Fener, Noel, Büyücülük, Nilüfer, Pembe, Sonbahar Deluxe ve Kiraz Çiçeği Deluxe dahil — tek seferlik satın alınıyor; ya da tek bir ömürlük anahtar bütün premium temaları, bütün hayvanları ve Kiro Boost+'ı, sonradan çıkanlar dahil açıyor. Türkiye'de ₺215 (₺230'dan indi), diğer ülkelerde ~$6.99. Anahtarları Polar üretiyor, Ayarlar → Mağaza'ya yapıştırılıyor.</p>
         </div>
         <a class="btn btn-ghost" href="https://buy.polar.sh/polar_cl_qHZCqyazjtSRRg3WBf0TW1gYZqC9G97Dy934f4c9x9W" rel="noopener">
           <span class="lang-en">Kiro Themes Lifetime</span>
