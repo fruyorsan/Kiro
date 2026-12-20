@@ -17,4 +17,6 @@ pub fn active() -> bool {
 
 pub fn wake_now(_app: &AppHandle) {}
 
+pub(crate) fn collect_garbage(_win: &tauri::WebviewWindow) {}
+
 pub fn init(_app: &AppHandle) {}

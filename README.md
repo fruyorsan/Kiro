@@ -1,8 +1,8 @@
 <div align="center">
 
-https://github.com/user-attachments/assets/99598ba5-b593-4502-bcd5-5cddd6102739
+[![Watch the Kiro v9 demo (70 seconds)](docs/media/poster.webp)](https://fruyorsan.github.io/Kiro/media/kiro-demo.mp4)
 
-<sub>68 seconds: the notch, live panels, seasonal effects, AI in the notch and the dock.</sub>
+<sub>70 seconds: the notch, live panels, seasonal effects, desktop widgets, AI in the notch and the dock.</sub>
 
 <br />
 
@@ -251,6 +251,13 @@ Read the full design in [docs/fps-boost.md](docs/fps-boost.md).
 <img src="docs/screenshots/desktop-night.webp" alt="The Kiro desktop at night with a warm accent theme on the notch and the dock" />
 <br />
 <sub><b>The whole desktop</b> — notch, dock and theme, with nothing else on the screen.</sub>
+
+<br />
+<br />
+
+<img src="docs/screenshots/desktop-bottom-right-autumn.webp" alt="Kiro Control Center and dock in bottom-right layout with Autumn Deluxe (Maple) theme over a moon wallpaper" />
+<br />
+<sub><b>Bottom-right Control Center &amp; dock (Autumn Deluxe / Maple)</b> — floating pill layout with falling leaves, glowing garland and fox companion over the moon wallpaper.</sub>
 
 <br />
 <br />
