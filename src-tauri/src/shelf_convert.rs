@@ -254,7 +254,7 @@ pub fn write_images_pdf(images: &[DynamicImage], out_path: &Path, quality: u8) -
         let mut pt_w = px_w as f64;
         let mut pt_h = px_h as f64;
         let max_side = pt_w.max(pt_h);
-        if max_side > MAX_PDF_POINTS && max_side > 0.0 {
+        if max_side > MAX_PDF_POINTS {
             let factor = MAX_PDF_POINTS / max_side;
             pt_w *= factor;
             pt_h *= factor;
@@ -299,7 +299,7 @@ pub fn write_images_pdf(images: &[DynamicImage], out_path: &Path, quality: u8) -
     }
     pdf.extend_from_slice(
         format!(
-            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%%%EOF\n",
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n",
             total_objs + 1
         )
         .as_bytes(),
@@ -475,9 +475,13 @@ pub fn convert_files(req: &ConvertRequest) -> Result<Vec<ConvertedFile>, String>
 }
 
 pub fn save_converted_next_to_source(temp_path: &str, source_path: &str) -> Result<String, String> {
-    let temp = Path::new(temp_path);
-    if !temp.is_file() {
-        return Err("Temporary converted file no longer exists".to_string());
+    let base = temp_base_dir();
+    let base_canon = fs::canonicalize(&base)
+        .map_err(|_| "Temporary conversion directory is unavailable".to_string())?;
+    let temp = fs::canonicalize(Path::new(temp_path))
+        .map_err(|_| "Temporary converted file no longer exists".to_string())?;
+    if !temp.starts_with(&base_canon) || temp == base_canon || !temp.is_file() {
+        return Err("Refusing to copy file outside Kiro staging directory".to_string());
     }
 
     let src = Path::new(source_path);
@@ -595,7 +599,8 @@ mod tests {
         assert!(text1.starts_with("%PDF-1.4"));
         assert!(text1.contains("/Count 1"));
         assert!(text1.contains("xref"));
-        assert!(text1.trim_end().ends_with("%%EOF"));
+        assert!(text1.ends_with("\n%%EOF\n"));
+        assert!(!text1.ends_with("%%%%EOF\n"));
 
         let multi = convert_files(&ConvertRequest {
             paths: vec![
@@ -701,6 +706,12 @@ mod tests {
         fs::write(&outside, b"keep me").unwrap();
 
         cleanup_temp_paths(&[outside.to_string_lossy().into_owned()]);
+        assert!(outside.exists());
+        assert!(save_converted_next_to_source(
+            &outside.to_string_lossy(),
+            &outside.to_string_lossy(),
+        )
+        .is_err());
         assert!(outside.exists());
 
         let _ = fs::remove_dir_all(&work);

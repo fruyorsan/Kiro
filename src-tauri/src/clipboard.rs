@@ -6,6 +6,7 @@ use tauri::{AppHandle, Emitter};
 /// Used during internal selection-copy fallbacks so user history stays clean.
 pub static CLIPBOARD_SUPPRESS_UNTIL_MS: AtomicI64 = AtomicI64::new(0);
 
+#[allow(dead_code)]
 pub fn suppress_for_ms(ms: i64) {
     let until = crate::utils::get_now_ms().saturating_add(ms.max(0));
     let cur = CLIPBOARD_SUPPRESS_UNTIL_MS.load(Ordering::Relaxed);
@@ -101,7 +102,7 @@ pub(crate) unsafe fn read_clipboard_unicode() -> Option<String> {
     use windows::Win32::System::DataExchange::{
         CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
     };
-    use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 
     const CF_UNICODETEXT_ID: u32 = 13;
     if IsClipboardFormatAvailable(CF_UNICODETEXT_ID).is_err() {
@@ -120,8 +121,9 @@ pub(crate) unsafe fn read_clipboard_unicode() -> Option<String> {
         if ptr.is_null() {
             return None;
         }
+        let max_units = (GlobalSize(hglobal) / std::mem::size_of::<u16>()).min(MAX_TEXT_CHARS + 2);
         let mut len = 0usize;
-        while len < MAX_TEXT_CHARS + 2 && *ptr.add(len) != 0 {
+        while len < max_units && *ptr.add(len) != 0 {
             len += 1;
         }
         let slice = std::slice::from_raw_parts(ptr, len);
@@ -135,7 +137,7 @@ pub(crate) unsafe fn read_clipboard_unicode() -> Option<String> {
 
 #[cfg(kiro_windows)]
 pub(crate) unsafe fn write_clipboard_unicode(text: &str) -> Result<(), String> {
-    use windows::Win32::Foundation::{HANDLE, HGLOBAL};
+    use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber, OpenClipboard, SetClipboardData,
     };
@@ -148,16 +150,23 @@ pub(crate) unsafe fn write_clipboard_unicode(text: &str) -> Result<(), String> {
     let hmem: HGLOBAL = GlobalAlloc(GMEM_MOVEABLE, byte_len).map_err(|e| e.to_string())?;
     let ptr = GlobalLock(hmem) as *mut u16;
     if ptr.is_null() {
+        let _ = GlobalFree(Some(hmem));
         return Err("GlobalLock failed".to_string());
     }
     std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
     let _ = GlobalUnlock(hmem);
 
-    OpenClipboard(None).map_err(|e| format!("OpenClipboard failed: {e}"))?;
+    if let Err(e) = OpenClipboard(None) {
+        let _ = GlobalFree(Some(hmem));
+        return Err(format!("OpenClipboard failed: {e}"));
+    }
     let _ = EmptyClipboard();
     let res = SetClipboardData(CF_UNICODETEXT_ID, Some(HANDLE(hmem.0)));
     let _ = CloseClipboard();
-    res.map_err(|e| format!("SetClipboardData failed: {e}"))?;
+    if let Err(e) = res {
+        let _ = GlobalFree(Some(hmem));
+        return Err(format!("SetClipboardData failed: {e}"));
+    }
     LAST_SEQ.store(GetClipboardSequenceNumber(), Ordering::Relaxed);
     Ok(())
 }

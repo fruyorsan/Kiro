@@ -39,14 +39,88 @@ enum DragPayload {
 /// Builds a data URI from a remote image so the shelf can render it. The webview
 /// CSP only allows `data:`/`blob:` images, and a remote URL would also break as
 /// soon as the page changes.
+fn is_blocked_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_blocked_ip(std::net::IpAddr::V4(mapped));
+            }
+            let seg0 = v6.segments()[0];
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (seg0 & 0xfe00) == 0xfc00
+                || (seg0 & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+fn url_looks_public(url: &reqwest::Url) -> bool {
+    if !matches!(url.scheme(), "http" | "https") {
+        return false;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let lower = host.to_ascii_lowercase();
+    if lower == "localhost" || lower.ends_with(".localhost") || lower.ends_with(".local") {
+        return false;
+    }
+    let bare = lower.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
+        return !is_blocked_ip(ip);
+    }
+    true
+}
+
 async fn download_image_data_uri(url: &str) -> Option<String> {
     const MAX_BYTES: usize = 12 * 1024 * 1024;
+    let parsed = reqwest::Url::parse(url).ok()?;
+    if !url_looks_public(&parsed) {
+        return None;
+    }
+    let host_owned = parsed.host_str()?.to_string();
+    let port = parsed.port_or_known_default()?;
+    let addrs_ok = tauri::async_runtime::spawn_blocking(move || {
+        use std::net::ToSocketAddrs;
+        let Ok(addrs) = (host_owned.as_str(), port).to_socket_addrs() else {
+            return false;
+        };
+        let mut saw_any = false;
+        for addr in addrs {
+            saw_any = true;
+            if is_blocked_ip(addr.ip()) {
+                return false;
+            }
+        }
+        saw_any
+    })
+    .await
+    .unwrap_or(false);
+    if !addrs_ok {
+        return None;
+    }
+    let policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 || !url_looks_public(attempt.url()) {
+            return attempt.stop();
+        }
+        attempt.follow()
+    });
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
+        .redirect(policy)
         .build()
         .ok()?;
     let response = client
-        .get(url)
+        .get(parsed)
         .header("accept", "image/avif,image/webp,image/png,image/jpeg,image/*")
         .send()
         .await
@@ -382,8 +456,9 @@ impl IDropTarget_Impl for ShelfDropTarget_Impl {
         pdata: Ref<'_, IDataObject>,
         _keys: MODIFIERKEYS_FLAGS,
         pt: &POINTL,
-        _effect: *mut DROPEFFECT,
+        effect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
+        let mut accepted = false;
         if unsafe { *self.enter_valid.get() } {
             unsafe {
                 *self.enter_valid.get() = false;
@@ -395,6 +470,7 @@ impl IDropTarget_Impl for ShelfDropTarget_Impl {
                 .and_then(|data| unsafe { ShelfDropTarget::extract(data) });
             match payload {
                 Some(DragPayload::Files(paths)) => {
+                    accepted = true;
                     let _ = self.app.emit(
                         "shelf-drag-drop",
                         serde_json::json!({
@@ -405,11 +481,13 @@ impl IDropTarget_Impl for ShelfDropTarget_Impl {
                     );
                 }
                 Some(DragPayload::Text(text)) => {
+                    accepted = true;
                     let _ = self
                         .app
                         .emit("shelf-drag-drop", serde_json::json!({ "label": self.label, "text": text }));
                 }
                 Some(DragPayload::Image { url, name }) => {
+                    accepted = true;
                     // The webview cannot load remote images (CSP allows data:
                     // only), so fetch the picture here and hand over a data
                     // URI. The link is kept as text so it can still be copied
@@ -430,6 +508,11 @@ impl IDropTarget_Impl for ShelfDropTarget_Impl {
                     });
                 }
                 None => {}
+            }
+        }
+        if !effect.is_null() {
+            unsafe {
+                *effect = if accepted { DROPEFFECT_COPY } else { DROPEFFECT_NONE };
             }
         }
         Ok(())

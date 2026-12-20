@@ -245,8 +245,15 @@ unsafe fn show_app_menu_inner(target: &str, name: Option<&str>) -> Result<(), St
     let menu: IContextMenu = folder
         .GetUIObjectOf(owner, &[child as *const ITEMIDLIST], None)
         .map_err(|e| format!("GetUIObjectOf: {e}"))?;
+    struct ActiveMenuGuard;
+    impl Drop for ActiveMenuGuard {
+        fn drop(&mut self) {
+            ACTIVE_MENU.with(|slot| *slot.borrow_mut() = None);
+        }
+    }
     let menu2: Option<IContextMenu2> = menu.cast().ok();
     ACTIVE_MENU.with(|slot| *slot.borrow_mut() = menu2);
+    let _active_menu_guard = ActiveMenuGuard;
 
     let hmenu = CreatePopupMenu().map_err(|e| format!("CreatePopupMenu: {e}"))?;
     let _menu_guard = MenuGuard(hmenu);
@@ -273,7 +280,7 @@ unsafe fn show_app_menu_inner(target: &str, name: Option<&str>) -> Result<(), St
     )
     .0 as u32;
     let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
-    ACTIVE_MENU.with(|slot| *slot.borrow_mut() = None);
+    drop(_active_menu_guard);
 
     if command != 0 {
         let info = CMINVOKECOMMANDINFO {

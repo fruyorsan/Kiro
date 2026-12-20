@@ -353,7 +353,7 @@ function AiSection() {
         />
       </SettingRow>
 
-      <SettingRow icon={Cpu} label={t("general.aiModel")} desc={t("general.aiModel.desc")} divider={false}>
+      <SettingRow icon={Cpu} label={t("general.aiModel")} desc={t("general.aiModel.desc", { provider: providerInfo.label })} divider={false}>
         <input
           className="ai-settings-input"
           type="text"

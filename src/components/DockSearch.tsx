@@ -174,7 +174,7 @@ function scoreApp(app: SearchApp, query: string): number {
 // process and nothing is ever executed.
 // ---------------------------------------------------------------------------
 function evaluateExpression(raw: string): string | null {
-  const input = raw.trim().replace(/,/g, ".").replace(/x/gi, "*").replace(/Ã·/g, "/").replace(/Ã—/g, "*");
+  const input = raw.trim().replace(/,/g, ".").replace(/x/gi, "*").replace(/÷/g, "/").replace(/×/g, "*");
   if (!/^[\d\s+\-*/%^().]+$/.test(input)) return null;
   if (!/[\d)]\s*[+\-*/%^]\s*[\d(]/.test(input) && !/[*/^%]/.test(input)) return null;
 
@@ -217,7 +217,7 @@ function evaluateExpression(raw: string): string | null {
       continue;
     }
     // Unary minus: a dedicated right-associative operator, so "2*-3" is -6
-    // instead of silently evaluating left to right.
+    // and "--5" is 5 instead of silently failing.
     if (token === "-" && expectOperand) {
       ops.push("u");
       continue;
@@ -225,7 +225,9 @@ function evaluateExpression(raw: string): string | null {
     while (
       ops.length &&
       ops[ops.length - 1] !== "(" &&
-      precedence[ops[ops.length - 1]] >= precedence[token]
+      (token === "^"
+        ? precedence[ops[ops.length - 1]] > precedence[token]
+        : precedence[ops[ops.length - 1]] >= precedence[token])
     ) {
       output.push(ops.pop()!);
     }
@@ -261,7 +263,7 @@ function evaluateExpression(raw: string): string | null {
     }
   }
   const result = stack.pop();
-  if (result === undefined || !Number.isFinite(result)) return null;
+  if (result === undefined || stack.length !== 0 || !Number.isFinite(result)) return null;
   const rounded = Math.round(result * 1e10) / 1e10;
   return String(rounded);
 }
@@ -273,25 +275,25 @@ function buildActions(t: (key: string) => string): Action[] {
     {
       id: "settings",
       label: t("dockmenu.openSettings"),
-      hint: "â†µ",
+      hint: "↵",
       run: () => invoke("open_settings_window").catch(() => {}),
     },
     {
       id: "taskmgr",
       label: t("dockmenu.taskManager"),
-      hint: "â†µ",
+      hint: "↵",
       run: () => invoke("open_app", { appName: "taskmgr" }).catch(() => {}),
     },
     {
       id: "desktop",
       label: t("dockmenu.showDesktop"),
-      hint: "â†µ",
+      hint: "↵",
       run: () => invoke("show_desktop").catch(() => {}),
     },
     {
       id: "restart",
       label: t("general.restart"),
-      hint: "â†µ",
+      hint: "↵",
       run: () => invoke("restart_kiro").catch(() => {}),
     },
   ];
@@ -423,10 +425,12 @@ export function DockSearch({ scale, bottom, pinned, running, onClose, onLaunch, 
   }, [selected]);
 
   // Icons only for the rows on screen.
+  const attemptedIconsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     let alive = true;
-    const wanted = results.filter((app) => !icons[app.path]);
+    const wanted = results.filter((app) => !icons[app.path] && !attemptedIconsRef.current.has(app.path));
     if (wanted.length === 0) return;
+    for (const app of wanted) attemptedIconsRef.current.add(app.path);
     Promise.all(
       wanted.map(async (app) => {
         try {
@@ -652,6 +656,7 @@ export function DockSearch({ scale, bottom, pinned, running, onClose, onLaunch, 
                 className={`popup-app-row search-action-row${row === selected ? " selected" : ""}`}
                 onMouseEnter={() => setSelected(row)}
                 onClick={() => {
+                  launchingRef.current = true;
                   action.run();
                   onClose();
                 }}
@@ -667,14 +672,14 @@ export function DockSearch({ scale, bottom, pinned, running, onClose, onLaunch, 
             );
           })}
 
-          {!math && results.length === 0 && actionResults.length === 0 && (
+          {!math && !quickCommand && results.length === 0 && actionResults.length === 0 && (
             <div className="popup-empty">{queryText ? t("dockmenu.noResults") : t("dockmenu.emptyHint")}</div>
           )}
         </div>
 
         <div className="search-launcher-foot">
-          <span>â†‘â†“ {t("dock.search.navigate")}</span>
-          <span>â†µ {t("dock.search.open")}</span>
+          <span>↑↓ {t("dock.search.navigate")}</span>
+          <span>↵ {t("dock.search.open")}</span>
         </div>
       </motion.div>
     </div>

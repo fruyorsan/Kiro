@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { resolveLocation } from "./useWeather";
 import { setVisibleInterval } from "./visibleInterval";
 import { computePrayerTimes, nextPrayer, type PrayerKey } from "../prayerTimes";
@@ -16,13 +17,24 @@ export function usePrayerTimes(enabled: boolean): PrayerState {
   useEffect(() => {
     if (!enabled) return;
     let alive = true;
-    resolveLocation()
-      .then((l) => {
-        if (alive && l) setLoc({ lat: l.lat, lon: l.lon });
-      })
-      .catch(() => {});
+    const refreshLoc = () => {
+      resolveLocation()
+        .then((l) => {
+          if (alive && l) setLoc({ lat: l.lat, lon: l.lon });
+        })
+        .catch(() => {});
+    };
+    refreshLoc();
+    const unlistenRefresh = listen("weather-refresh", refreshLoc);
+    const unlistenSetting = listen<{ key: string; value: unknown }>("settings-changed", (e) => {
+      if (e.payload.key === "kiro-weather-lat" || e.payload.key === "kiro-weather-lon") {
+        refreshLoc();
+      }
+    });
     return () => {
       alive = false;
+      unlistenRefresh.then((fn) => fn());
+      unlistenSetting.then((fn) => fn());
     };
   }, [enabled]);
 

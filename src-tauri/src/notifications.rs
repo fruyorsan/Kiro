@@ -168,105 +168,107 @@ pub fn start_worker(app: AppHandle) {
             };
             use windows::UI::Notifications::NotificationKinds;
 
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let com_ok = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+            {
+                let listener = UserNotificationListener::Current().ok();
+                let mut seen_winrt: HashSet<u32> = HashSet::new();
+                let mut winrt_primed = false;
+                let mut recent_uia: HashMap<String, i64> = HashMap::new();
+                // Lazily instantiate UIAutomation only if a visible toast actually needs fallback reading.
+                let mut uia: Option<IUIAutomation> = None;
+                let mut last_toast_hwnd: Option<isize> = None;
+                let mut last_toast_checked_ms: i64 = 0;
 
-            let listener = UserNotificationListener::Current().ok();
-            let mut seen_winrt: HashSet<u32> = HashSet::new();
-            let mut winrt_primed = false;
-            let mut recent_uia: HashMap<String, i64> = HashMap::new();
-            // Lazily instantiate UIAutomation only if a visible toast actually needs fallback reading.
-            let mut uia: Option<IUIAutomation> = None;
-            let mut last_toast_hwnd: Option<isize> = None;
-            let mut last_toast_checked_ms: i64 = 0;
-
-            while !crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
-                let poll_ms = if crate::idle_freeze::active() { 3_000 } else { 1_500 };
-                std::thread::sleep(std::time::Duration::from_millis(poll_ms));
-                if crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
-                    break;
-                }
-                if !enabled(&app)
-                    || crate::perf::active()
-                    || crate::commands::get_dnd_enabled()
-                {
-                    continue;
-                }
-
-                let mut handled_by_winrt = false;
-                if let Some(ref l) = listener {
-                    if l.GetAccessStatus().ok() == Some(UserNotificationListenerAccessStatus::Allowed)
+                while !crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
+                    let poll_ms = if crate::idle_freeze::active() { 3_000 } else { 1_500 };
+                    std::thread::sleep(std::time::Duration::from_millis(poll_ms));
+                    if crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    if !enabled(&app)
+                        || crate::perf::active()
+                        || crate::commands::get_dnd_enabled()
                     {
-                        handled_by_winrt = true;
-                        if let Ok(op) = l.GetNotificationsAsync(NotificationKinds::Toast) {
-                            if let Ok(list) = op.get() {
-                                let count = list.Size().unwrap_or(0);
-                                let mut current_ids = HashSet::new();
-                                for i in 0..count {
-                                    if let Ok(item) = list.GetAt(i) {
-                                        if let Ok(id) = item.Id() {
-                                            current_ids.insert(id);
-                                            if winrt_primed && !seen_winrt.contains(&id) {
-                                                if let Some((app_name, title, body)) =
-                                                    extract_winrt_toast(&item)
-                                                {
-                                                    let payload = NotchNotification {
-                                                        id: NEXT_NOTIF_ID
-                                                            .fetch_add(1, Ordering::Relaxed),
-                                                        app: app_name,
-                                                        title,
-                                                        body,
-                                                    };
-                                                    let _ = app.emit("notch-notification", payload);
+                        continue;
+                    }
+
+                    let mut handled_by_winrt = false;
+                    if let Some(ref l) = listener {
+                        if l.GetAccessStatus().ok() == Some(UserNotificationListenerAccessStatus::Allowed)
+                        {
+                            handled_by_winrt = true;
+                            if let Ok(op) = l.GetNotificationsAsync(NotificationKinds::Toast) {
+                                if let Ok(list) = op.get() {
+                                    let count = list.Size().unwrap_or(0);
+                                    let mut current_ids = HashSet::new();
+                                    for i in 0..count {
+                                        if let Ok(item) = list.GetAt(i) {
+                                            if let Ok(id) = item.Id() {
+                                                current_ids.insert(id);
+                                                if winrt_primed && !seen_winrt.contains(&id) {
+                                                    if let Some((app_name, title, body)) =
+                                                        extract_winrt_toast(&item)
+                                                    {
+                                                        let payload = NotchNotification {
+                                                            id: NEXT_NOTIF_ID
+                                                                .fetch_add(1, Ordering::Relaxed),
+                                                            app: app_name,
+                                                            title,
+                                                            body,
+                                                        };
+                                                        let _ = app.emit("notch-notification", payload);
+                                                    }
                                                 }
                                             }
                                         }
                                     }
+                                    seen_winrt = current_ids;
+                                    winrt_primed = true;
                                 }
-                                seen_winrt = current_ids;
-                                winrt_primed = true;
                             }
                         }
                     }
-                }
 
-                if !handled_by_winrt {
-                    if let Some(toast_hwnd) = find_visible_toast_hwnd() {
-                        let raw_hwnd = toast_hwnd.0 as isize;
-                        let now = crate::utils::get_now_ms();
-                        let same_recent = last_toast_hwnd == Some(raw_hwnd)
-                            && now.saturating_sub(last_toast_checked_ms) < 3_000;
-                        if !same_recent {
-                            last_toast_hwnd = Some(raw_hwnd);
-                            last_toast_checked_ms = now;
-                            if uia.is_none() {
-                                uia = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok();
-                            }
-                            if let Some(ref uia_inst) = uia {
-                                if let Some((app_name, title, body)) =
-                                    read_uia_toast_text(uia_inst, toast_hwnd)
-                                {
-                                    let key = format!("{app_name}\n{title}\n{body}");
-                                    recent_uia.retain(|_, ts| now.saturating_sub(*ts) < 12_000);
-                                    if !recent_uia.contains_key(&key) {
-                                        recent_uia.insert(key, now);
-                                        let payload = NotchNotification {
-                                            id: NEXT_NOTIF_ID.fetch_add(1, Ordering::Relaxed),
-                                            app: app_name,
-                                            title,
-                                            body,
-                                        };
-                                        let _ = app.emit("notch-notification", payload);
+                    if !handled_by_winrt {
+                        if let Some(toast_hwnd) = find_visible_toast_hwnd() {
+                            let raw_hwnd = toast_hwnd.0 as isize;
+                            let now = crate::utils::get_now_ms();
+                            let same_recent = last_toast_hwnd == Some(raw_hwnd)
+                                && now.saturating_sub(last_toast_checked_ms) < 3_000;
+                            if !same_recent {
+                                last_toast_hwnd = Some(raw_hwnd);
+                                last_toast_checked_ms = now;
+                                if uia.is_none() {
+                                    uia = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok();
+                                }
+                                if let Some(ref uia_inst) = uia {
+                                    if let Some((app_name, title, body)) =
+                                        read_uia_toast_text(uia_inst, toast_hwnd)
+                                    {
+                                        let key = format!("{app_name}\n{title}\n{body}");
+                                        recent_uia.retain(|_, ts| now.saturating_sub(*ts) < 12_000);
+                                        if let std::collections::hash_map::Entry::Vacant(e) = recent_uia.entry(key) {
+                                            e.insert(now);
+                                            let payload = NotchNotification {
+                                                id: NEXT_NOTIF_ID.fetch_add(1, Ordering::Relaxed),
+                                                app: app_name,
+                                                title,
+                                                body,
+                                            };
+                                            let _ = app.emit("notch-notification", payload);
+                                        }
                                     }
                                 }
                             }
+                        } else {
+                            last_toast_hwnd = None;
                         }
-                    } else {
-                        last_toast_hwnd = None;
                     }
                 }
             }
-
-            CoUninitialize();
+            if com_ok {
+                CoUninitialize();
+            }
         })
         .ok();
 }

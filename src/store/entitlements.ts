@@ -538,21 +538,31 @@ export interface RefreshResult {
  */
 export async function refreshLicenses(): Promise<RefreshResult> {
   if (rawLicenses.length === 0) return { offline: false, dropped: 0, reactivated: 0 };
-  const next: StoredLicense[] = [];
+  const snapshot = [...rawLicenses];
+  const results = new Map<string, { outcome: Awaited<ReturnType<typeof verify>>; orig: StoredLicense }>();
   let offline = false;
   let dropped = 0;
   let reactivated = 0;
-  for (const license of rawLicenses) {
+  for (const license of snapshot) {
     const outcome = await verify(license);
-    if (outcome.kind === "keep") {
-      next.push(outcome.license);
-      if (outcome.reactivated) reactivated += 1;
-    } else if (outcome.kind === "offline") {
-      offline = true;
-      // Last known-good record, so a lost connection is not a lost purchase.
-      next.push(license);
-    } else {
-      dropped += 1;
+    results.set(license.key, { outcome, orig: license });
+    if (outcome.kind === "keep" && outcome.reactivated) reactivated += 1;
+    else if (outcome.kind === "offline") offline = true;
+    else if (outcome.kind !== "keep") dropped += 1;
+  }
+  // Merge back into the latest `rawLicenses` so activations/removals made
+  // while verification was in flight are never overwritten.
+  const next: StoredLicense[] = [];
+  for (const current of rawLicenses) {
+    const entry = results.get(current.key);
+    if (!entry) {
+      next.push(current);
+      continue;
+    }
+    if (entry.outcome.kind === "keep") {
+      next.push(entry.outcome.license);
+    } else if (entry.outcome.kind === "offline") {
+      next.push(entry.orig);
     }
   }
   if (dropped > 0 || reactivated > 0 || next.length !== rawLicenses.length) {

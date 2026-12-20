@@ -310,8 +310,8 @@ export function useSettings() {
   const [prereleaseChannel, setPrereleaseChannel] = useState(
     () => localStorage.getItem("kiro-update-channel") === "prerelease"
   );
-  const [scale, setScale] = useState(
-    () => parseFloat(localStorage.getItem("kiro-scale") || "1.0")
+  const [scale, setScale] = useState(() =>
+    readNumber(localStorage.getItem("kiro-scale"), 1.0)
   );
   const [themeMode, setThemeMode] = useState(
     () => localStorage.getItem("kiro-theme-mode") || "dark"
@@ -551,6 +551,16 @@ export function useSettings() {
     "kiro-dock-preview-enabled": setDockPreviewEnabled,
     "kiro-dock-attention-enabled": (v) => setDockAttentionEnabled(v !== false && v !== "false"),
     "kiro-dock-search-enabled": setDockSearchEnabled,
+    "kiro-dock-search-native": (v) => setDockSearchNative(v !== false && v !== "false"),
+    "kiro-dock-menu-hidden": (v) => setDockMenuHidden(parseStringList(v === null ? null : String(v))),
+    "kiro-dock-menu-shortcuts": (v) => setDockMenuShortcuts(parseMenuShortcuts(v === null ? null : String(v))),
+    "kiro-dock-menu-native": (v) => setDockMenuNative(v === true || v === "true"),
+    "kiro-notch-eyes": (v) => setNotchEyesEnabled(v !== false && v !== "false"),
+    [NOTCH_EYE_COLOR_KEY]: (v) => setNotchEyeColor(normalizeNotchEyeColor(v === null ? null : String(v))),
+    "kiro-status-widgets": (v) => {
+      const parsed = parseWidgetConfig(v === null ? null : String(v));
+      if (parsed) setStatusWidgets(parsed);
+    },
     "kiro-dock-search-provider": (v) => setDockSearchProvider(String(v)),
     "kiro-dock-search-shortcut": (v) => setDockSearchShortcut(String(v)),
     "kiro-dock-calendar-enabled": setDockCalendarEnabled,
@@ -593,7 +603,10 @@ export function useSettings() {
     "kiro-fps-boost-throttled": (v) => setFpsThrottled(v === true || v === "true"),
     "kiro-launch-preview-enabled": (v) => setLaunchThemePreview(v === true || v === "true"),
     "kiro-low-battery-threshold": setLowBatteryThreshold,
-    "kiro-scale": setScale,
+    "kiro-scale": (v) => {
+      const n = Number(v);
+      if (Number.isFinite(n) && n > 0) setScale(n);
+    },
     "kiro-temp-unit": (v) => setTempUnitFahrenheit(v === "fahrenheit"),
     "kiro-auto-update": setAutoUpdate,
     "kiro-update-channel": (v) => setPrereleaseChannel(v === "prerelease"),

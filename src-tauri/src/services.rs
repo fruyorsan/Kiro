@@ -910,7 +910,8 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
                                 break;
                             }
 
-                            if !data_ptr.is_null() && num_frames > 0 && bytes_per_sample > 0 && channels > 0 {
+                            let is_silent = (flags & windows::Win32::Media::Audio::AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0;
+                            if !is_silent && !data_ptr.is_null() && num_frames > 0 && bytes_per_sample > 0 && channels > 0 {
                                 let stride = channels * bytes_per_sample;
                                 for frame in 0..num_frames as usize {
                                     let frame_offset = frame * stride;
@@ -984,8 +985,9 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
                                         buffer_pos = 0;
                                     }
                                 }
-                                let _ = capture_client.ReleaseBuffer(num_frames);
                             }
+                            // Every successful GetBuffer must be paired with ReleaseBuffer.
+                            let _ = capture_client.ReleaseBuffer(num_frames);
                         }
                         
                         if device_invalidated {
@@ -1700,8 +1702,13 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 // A single odd tick (video controls, our own window taking focus,
                 // a fullscreen transition mid-flight) must not make the notch and
                 // dock pop in and out. Treat fullscreen as sticky for a moment.
+                let raw_is_fs = current_is_fs;
+                let mut perf_fullscreen = raw_is_fs
+                    && !is_video_window(hwnd)
+                    && crate::fps_boost::perf_boostable(hwnd);
                 {
                     static LAST_FS_TRUE: Mutex<Option<Instant>> = Mutex::new(None);
+                    static LAST_PERF_FS_TRUE: Mutex<Option<Instant>> = Mutex::new(None);
                     if current_is_fs {
                         if let Ok(mut last) = LAST_FS_TRUE.lock() {
                             *last = Some(Instant::now());
@@ -1711,15 +1718,26 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                             current_is_fs = true;
                         }
                     }
+                    // Keep game/perf stickiness separate so Alt-Tabbing out of
+                    // fullscreen video never trips game_compat on a desktop app.
+                    if perf_fullscreen {
+                        if let Ok(mut last) = LAST_PERF_FS_TRUE.lock() {
+                            *last = Some(Instant::now());
+                        }
+                    } else if let Ok(last) = LAST_PERF_FS_TRUE.lock() {
+                        if last.is_some_and(|t| t.elapsed() < Duration::from_millis(300))
+                            && !is_video_window(hwnd)
+                            && crate::fps_boost::perf_boostable(hwnd)
+                        {
+                            perf_fullscreen = true;
+                        }
+                    }
                 }
                 CURRENT_FOREGROUND_FULLSCREEN.store(current_is_fs, Ordering::Relaxed);
                 // Video playback is not a game: keep the automatic performance
                 // mode (priority drop, renderer trims, blur off) out of it.
                 // Same for shell surfaces and other non-game executables, which
                 // go fullscreen all the time (notification view, lock screen).
-                let perf_fullscreen = current_is_fs
-                    && !is_video_window(hwnd)
-                    && crate::fps_boost::perf_boostable(hwnd);
                 crate::state::CURRENT_FOREGROUND_GAME_FULLSCREEN.store(perf_fullscreen, Ordering::Relaxed);
                 // Anti-cheat compatibility: while a fullscreen game owns the
                 // screen, strip our global input hooks, synthetic input and
@@ -1791,15 +1809,16 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                             last_secondary_dock_shell_surface.insert(label.clone(), (shell_here, now));
                         }
                     }
+                    let win_scale = win.scale_factor().unwrap_or(cached_scale);
                     let overlap = match fg_info {
                         Some((screen, rect, covers)) if screen.left == mx && screen.top == my => {
                             if covers {
                                 true
                             } else if is_dock {
                                 crate::state::dock_rects().lock().ok().and_then(|m| m.get(&label).copied()).is_some_and(|dr| {
-                                    let d_left = mx + (dr.x as f64 * cached_scale) as i32;
-                                    let d_right = d_left + (dr.width as f64 * cached_scale) as i32;
-                                    let trigger_y = screen.bottom - (56.0 * cached_scale) as i32;
+                                    let d_left = mx + (dr.x as f64 * win_scale) as i32;
+                                    let d_right = d_left + (dr.width as f64 * win_scale) as i32;
+                                    let trigger_y = screen.bottom - (56.0 * win_scale) as i32;
                                     rect.left < d_right - 4 && rect.right > d_left + 4 && rect.bottom > trigger_y + 4
                                 })
                             } else {
@@ -1809,9 +1828,9 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                                     .and_then(|m| m.get(&label).map(|(p, _)| p.x))
                                     .unwrap_or(mx);
                                 crate::state::notch_rects().lock().ok().and_then(|m| m.get(&label).copied()).is_some_and(|nr| {
-                                    let n_left = win_left + (nr.x as f64 * cached_scale) as i32;
-                                    let n_right = n_left + (nr.width as f64 * cached_scale) as i32;
-                                    let trigger_y = screen.top + (36.0 * cached_scale) as i32;
+                                    let n_left = win_left + (nr.x as f64 * win_scale) as i32;
+                                    let n_right = n_left + (nr.width as f64 * win_scale) as i32;
+                                    let trigger_y = screen.top + (36.0 * win_scale) as i32;
                                     rect.left < n_right - 4 && rect.right > n_left + 4 && rect.top < trigger_y - 4
                                 })
                             }
@@ -2040,108 +2059,102 @@ pub fn setup_brightness_worker() {
         use windows::Win32::System::Wmi::{IWbemLocator, IWbemClassObject, WbemLocator, WBEM_GENERIC_FLAG_TYPE};
         use windows::Win32::System::Variant::{VARIANT, VariantClear, VARENUM};
 
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let com_ok = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+        let wmi_connected = {
+            let locator: Option<IWbemLocator> = CoCreateInstance(&WbemLocator, None, CLSCTX_ALL).ok();
+            let services = locator.and_then(|loc| {
+                let ns = windows::core::BSTR::from("root\\WMI");
+                let empty_bstr = windows::core::BSTR::new();
+                loc.ConnectServer(&ns, &empty_bstr, &empty_bstr, &empty_bstr, 0, &empty_bstr, None).ok()
+            });
+            if let Some(services) = services {
+                // Without impersonation on the proxy WMI answers ACCESS_DENIED and every write was silently dropped.
+                // 10 = RPC_C_AUTHN_WINNT, 0 = RPC_C_AUTHZ_NONE.
+                let _ = CoSetProxyBlanket(
+                    &services, 10, 0, windows::core::PCWSTR::null(),
+                    RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, None, EOAC_NONE,
+                );
 
-        let locator: IWbemLocator = match CoCreateInstance(&WbemLocator, None, CLSCTX_ALL) {
-            Ok(l) => l,
-            Err(_) => {
-                CoUninitialize();
-                external_brightness_only(rx);
-                return;
-            }
-        };
-        let ns = windows::core::BSTR::from("root\\WMI");
-        let empty_bstr = windows::core::BSTR::new();
-        let services = match locator.ConnectServer(&ns, &empty_bstr, &empty_bstr, &empty_bstr, 0, &empty_bstr, None) {
-            Ok(s) => s,
-            Err(_) => {
-                CoUninitialize();
-                external_brightness_only(rx);
-                return;
-            }
-        };
+                // GetMethod only works on the class definition, not an instance. Resolve the input signature once.
+                let set_brightness_params = {
+                    let mut class_def: Option<IWbemClassObject> = None;
+                    let mut in_cls: Option<IWbemClassObject> = None;
+                    if services
+                        .GetObject(&windows::core::BSTR::from("WmiMonitorBrightnessMethods"), WBEM_GENERIC_FLAG_TYPE(0), None, Some(&mut class_def), None)
+                        .is_ok()
+                    {
+                        if let Some(ref class_def) = class_def {
+                            let _ = class_def.GetMethod(windows::core::w!("WmiSetBrightness"), 0i32, &mut in_cls, std::ptr::null_mut());
+                        }
+                    }
+                    in_cls
+                };
 
-        // Without impersonation on the proxy WMI answers ACCESS_DENIED and every write was silently dropped.
-        // 10 = RPC_C_AUTHN_WINNT, 0 = RPC_C_AUTHZ_NONE.
-        let _ = CoSetProxyBlanket(
-            &services, 10, 0, windows::core::PCWSTR::null(),
-            RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, None, EOAC_NONE,
-        );
+                while let Ok(mut brightness) = rx.recv() {
+                    // A drag queues a value per event and each write is slow, only the latest matters.
+                    while let Ok(newer) = rx.try_recv() {
+                        brightness = newer;
+                    }
+                    let brightness = brightness.min(100);
+                    // 1. Laptop internal panel via WMI WmiMonitorBrightnessMethods
+                    let wql = windows::core::BSTR::from("WQL");
+                    let q = windows::core::BSTR::from("SELECT * FROM WmiMonitorBrightnessMethods");
+                    if let Ok(enum_obj) = services.ExecQuery(&wql, &q, WBEM_GENERIC_FLAG_TYPE(0), None) {
+                        let mut row = [None::<IWbemClassObject>; 1];
+                        let mut returned = 0u32;
+                        while enum_obj.Next(-1i32, &mut row, &mut returned).is_ok() && returned > 0 {
+                            if let Some(obj) = row[0].take() {
+                                let mut var = VARIANT::default();
+                                if obj.Get(windows::core::w!("__RELPATH"), 0i32, &mut var, None, None).is_ok() {
+                                    let relpath_str = var.Anonymous.Anonymous.Anonymous.bstrVal.to_string();
+                                    let _ = VariantClear(&mut var);
+                                    if !relpath_str.is_empty() {
+                                        let obj_path = windows::core::BSTR::from(relpath_str.as_str());
+                                        let method_name = windows::core::BSTR::from("WmiSetBrightness");
 
-        // GetMethod only works on the class definition, not an instance. Resolve the input signature once.
-        let set_brightness_params = {
-            let mut class_def: Option<IWbemClassObject> = None;
-            let mut in_cls: Option<IWbemClassObject> = None;
-            if services
-                .GetObject(&windows::core::BSTR::from("WmiMonitorBrightnessMethods"), WBEM_GENERIC_FLAG_TYPE(0), None, Some(&mut class_def), None)
-                .is_ok()
-            {
-                if let Some(ref class_def) = class_def {
-                    let _ = class_def.GetMethod(windows::core::w!("WmiSetBrightness"), 0i32, &mut in_cls, std::ptr::null_mut());
-                }
-            }
-            in_cls
-        };
+                                        if let Some(ref in_cls) = set_brightness_params {
+                                            if let Ok(in_params) = in_cls.SpawnInstance(0i32) {
+                                                let mut b_var = VARIANT::default();
+                                                let b_anon = &mut b_var.Anonymous.Anonymous;
+                                                b_anon.vt = VARENUM(17); // VT_UI1
+                                                b_anon.Anonymous.bVal = brightness as u8;
+                                                let _ = in_params.Put(windows::core::w!("Brightness"), 0i32, &b_var, 0);
 
-        while let Ok(mut brightness) = rx.recv() {
-            // A drag queues a value per event and each write is slow, only the latest matters.
-            while let Ok(newer) = rx.try_recv() {
-                brightness = newer;
-            }
-            let brightness = brightness.min(100);
-            // 1. Laptop internal panel via WMI WmiMonitorBrightnessMethods
-            let wql = windows::core::BSTR::from("WQL");
-            let q = windows::core::BSTR::from("SELECT * FROM WmiMonitorBrightnessMethods");
-            if let Ok(enum_obj) = services.ExecQuery(&wql, &q, WBEM_GENERIC_FLAG_TYPE(0), None) {
-                let mut row = [None::<IWbemClassObject>; 1];
-                let mut returned = 0u32;
-                while enum_obj.Next(-1i32, &mut row, &mut returned).is_ok() && returned > 0 {
-                    if let Some(obj) = row[0].take() {
-                        let mut var = VARIANT::default();
-                        if obj.Get(windows::core::w!("__RELPATH"), 0i32, &mut var, None, None).is_ok() {
-                            let relpath_str = var.Anonymous.Anonymous.Anonymous.bstrVal.to_string();
-                            let _ = VariantClear(&mut var);
-                            if !relpath_str.is_empty() {
-                                let obj_path = windows::core::BSTR::from(relpath_str.as_str());
-                                let method_name = windows::core::BSTR::from("WmiSetBrightness");
+                                                let mut t_var = VARIANT::default();
+                                                let t_anon = &mut t_var.Anonymous.Anonymous;
+                                                t_anon.vt = VARENUM(3); // VT_I4
+                                                t_anon.Anonymous.lVal = 0i32;
+                                                let _ = in_params.Put(windows::core::w!("Timeout"), 0i32, &t_var, 0);
 
-                                {
-                                    if let Some(ref in_cls) = set_brightness_params {
-                                        if let Ok(in_params) = in_cls.SpawnInstance(0i32) {
-                                            let mut b_var = VARIANT::default();
-                                            let b_anon = &mut b_var.Anonymous.Anonymous;
-                                            b_anon.vt = VARENUM(17); // VT_UI1
-                                            b_anon.Anonymous.bVal = brightness as u8;
-                                            let _ = in_params.Put(windows::core::w!("Brightness"), 0i32, &b_var, 0);
-
-                                            let mut t_var = VARIANT::default();
-                                            let t_anon = &mut t_var.Anonymous.Anonymous;
-                                            t_anon.vt = VARENUM(3); // VT_I4
-                                            t_anon.Anonymous.lVal = 0i32;
-                                            let _ = in_params.Put(windows::core::w!("Timeout"), 0i32, &t_var, 0);
-
-                                            let _ = services.ExecMethod(
-                                                &obj_path, &method_name, WBEM_GENERIC_FLAG_TYPE(0), None,
-                                                Some(&in_params), None, None,
-                                            );
+                                                let _ = services.ExecMethod(
+                                                    &obj_path, &method_name, WBEM_GENERIC_FLAG_TYPE(0), None,
+                                                    Some(&in_params), None, None,
+                                                );
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
+
+                    // 2. Desktop external monitor via Physical Monitor API (DXVA2 DDC/CI)
+                    let (found, applied) = set_physical_monitors_brightness(brightness);
+                    if found > 0 && applied == 0 {
+                        crate::diagnostics::log(&format!("brightness: {found} external monitor(s) found, none accepted {brightness}"));
+                    }
                 }
+                true
+            } else {
+                false
             }
-
-            // 2. Desktop external monitor via Physical Monitor API (DXVA2 DDC/CI)
-            let (found, applied) = set_physical_monitors_brightness(brightness);
-            if found > 0 && applied == 0 {
-                crate::diagnostics::log(&format!("brightness: {found} external monitor(s) found, none accepted {brightness}"));
-            }
-
-
+        };
+        if com_ok {
+            CoUninitialize();
         }
-        CoUninitialize();
+        if !wmi_connected {
+            external_brightness_only(rx);
+        }
     });
 }
 
@@ -2795,6 +2808,9 @@ fn start_mouse_worker(app_handle: AppHandle) {
             if !MOUSE_DIRTY.swap(false, Ordering::Relaxed) {
                 continue;
             }
+            if SHUTTING_DOWN.load(Ordering::Relaxed) {
+                break;
+            }
             // Only a fullscreen game that game_boost has actually hidden the
             // dock/notch for can skip the hit test. Manual performance mode
             // leaves both visible, and skipping there froze their click-through
@@ -3158,27 +3174,28 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
             worker.unpark();
         }
     }
-    if code >= 0 && wparam.0 == WM_RBUTTONUP as usize && !SHUTTING_DOWN.load(Ordering::Relaxed) {
-        if crate::commands::PET_FOLLOW_ACTIVE.load(Ordering::Relaxed)
-            && !crate::commands::pet_ui_busy()
-        {
-            let pt = (*(lparam.0 as *const MSLLHOOKSTRUCT)).pt;
-            let now = now_ms();
-            let prev = PET_RCLICK_LAST_MS.swap(now, Ordering::Relaxed);
-            if now.saturating_sub(prev) > 220 {
-                let rx = pt.x;
-                let ry = pt.y;
-                if let Some(app) = KEYBOARD_HOOK_APP_HANDLE.get() {
-                    let ah = app.clone();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_millis(55));
-                        if crate::commands::PET_FOLLOW_ACTIVE.load(Ordering::Relaxed)
-                            && !crate::commands::pet_ui_busy()
-                        {
-                            crate::commands::open_pet_context_menu(&ah, rx, ry);
-                        }
-                    });
-                }
+    if code >= 0
+        && wparam.0 == WM_RBUTTONUP as usize
+        && !SHUTTING_DOWN.load(Ordering::Relaxed)
+        && crate::commands::PET_FOLLOW_ACTIVE.load(Ordering::Relaxed)
+        && !crate::commands::pet_ui_busy()
+    {
+        let pt = (*(lparam.0 as *const MSLLHOOKSTRUCT)).pt;
+        let now = now_ms();
+        let prev = PET_RCLICK_LAST_MS.swap(now, Ordering::Relaxed);
+        if now.saturating_sub(prev) > 220 {
+            let rx = pt.x;
+            let ry = pt.y;
+            if let Some(app) = KEYBOARD_HOOK_APP_HANDLE.get() {
+                let ah = app.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(55));
+                    if crate::commands::PET_FOLLOW_ACTIVE.load(Ordering::Relaxed)
+                        && !crate::commands::pet_ui_busy()
+                    {
+                        crate::commands::open_pet_context_menu(&ah, rx, ry);
+                    }
+                });
             }
         }
     }
@@ -4207,11 +4224,18 @@ pub fn trigger_app_scan() {
     IS_SCANNING.store(true, Ordering::Relaxed);
     
     std::thread::spawn(|| {
+        struct ScanGuard;
+        impl Drop for ScanGuard {
+            fn drop(&mut self) {
+                IS_SCANNING.store(false, Ordering::Relaxed);
+            }
+        }
+        let _scan_guard = ScanGuard;
         use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED, CoTaskMemFree};
         use windows::Win32::UI::Shell::{SHGetKnownFolderIDList, FOLDERID_AppsFolder, SHGetDesktopFolder, IShellFolder, IEnumIDList, SHGetNameFromIDList, SIGDN_NORMALDISPLAY, SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_FILESYSPATH, SIGDN_URL};
         let mut apps = Vec::new();
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let com_ok = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
             // Use a scope to ensure COM objects are dropped before CoUninitialize
             {
                 if let Ok(pidl_apps) = SHGetKnownFolderIDList(&FOLDERID_AppsFolder, 0, None) {
@@ -4281,7 +4305,9 @@ pub fn trigger_app_scan() {
                     CoTaskMemFree(Some(pidl_apps as *const _));
                 }
             } // Close COM scope
-            CoUninitialize();
+            if com_ok {
+                CoUninitialize();
+            }
         }
 
         // Scan Start Menu .lnk shortcuts (depth-limited, no .exe scanning)
@@ -4295,14 +4321,16 @@ pub fn trigger_app_scan() {
         }
 
         // Shortcut resolution uses IShellLinkW, which needs COM on this thread.
-        unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+        let com_ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
         for dir in &start_menu_dirs {
             let root = std::path::Path::new(dir);
             if root.exists() {
                 collect_shortcuts(root, &mut apps, 0);
             }
         }
-        unsafe { CoUninitialize(); }
+        if com_ok {
+            unsafe { CoUninitialize(); }
+        }
 
         // Games installed through Steam never appear in the Start Menu or
         // FOLDERID_AppsFolder, so the launcher could not find them at all.
@@ -4453,7 +4481,7 @@ fn steam_library_roots() -> Vec<std::path::PathBuf> {
 #[cfg(kiro_windows)]
 fn acf_string(text: &str, key: &str) -> Option<String> {
     let needle = format!("\"{}\"", key);
-    let pos = text.to_lowercase().find(&needle.to_lowercase())?;
+    let pos = text.to_ascii_lowercase().find(&needle.to_ascii_lowercase())?;
     let rest = &text[pos + needle.len()..];
     let start = rest.find('"')?;
     let after = &rest[start + 1..];
@@ -5060,6 +5088,13 @@ pub fn create_monitor_window(app: &AppHandle, kind: crate::types::WindowKind, la
     };
 
     tauri::async_runtime::spawn(async move {
+        struct InFlightGuard(String);
+        impl Drop for InFlightGuard {
+            fn drop(&mut self) {
+                crate::monitors::finish_monitor_spawn(&self.0);
+            }
+        }
+        let _guard = InFlightGuard(label.clone());
         let base_config = match app.config().app.windows.iter().find(|c| c.label == base_label) {
             Some(c) => c.clone(),
             None => return,
@@ -5327,6 +5362,9 @@ static TASKBAR_REHIDE_AT: AtomicI64 = AtomicI64::new(0);
 pub fn start_window_style_guard(app: AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_millis(1000));
+        if SHUTTING_DOWN.load(Ordering::Relaxed) {
+            break;
+        }
         let mut drifted = false;
         for (label, win) in app.webview_windows() {
             let is_notch = is_notch_label(&label);

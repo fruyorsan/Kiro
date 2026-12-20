@@ -78,20 +78,46 @@ export function ConnectionsView({ kind, onBack, onOpenWindowsSettings }: Props) 
     };
   }, []);
 
+  const passwordInputRef = useRef<HTMLInputElement | null>(null);
+  const aliveRef = useRef(true);
+  const seqRef = useRef(0);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      if (refreshTimeoutRef.current !== null) {
+        window.clearTimeout(refreshTimeoutRef.current);
+        refreshTimeoutRef.current = null;
+      }
+    };
+  }, []);
+
   useEffect(() => {
     if (passwordFor === null) return;
-    invoke("set_window_keyboard_focus", { enabled: true }).catch(() => {});
+    let active = true;
+    invoke("set_window_keyboard_focus", { enabled: true })
+      .catch(() => {})
+      .finally(() => {
+        if (active) passwordInputRef.current?.focus();
+      });
     return () => {
+      active = false;
       invoke("set_window_keyboard_focus", { enabled: false }).catch(() => {});
     };
   }, [passwordFor]);
 
   const refresh = useCallback(async () => {
+    const seq = ++seqRef.current;
     try {
-      if (kind === "wifi") setNetworks(await invoke<WifiNetwork[]>("wifi_scan"));
-      else if (kind === "audio") {
+      if (kind === "wifi") {
+        const res = await invoke<WifiNetwork[]>("wifi_scan");
+        if (!aliveRef.current || seq !== seqRef.current) return;
+        setNetworks(res);
+      } else if (kind === "audio") {
         if (audioTab === "mixer") {
           const fresh = await invoke<AudioAppSession[]>("get_audio_sessions");
+          if (!aliveRef.current || seq !== seqRef.current) return;
           setSessions((prev) => {
             if (!draggingAppRef.current || !prev) return fresh;
             const dragged = prev.find((p) => p.pid === draggingAppRef.current);
@@ -99,11 +125,18 @@ export function ConnectionsView({ kind, onBack, onOpenWindowsSettings }: Props) 
             return fresh.map((item) => (item.pid === dragged.pid ? dragged : item));
           });
         } else {
-          setOutputs(await invoke<OutputDevice[]>("get_audio_devices"));
+          const res = await invoke<OutputDevice[]>("get_audio_devices");
+          if (!aliveRef.current || seq !== seqRef.current) return;
+          setOutputs(res);
         }
-      } else setDevices(await invoke<BluetoothDeviceInfo[]>("bluetooth_devices"));
-      setError("");
+      } else {
+        const res = await invoke<BluetoothDeviceInfo[]>("bluetooth_devices");
+        if (!aliveRef.current || seq !== seqRef.current) return;
+        setDevices(res);
+      }
+      if (aliveRef.current && seq === seqRef.current) setError("");
     } catch (e) {
+      if (!aliveRef.current || seq !== seqRef.current) return;
       setError(String(e));
       if (kind === "wifi") setNetworks((prev) => prev ?? []);
       else if (kind === "audio") {
@@ -135,11 +168,15 @@ export function ConnectionsView({ kind, onBack, onOpenWindowsSettings }: Props) 
     } catch (e) {
       setError(String(e));
     } finally {
-      setBusy("");
-      if (refreshTimeoutRef.current !== null) {
-        window.clearTimeout(refreshTimeoutRef.current);
+      if (aliveRef.current) {
+        setBusy("");
+        if (refreshTimeoutRef.current !== null) {
+          window.clearTimeout(refreshTimeoutRef.current);
+        }
+        refreshTimeoutRef.current = window.setTimeout(() => {
+          if (aliveRef.current) void refresh();
+        }, 1200);
       }
-      refreshTimeoutRef.current = window.setTimeout(() => void refresh(), 1200);
     }
   };
 
@@ -311,8 +348,8 @@ export function ConnectionsView({ kind, onBack, onOpenWindowsSettings }: Props) 
             {passwordFor === n.ssid && (
               <form className="cv-password" onSubmit={submitPassword}>
                 <input
+                  ref={passwordInputRef}
                   type="password"
-                  autoFocus
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder={t("connections.password")}

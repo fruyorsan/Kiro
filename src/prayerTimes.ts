@@ -46,7 +46,7 @@ function sunPosition(jd: number): { decl: number; eqt: number } {
 /** Times (as local `Date`s) for the calendar day of `day` at the given coordinates. */
 export function computePrayerTimes(day: Date, lat: number, lon: number): Record<PrayerKey, Date> {
   const jd = julian(day.getFullYear(), day.getMonth() + 1, day.getDate()) - lon / (15 * 24);
-  const tz = -day.getTimezoneOffset() / 60;
+  const utcMidnight = Date.UTC(day.getFullYear(), day.getMonth(), day.getDate());
 
   const noon = (t: number) => fix(12 - sunPosition(jd + t).eqt, 24);
   const angleTime = (angle: number, t: number, ccw: boolean) => {
@@ -73,10 +73,9 @@ export function computePrayerTimes(day: Date, lat: number, lon: number): Record<
 
   const out = {} as Record<PrayerKey, Date>;
   for (const k of PRAYER_KEYS) {
-    const local = hours[k] + tz - lon / 15;
-    const d = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 0, 0, 0, 0);
-    d.setTime(d.getTime() + Math.round(fix(local, 24) * 3600) * 1000);
-    out[k] = d;
+    // Compute directly from UTC midnight to avoid DST ±1h shifts and
+    // post-midnight Isha wrapping back to the morning of the same day.
+    out[k] = new Date(utcMidnight + Math.round((hours[k] - lon / 15) * 3600) * 1000);
   }
   return out;
 }

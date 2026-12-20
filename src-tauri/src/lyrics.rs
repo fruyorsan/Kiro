@@ -48,7 +48,7 @@ fn parse_timestamp(tag: &str) -> Option<u64> {
         0 => 0,
         1 => frac_trimmed.parse::<u64>().ok()? * 100,
         2 => frac_trimmed.parse::<u64>().ok()? * 10,
-        _ => frac_trimmed[..3].parse::<u64>().ok()?,
+        _ => frac_trimmed.get(..3)?.parse::<u64>().ok()?,
     };
     Some(mins.saturating_mul(60_000) + secs.saturating_mul(1_000) + ms)
 }
@@ -225,5 +225,12 @@ mod tests {
         assert_eq!(lines[2].text, "Chorus line");
         assert_eq!(lines[3].time_ms, 65250);
         assert_eq!(lines[3].text, "Chorus line");
+    }
+
+    #[test]
+    fn refuses_malformed_utf8_timestamps() {
+        assert_eq!(parse_timestamp("00:12.1ğ"), None);
+        assert_eq!(parse_timestamp("00:12.şş"), None);
+        assert_eq!(parse_timestamp("01:02.345"), Some(62_345));
     }
 }

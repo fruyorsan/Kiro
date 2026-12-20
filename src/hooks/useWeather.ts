@@ -156,18 +156,25 @@ export async function resolveLocation(): Promise<ResolvedLocation | null> {
       any
     >;
     const savedLat =
-      settings["kiro-weather-lat"] || localStorage.getItem("kiro-weather-lat");
+      settings["kiro-weather-lat"] ?? localStorage.getItem("kiro-weather-lat");
     const savedLon =
-      settings["kiro-weather-lon"] || localStorage.getItem("kiro-weather-lon");
+      settings["kiro-weather-lon"] ?? localStorage.getItem("kiro-weather-lon");
     const savedCity =
-      settings["kiro-weather-city"] || localStorage.getItem("kiro-weather-city");
+      settings["kiro-weather-city"] ?? localStorage.getItem("kiro-weather-city");
 
-    if (savedLat && savedLon) {
-      return {
-        lat: parseFloat(savedLat),
-        lon: parseFloat(savedLon),
-        city: savedCity || undefined,
-      };
+    if (
+      savedLat !== undefined && savedLat !== null && savedLat !== "" &&
+      savedLon !== undefined && savedLon !== null && savedLon !== ""
+    ) {
+      const lat = parseFloat(String(savedLat));
+      const lon = parseFloat(String(savedLon));
+      if (Number.isFinite(lat) && Number.isFinite(lon)) {
+        return {
+          lat,
+          lon,
+          city: savedCity ? String(savedCity) : undefined,
+        };
+      }
     }
   } catch {
     // continue to IP geolocation
@@ -221,7 +228,9 @@ async function persistWeather(
 export function useWeather(enabled: boolean) {
   const [temperature, setTemperature] = useState<number | null>(() => {
     const cached = localStorage.getItem("kiro-weather-cached-temp");
-    return cached !== null ? Number(cached) : null;
+    if (cached === null || cached.trim() === "") return null;
+    const n = Number(cached);
+    return Number.isFinite(n) ? n : null;
   });
   const [weatherCondition, setWeatherCondition] = useState<string>(
     () => localStorage.getItem("kiro-weather-cached-condition") || "",
@@ -242,19 +251,26 @@ export function useWeather(enabled: boolean) {
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
 
+  const fetchSeqRef = useRef(0);
+  const lastFetchedUnitRef = useRef<string | null>(null);
+
   // Core fetch + refresh logic
   const doFetch = useCallback(
     async (showStaleOnError = true, coords?: { lat: number; lon: number }, city?: string) => {
       if (!enabledRef.current) return;
+      const seq = ++fetchSeqRef.current;
 
       try {
         const location = coords ? { ...coords, city: city } : await resolveLocation();
-        if (!location) return;
+        if (!location || seq !== fetchSeqRef.current) return;
+        const unitAtStart = tempUnitRef.current;
         const result = await fetchWeatherForCoords(
           location.lat,
           location.lon,
-          tempUnitRef.current,
+          unitAtStart,
         );
+        if (seq !== fetchSeqRef.current) return;
+        lastFetchedUnitRef.current = unitAtStart;
 
         setTemperature(result.temperature);
         setWeatherCondition(result.weatherCondition);
@@ -286,8 +302,9 @@ export function useWeather(enabled: boolean) {
         const cachedTemp =
           settings["kiro-weather-cached-temp"] ??
           localStorage.getItem("kiro-weather-cached-temp");
-        if (cachedTemp !== undefined && cachedTemp !== null) {
-          setTemperature(Number(cachedTemp));
+        if (cachedTemp !== undefined && cachedTemp !== null && String(cachedTemp).trim() !== "") {
+          const n = Number(cachedTemp);
+          if (Number.isFinite(n)) setTemperature(n);
         }
         const cachedCond =
           settings["kiro-weather-cached-condition"] ??
@@ -394,9 +411,10 @@ export function useWeather(enabled: boolean) {
     return () => clearInterval(interval);
   }, [enabled, doFetch]);
 
-  // Re-fetch when temperature unit changes (without resetting interval)
+  // Re-fetch when temperature unit changes (without duplicating the mount fetch)
   useEffect(() => {
     if (!enabled) return;
+    if (lastFetchedUnitRef.current === null || lastFetchedUnitRef.current === tempUnit) return;
     doFetch(true);
   }, [tempUnit, enabled, doFetch]);
 

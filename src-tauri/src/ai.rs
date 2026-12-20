@@ -1387,6 +1387,7 @@ fn ask_cli(prompt: &str) -> Result<String, String> {
             Ok(None) => {
                 if started.elapsed() > CLI_TIMEOUT {
                     let _ = child.kill();
+                    let _ = child.wait();
                     return Err("Claude zamanında yanıt vermedi".into());
                 }
                 std::thread::sleep(Duration::from_millis(80));
@@ -1708,7 +1709,7 @@ async fn ask_one(
                         // retried; a bad key or a quota error cannot.
                         let retryable = is_retired_model_error(&error)
                             || is_empty_answer_error(&error)
-                            || error.to_ascii_lowercase().contains("high demand")
+                            || is_overloaded_error(&error)
                             || error.to_ascii_lowercase().contains("bağlantı hatası");
                         if !retryable {
                             return Err(error);
@@ -1762,13 +1763,22 @@ fn next_gemini_model(error: &str, current: &str) -> Option<String> {
             return Some(id);
         }
     }
-    if lower.contains("high demand") && current != Provider::Gemini.default_model() {
+    if is_overloaded_error(error) && current != Provider::Gemini.default_model() {
         return Some(Provider::Gemini.default_model().to_string());
     }
     if is_retired_model_error(error) && current != Provider::Gemini.default_model() {
         return Some(Provider::Gemini.default_model().to_string());
     }
     None
+}
+
+fn is_overloaded_error(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    lower.contains("high demand")
+        || lower.contains("overloaded")
+        || lower.contains("temporarily unavailable")
+        || lower.contains("service unavailable")
+        || lower.contains("sunucu şu an yoğun")
 }
 fn is_retired_model_error(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
@@ -1947,6 +1957,11 @@ mod tests {
         );
         assert!(message.contains("sunucu şu an yoğun"), "{message}");
         assert!(!message.contains("high demand"), "{message}");
+        assert!(is_overloaded_error(&message), "localized 503 must remain retryable: {message}");
+        assert_eq!(
+            next_gemini_model(&message, "gemini-2.5-flash"),
+            Some(Provider::Gemini.default_model().to_string())
+        );
         // A retired id keeps the model hint, not the busy one.
         let message = friendly_error(
             "Gemini",

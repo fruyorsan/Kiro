@@ -1,6 +1,7 @@
 import { Fragment, StrictMode, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { Check, ChevronLeft, ChevronRight, RefreshCw, Settings as SettingsIcon } from "lucide-react";
 import { WindowControls } from "./components/WindowControls";
 import { initTheme } from "./theme";
@@ -76,9 +77,29 @@ function CalendarWindow() {
   const [hidden, setHidden] = useState<Set<string>>(readHidden);
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
-  const hour12 = localStorage.getItem("kiro-time-format-24h") === "false";
+  const [hour12, setHour12] = useState(() => localStorage.getItem("kiro-time-format-24h") === "false");
 
   useEffect(() => initTheme(), []);
+
+  useEffect(() => {
+    let alive = true;
+    invoke<Record<string, unknown>>("load_settings")
+      .then((s) => {
+        if (!alive) return;
+        const v = s["kiro-time-format-24h"];
+        if (v !== undefined) setHour12(v === false || v === "false");
+      })
+      .catch(() => {});
+    const unlisten = listen<{ key: string; value: unknown }>("settings-changed", (e) => {
+      if (e.payload.key === "kiro-time-format-24h") {
+        setHour12(e.payload.value === false || e.payload.value === "false");
+      }
+    });
+    return () => {
+      alive = false;
+      unlisten.then((f) => f());
+    };
+  }, []);
 
   useEffect(() => {
     const preventContext = (e: MouseEvent) => e.preventDefault();
@@ -465,7 +486,11 @@ function WeekView({ anchor, today, events, time, onOpen }: { anchor: Date; today
 function DayView({ day, events, time }: { day: Date; events: CalEvent[]; time: (ms: number) => string }) {
   const t = useT();
   const list = eventsOn(events, day);
-  const [nowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
   if (list.length === 0) return <div className="cw-empty-day">{t("calendar.nothingPlanned")}</div>;
   return (
     <div className="cw-list">

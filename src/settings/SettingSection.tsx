@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 
 type Props = {
@@ -20,6 +20,17 @@ export function SettingSection({ id, title, defaultOpen = false, children }: Pro
     }
   });
 
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      if ((e as CustomEvent<string>).detail === id) {
+        setOpen(true);
+        try { localStorage.setItem(KEY + id, "1"); } catch { /* storage unavailable */ }
+      }
+    };
+    window.addEventListener("kiro-open-section", onOpen);
+    return () => window.removeEventListener("kiro-open-section", onOpen);
+  }, [id]);
+
   const toggle = () => {
     setOpen((prev) => {
       try { localStorage.setItem(KEY + id, prev ? "0" : "1"); } catch { /* storage unavailable */ }
@@ -28,7 +39,7 @@ export function SettingSection({ id, title, defaultOpen = false, children }: Pro
   };
 
   return (
-    <div className={`setting-section${open ? "" : " collapsed"}`}>
+    <div id={id} className={`setting-section${open ? "" : " collapsed"}`}>
       <button className="setting-group-label setting-section-header" onClick={toggle} aria-expanded={open}>
         <span>{title}</span>
         <ChevronDown size={14} strokeWidth={1.75} className="setting-section-chevron" />

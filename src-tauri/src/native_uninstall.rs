@@ -166,6 +166,7 @@ fn is_dedicated_install_dir(dir: &Path) -> bool {
 
 fn remove_dir_command(install_dir: &Path, run_once: &str) -> String {
     let dir = install_dir.to_string_lossy().replace('\'', "''");
+    let raw_dir = install_dir.to_string_lossy().replace('\'', "''");
     format!(
         "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
          for ($i = 0; $i -lt 40 -and (Test-Path -LiteralPath '{dir}'); $i++) {{ \
@@ -173,8 +174,8 @@ fn remove_dir_command(install_dir: &Path, run_once: &str) -> String {
            if (Test-Path -LiteralPath '{dir}') {{ Start-Sleep -Milliseconds 500 }} \
          }}; \
          if (Test-Path -LiteralPath '{dir}') {{ \
-           Add-Content (Join-Path $env:TEMP 'kiro-uninstall.log') (\"Could not remove {dir}: \" + ($failed | Out-String)); \
-           New-ItemProperty -Path '{run_once}' -Name 'KiroCleanup' -Value 'cmd /c rd /s /q \"{dir}\"' -Force -ErrorAction SilentlyContinue | Out-Null \
+           Add-Content (Join-Path $env:TEMP 'kiro-uninstall.log') ('Could not remove {dir}: ' + ($failed | Out-String)); \
+           New-ItemProperty -Path '{run_once}' -Name 'KiroCleanup' -Value ('powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command \"Remove-Item -LiteralPath ''{raw_dir}'' -Recurse -Force -ErrorAction SilentlyContinue\"') -Force -ErrorAction SilentlyContinue | Out-Null \
          }}",
         pid = std::process::id(),
     )
@@ -187,7 +188,7 @@ fn remove_app_files_command(install_dir: &Path, run_once: &str) -> String {
         .map(|f| install_dir.join(f).to_string_lossy().replace('\'', "''"))
         .collect();
     let files = paths.iter().map(|p| format!("'{p}'")).collect::<Vec<_>>().join(", ");
-    let del_args = paths.iter().map(|p| format!("\"{p}\"")).collect::<Vec<_>>().join(" ");
+    let ps_files = paths.iter().map(|p| format!("''{p}''")).collect::<Vec<_>>().join(",");
     format!(
         "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
          $files = @({files}); \
@@ -197,8 +198,8 @@ fn remove_app_files_command(install_dir: &Path, run_once: &str) -> String {
            if ((& $left).Count) {{ Start-Sleep -Milliseconds 500 }} \
          }}; \
          if ((& $left).Count) {{ \
-           Add-Content (Join-Path $env:TEMP 'kiro-uninstall.log') (\"Could not remove Kiro files from {dir}: \" + ($failed | Out-String)); \
-           New-ItemProperty -Path '{run_once}' -Name 'KiroCleanup' -Value 'cmd /c del /f /q {del_args}' -Force -ErrorAction SilentlyContinue | Out-Null \
+           Add-Content (Join-Path $env:TEMP 'kiro-uninstall.log') ('Could not remove Kiro files from {dir}: ' + ($failed | Out-String)); \
+           New-ItemProperty -Path '{run_once}' -Name 'KiroCleanup' -Value ('powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command \"Remove-Item -LiteralPath @({ps_files}) -Force -ErrorAction SilentlyContinue\"') -Force -ErrorAction SilentlyContinue | Out-Null \
          }}",
         pid = std::process::id(),
     )

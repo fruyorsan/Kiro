@@ -139,7 +139,10 @@ export function evaluateMath(raw: string): string | null {
 function normalizeTr(s: string): string {
   return s
     .trim()
+    .replace(/İ/g, "i")
+    .replace(/I/g, "ı")
     .toLowerCase()
+    .replace(/\u0307/g, "")
     .replace(/ı/g, "i")
     .replace(/ğ/g, "g")
     .replace(/ü/g, "u")
@@ -294,12 +297,12 @@ export async function executeLocalCommand(
     }
 
     case "wifi": {
-      await invoke("set_wifi_state", { enable: action.enabled });
+      await invoke("set_wifi_state", { enabled: action.enabled });
       return `Wi-Fi **${action.enabled ? "enabled" : "disabled"}**`;
     }
 
     case "bluetooth": {
-      await invoke("set_bluetooth_state", { enable: action.enabled });
+      await invoke("set_bluetooth_state", { enabled: action.enabled });
       return `Bluetooth **${action.enabled ? "enabled" : "disabled"}**`;
     }
 
@@ -332,7 +335,7 @@ export async function executeLocalCommand(
       if (!contains) {
         return `Could not find app matching **"${action.query}"**`;
       }
-      await invoke("open_app", { path: contains.path, args: contains.args ?? null });
+      await invoke("open_app", { appName: contains.path, args: contains.args ?? null });
       return `Launched **${contains.name}**`;
     }
   }

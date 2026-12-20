@@ -55,11 +55,12 @@ export function hexToHsl(hex: string): HSL {
     h /= 6;
   }
 
-  return { h: Math.round(h * 360), s: Math.round(s * 100), l: Math.round(l * 100) };
+  return { h: Math.round(h * 360) % 360, s: Math.round(s * 100), l: Math.round(l * 100) };
 }
 
 // Convert HSL back to Hex color string
 export function hslToHex(h: number, s: number, l: number): string {
+  h = ((h % 360) + 360) % 360;
   s /= 100;
   l /= 100;
   const c = (1 - Math.abs(2 * l - 1)) * s;
@@ -213,6 +214,8 @@ async function applyAccent(
   root.style.setProperty("--kiro-on-highlight", contrastText(color));
 }
 
+let themeGeneration = 0;
+
 export async function applyTheme(
   mode: string,
   customColor: string,
@@ -220,6 +223,7 @@ export async function applyTheme(
   saturation?: number,
   brightness?: number
 ) {
+  const gen = ++themeGeneration;
   const root = document.documentElement;
   mode = resolveMode(mode);
 
@@ -302,6 +306,7 @@ export async function applyTheme(
   } else if (mode === 'adaptive') {
     try {
       const accentHex = await invoke<string>('get_system_accent_color');
+      if (gen !== themeGeneration) return;
       const hsl = hexToHsl(accentHex);
       hsl.s = saturation * 100;
       hsl.l = brightness * 100;
@@ -378,20 +383,31 @@ export function initTheme(options: { backdrop?: boolean } = {}) {
   applyTheme(syncMode, syncColor, syncOpacity, syncSaturation, syncBrightness);
 
   // Sync settings.json in background to avoid flickers
+  const preHydrated = new Map<string, string | null>();
+  const styleKeys = ['kiro-theme-accent', 'kiro-theme-accent-color', 'kiro-theme-style', 'kiro-glass-wallpaper', 'kiro-legacy-mode'];
+  for (const key of styleKeys) {
+    preHydrated.set(key, localStorage.getItem(key));
+  }
   invoke<Record<string, any>>('load_settings').then((settings) => {
     hydrateStorageFromSettings(settings);
     const ramUltra = settings['kiro-ram-ultra'];
     applyGpuOffMode(ramUltra === true || ramUltra === 'true');
     const mode = settings['kiro-theme-mode'] ? String(settings['kiro-theme-mode']) : syncMode;
     const color = settings['kiro-theme-color'] ? String(settings['kiro-theme-color']) : syncColor;
-    const opacityVal = settings['kiro-theme-opacity'] ? parseFloat(String(settings['kiro-theme-opacity'])) : syncOpacity;
-    const saturationVal = settings['kiro-theme-saturation'] ? parseFloat(String(settings['kiro-theme-saturation'])) : syncSaturation;
-    const brightnessVal = settings['kiro-theme-brightness'] ? parseFloat(String(settings['kiro-theme-brightness'])) : syncBrightness;
+    const readSettingNum = (key: string, fallback: number) => {
+      const raw = settings[key];
+      if (raw === undefined || raw === null || raw === '') return fallback;
+      const n = parseFloat(String(raw));
+      return Number.isFinite(n) ? n : fallback;
+    };
+    const opacityVal = readSettingNum('kiro-theme-opacity', syncOpacity);
+    const saturationVal = readSettingNum('kiro-theme-saturation', syncSaturation);
+    const brightnessVal = readSettingNum('kiro-theme-brightness', syncBrightness);
 
     let styleOrAccentChanged = false;
-    for (const key of ['kiro-theme-accent', 'kiro-theme-accent-color', 'kiro-theme-style', 'kiro-glass-wallpaper', 'kiro-legacy-mode']) {
+    for (const key of styleKeys) {
       const val = settings[key];
-      if (val !== undefined && val !== null && String(val) !== localStorage.getItem(key)) {
+      if (val !== undefined && val !== null && String(val) !== preHydrated.get(key)) {
         localStorage.setItem(key, String(val));
         styleOrAccentChanged = true;
       }

@@ -194,9 +194,9 @@ function renderTentacleArms(
         const outAng = (Math.atan2(p.ny, p.nx) * 180) / Math.PI + 180;
         suckerSvgs.push(
           `<g transform="translate(${fmt(sx)},${fmt(sy)}) rotate(${fmt(outAng)}) scale(${fmt(sScale)})">` +
-            `<ellipse cx="0" cy="0" rx="${bp.suckerRx}" ry="${bp.suckerRy}" fill="${bp.suckerFill}" stroke="${bp.suckerStroke}" stroke-width="0.45"/>` +
-            `<ellipse cx="0" cy="0.12" rx="${(bp.suckerRx * 0.405).toFixed(2)}" ry="${(bp.suckerRy * 0.386).toFixed(2)}" fill="${bp.suckerInnerFill}"/>` +
-            `<ellipse cx="-0.55" cy="-0.4" rx="${(bp.suckerRx * 0.18).toFixed(2)}" ry="${(bp.suckerRy * 0.14).toFixed(2)}" fill="${bp.suckerHiFill}"/>` +
+            `<ellipse cx="0" cy="0" rx="${safeValue(bp.suckerRx)}" ry="${safeValue(bp.suckerRy)}" fill="${safeValue(bp.suckerFill)}" stroke="${safeValue(bp.suckerStroke)}" stroke-width="0.45"/>` +
+            `<ellipse cx="0" cy="0.12" rx="${(bp.suckerRx * 0.405).toFixed(2)}" ry="${(bp.suckerRy * 0.386).toFixed(2)}" fill="${safeValue(bp.suckerInnerFill)}"/>` +
+            `<ellipse cx="-0.55" cy="-0.4" rx="${(bp.suckerRx * 0.18).toFixed(2)}" ry="${(bp.suckerRy * 0.14).toFixed(2)}" fill="${safeValue(bp.suckerHiFill)}"/>` +
             `</g>`
         );
       }
@@ -214,17 +214,17 @@ function renderTentacleArms(
 
     armSvgs.push(
       `<g>` +
-        `<path d="${bodyD}" fill="${bp.bodyShadow}" transform="translate(0,2)"/>` +
-        `<path d="${bodyD}" fill="url(#tentGrad${uid})" stroke="${bp.bodyStroke}" stroke-width="0.6"/>` +
-        `<path d="${ridgeD}" fill="none" stroke="${bp.ridgeStroke}" stroke-width="1.35" stroke-linecap="round"/>` +
-        `<path d="${spiralD}" fill="none" stroke="${bp.spiralStroke}" stroke-width="1.9" stroke-linecap="round"/>` +
-        `<path d="${spiralD}" fill="none" stroke="${bp.spiralHiStroke}" stroke-width="0.65" stroke-linecap="round"/>` +
+        `<path d="${bodyD}" fill="${safeValue(bp.bodyShadow)}" transform="translate(0,2)"/>` +
+        `<path d="${bodyD}" fill="url(#tentGrad${uid})" stroke="${safeValue(bp.bodyStroke)}" stroke-width="0.6"/>` +
+        `<path d="${ridgeD}" fill="none" stroke="${safeValue(bp.ridgeStroke)}" stroke-width="1.35" stroke-linecap="round"/>` +
+        `<path d="${spiralD}" fill="none" stroke="${safeValue(bp.spiralStroke)}" stroke-width="1.9" stroke-linecap="round"/>` +
+        `<path d="${spiralD}" fill="none" stroke="${safeValue(bp.spiralHiStroke)}" stroke-width="0.65" stroke-linecap="round"/>` +
         `</g>`
     );
   }
 
   const stops = bp.gradientStops
-    .map((s) => `<stop offset="${s.offset}" stop-color="${s.color}"/>`)
+    .map((s) => `<stop offset="${safeValue(s.offset)}" stop-color="${safeValue(s.color)}"/>`)
     .join("");
   const tentDefs =
     `<defs><linearGradient id="tentGrad${uid}" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="${fmt(H)}">` +
@@ -316,13 +316,13 @@ function renderVineGarland(
     const dB = pathOf(bPts, g, g.to === bPts.length - 1 ? stemClose : "");
     const dC = third ? pathOf(cPts, g, g.to === cPts.length - 1 ? stemClose : "") : "";
     const layers =
-      `<path d="${dA}" fill="none" stroke="${bp.stem.shadow}" stroke-width="${bp.stem.widthShadow}" stroke-linejoin="round"/>` +
-      `<path d="${dA}" fill="none" stroke="${bp.stem.primary}" stroke-width="${bp.stem.widthPrimary}" stroke-linejoin="round"/>` +
-      `<path d="${dB}" fill="none" stroke="${bp.stem.secondary}" stroke-width="${bp.stem.widthSecondary}" stroke-linejoin="round" opacity="0.95"/>` +
-      `<path d="${dB}" fill="none" stroke="${bp.stem.highlight}" stroke-width="${bp.stem.widthHighlight}" stroke-linejoin="round" opacity="${bp.stem.highlightOpacity ?? 0.68}"/>` +
+      `<path d="${dA}" fill="none" stroke="${safeValue(bp.stem.shadow)}" stroke-width="${safeValue(bp.stem.widthShadow)}" stroke-linejoin="round"/>` +
+      `<path d="${dA}" fill="none" stroke="${safeValue(bp.stem.primary)}" stroke-width="${safeValue(bp.stem.widthPrimary)}" stroke-linejoin="round"/>` +
+      `<path d="${dB}" fill="none" stroke="${safeValue(bp.stem.secondary)}" stroke-width="${safeValue(bp.stem.widthSecondary)}" stroke-linejoin="round" opacity="0.95"/>` +
+      `<path d="${dB}" fill="none" stroke="${safeValue(bp.stem.highlight)}" stroke-width="${safeValue(bp.stem.widthHighlight)}" stroke-linejoin="round" opacity="${safeValue(bp.stem.highlightOpacity ?? 0.68)}"/>` +
       (third
-        ? `<path d="${dC}" fill="none" stroke="${third.stroke}" stroke-width="${third.width}" stroke-linejoin="round" opacity="${third.opacity}"/>` +
-          `<path d="${dC}" fill="none" stroke="${third.hiStroke}" stroke-width="${third.hiWidth}" stroke-linejoin="round" opacity="${third.hiOpacity}"/>`
+        ? `<path d="${dC}" fill="none" stroke="${safeValue(third.stroke)}" stroke-width="${safeValue(third.width)}" stroke-linejoin="round" opacity="${safeValue(third.opacity)}"/>` +
+          `<path d="${dC}" fill="none" stroke="${safeValue(third.hiStroke)}" stroke-width="${safeValue(third.hiWidth)}" stroke-linejoin="round" opacity="${safeValue(third.hiOpacity)}"/>`
         : "");
 
     const A = aPts[g.from];
@@ -755,16 +755,18 @@ function renderVineGarland(
       }
     }
 
-    cursorD +=
-      clusterSize * bp.spacing.clusterWidth +
-      bp.spacing.baseGap +
-      seededNoise(clusterIdx, 61) * bp.spacing.randGap;
+    const step =
+      clusterSize * (Number(bp.spacing.clusterWidth) || 0) +
+      (Number(bp.spacing.baseGap) || 0) +
+      seededNoise(clusterIdx, 61) * Math.max(0, Number(bp.spacing.randGap) || 0);
+    cursorD += Number.isFinite(step) ? Math.max(4, step) : 12;
     clusterIdx++;
   }
 
   // Stem foliage pass
   {
-    const leafCount = Math.max(3, Math.round(spanLen / bp.spacing.leafStep));
+    const safeLeafStep = Math.max(4, Number(bp.spacing.leafStep) || 12);
+    const leafCount = Math.min(200, Math.max(3, Math.round(spanLen / safeLeafStep)));
     for (let li = 0; li < leafCount; li++) {
       const t = (li + 0.2 + seededNoise(li, 601) * 0.6) / leafCount;
       const leafDensity = growthProfile ? growthProfile(t) : 1;
@@ -817,8 +819,12 @@ function renderVineGarland(
 
   const defsSvg = bp.defs ? `<defs>${interpolate(bp.defs, { uid, W, H })}</defs>` : "";
   const staticSvg = `<g class="season-perim-vine">${defsSvg}${stemsSvg}${ornaments.join("")}</g>`;
+  const safeLightsClass =
+    bp.lightsClass && /^[a-zA-Z0-9 _-]+$/.test(bp.lightsClass)
+      ? bp.lightsClass
+      : "season-perim-dynamic";
   const dynamicSvg = animatedOrnaments.length
-    ? `${defsSvg}<g class="${bp.lightsClass || "season-perim-dynamic"}">${animatedOrnaments.join("")}</g>`
+    ? `${defsSvg}<g class="${safeLightsClass}">${animatedOrnaments.join("")}</g>`
     : "";
 
   return { defsSvg, staticSvg, dynamicSvg };

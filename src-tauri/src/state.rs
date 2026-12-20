@@ -216,10 +216,12 @@ pub fn close_single_instance_handles() {
     }
 }
 
-/// The Linux single-instance lock is a file owned by `single_instance`, which
-/// releases it when the process exits — there is no handle to close here.
+/// Releases the Linux single-instance lock file so a restarting process can
+/// acquire it immediately instead of exiting as a duplicate.
 #[cfg(not(kiro_windows))]
-pub fn close_single_instance_handles() {}
+pub fn close_single_instance_handles() {
+    crate::single_instance::release();
+}
 
 pub static DISPLAY_MONITOR_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 pub static LAST_DISPLAY_CHANGE_MS: AtomicI64 = AtomicI64::new(0);

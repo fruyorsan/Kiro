@@ -461,7 +461,10 @@ const Dock = memo(function Dock() {
   const toastTimerRef = useRef<any>(null);
   const dockRef = useRef<HTMLDivElement>(null);
   const [popupBottom, setPopupBottom] = useState(56);
-  const [scale, setScale] = useState(() => parseFloat(localStorage.getItem("kiro-scale") || "1.0"));
+  const [scale, setScale] = useState(() => {
+    const n = parseFloat(localStorage.getItem("kiro-scale") || "1.0");
+    return Number.isFinite(n) && n > 0 ? n : 1.0;
+  });
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
   const pinnedItemsRef = useRef<AppInfo[]>([]);
   const handleAppClickRef = useRef<(app: AppInfo) => void>(() => {});
@@ -837,7 +840,10 @@ const Dock = memo(function Dock() {
       "kiro-dock-desktop-persist": (v) => setDockDesktopPersist(v !== false && v !== "false"),
       "kiro-start-icon": setStartIcon,
       "kiro-dock-mixed-reorder": setDockMixedReorder,
-      "kiro-scale": setScale,
+      "kiro-scale": (v) => {
+        const n = Number(v);
+        if (Number.isFinite(n) && n > 0) setScale(n);
+      },
       "kiro-notch-position": (v) => setNotchAtBottom(String(v).startsWith("bottom")),
     }
   );
@@ -1833,6 +1839,7 @@ const Dock = memo(function Dock() {
                   )}
                   <motion.div
                     className="dock-icon"
+                    data-dock-search-trigger
                     variants={ICON_VARIANTS}
                     animate={pressedApp === 'search' ? "tap" : (hoveredApp === 'search' ? "hover" : "idle")}
                     onPointerDown={() => setPressedApp('search')}
@@ -2604,15 +2611,21 @@ function AddAppPopup({
   }, [selectedIndex]);
 
   useEffect(() => {
+    let alive = true;
     const load = async () => {
       try {
         const res = await invoke<AppInfo[]>("get_installed_apps");
-        setApps(res.sort((a, b) => a.name.localeCompare(b.name)));
+        if (alive) setApps(res.sort((a, b) => a.name.localeCompare(b.name)));
+      } catch {
+        // ignore load failure
       } finally {
-        setLoading(false);
+        if (alive) setLoading(false);
       }
     };
     load();
+    return () => {
+      alive = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -2665,10 +2678,12 @@ function AddAppPopup({
 
   // Fetch icons in parallel and apply them as one batch, one at a time looked like the list
   // shifting. Boxes are fixed size and images fade in.
+  const attemptedIconsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     let active = true;
-    const targets = flat.slice(0, 25).filter((a) => !listIcons[a.path]);
+    const targets = flat.slice(0, 25).filter((a) => !listIcons[a.path] && !attemptedIconsRef.current.has(a.path));
     if (targets.length === 0) return;
+    for (const app of targets) attemptedIconsRef.current.add(app.path);
     Promise.all(
       targets.map(async (app) => {
         try {
@@ -2772,7 +2787,7 @@ function AddAppPopup({
                         )}
                       </div>
                       <span className="popup-app-name">{app.name}</span>
-                      <span className="popup-app-pin">{alreadyPinned ? "âœ“" : "+"}</span>
+                      <span className="popup-app-pin">{alreadyPinned ? "✓" : "+"}</span>
                     </div>
                   );
                 })}

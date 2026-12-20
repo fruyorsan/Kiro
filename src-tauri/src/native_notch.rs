@@ -135,6 +135,9 @@ fn parse_num(s: &str) -> Option<f32> {
 
 fn hex_rgb(s: &str) -> Option<Rgb> {
     let h = s.trim().trim_start_matches('#');
+    if !h.is_ascii() {
+        return None;
+    }
     let full = match h.len() {
         3 => h.chars().flat_map(|c| [c, c]).collect::<String>(),
         6 => h.to_string(),
@@ -758,36 +761,34 @@ impl Graphics {
 
     /// Concave "ear" that bridges the top corner of the notch to the screen edge.
     unsafe fn ear_geometry(&self, x: f32, side: i8) -> Result<ID2D1PathGeometry1> {
-        // side = -1: left ear spans [x, x+EAR]; side = +1: right ear spans [x-EAR, x].
-        let (x0, x1) = if side < 0 { (x, x + EAR) } else { (x - EAR, x) };
+        // Ears sit outside the notch body: left in [x-EAR, x], right in [x, x+EAR].
+        let (x0, x1) = if side < 0 { (x - EAR, x) } else { (x, x + EAR) };
         let geo: ID2D1PathGeometry1 = self.d2d_factory.CreatePathGeometry()?;
         let sink: ID2D1GeometrySink = geo.Open()?;
         if side < 0 {
-            // square minus circle centred at bottom-left corner (x0, EAR)
-            sink.BeginFigure(Vector2 { X: x0, Y: EAR }, D2D1_FIGURE_BEGIN_FILLED);
-            sink.AddLine(Vector2 { X: x0, Y: 0.0 });
-            sink.AddLine(Vector2 { X: x1, Y: 0.0 });
-            sink.AddLine(Vector2 { X: x1, Y: EAR });
-            sink.AddArc(&D2D1_ARC_SEGMENT {
-                point: Vector2 { X: x0, Y: EAR - EAR },
-                size: D2D_SIZE_F { width: EAR, height: EAR },
-                rotationAngle: 0.0,
-                sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
-                arcSize: D2D1_ARC_SIZE_SMALL,
-            });
-        } else {
-            // square minus circle centred at bottom-right corner (x1, EAR)
+            // Top-right corner square minus quarter-circle centred at bottom-left (x0, EAR)
             sink.BeginFigure(Vector2 { X: x0, Y: 0.0 }, D2D1_FIGURE_BEGIN_FILLED);
             sink.AddLine(Vector2 { X: x1, Y: 0.0 });
             sink.AddLine(Vector2 { X: x1, Y: EAR });
             sink.AddArc(&D2D1_ARC_SEGMENT {
-                point: Vector2 { X: x1 - EAR, Y: EAR },
+                point: Vector2 { X: x0, Y: 0.0 },
                 size: D2D_SIZE_F { width: EAR, height: EAR },
                 rotationAngle: 0.0,
                 sweepDirection: D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
                 arcSize: D2D1_ARC_SIZE_SMALL,
             });
+        } else {
+            // Top-left corner square minus quarter-circle centred at bottom-right (x1, EAR)
+            sink.BeginFigure(Vector2 { X: x0, Y: EAR }, D2D1_FIGURE_BEGIN_FILLED);
             sink.AddLine(Vector2 { X: x0, Y: 0.0 });
+            sink.AddLine(Vector2 { X: x1, Y: 0.0 });
+            sink.AddArc(&D2D1_ARC_SEGMENT {
+                point: Vector2 { X: x0, Y: EAR },
+                size: D2D_SIZE_F { width: EAR, height: EAR },
+                rotationAngle: 0.0,
+                sweepDirection: D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
+                arcSize: D2D1_ARC_SIZE_SMALL,
+            });
         }
         sink.EndFigure(D2D1_FIGURE_END_CLOSED);
         sink.Close()?;
@@ -800,6 +801,7 @@ impl Graphics {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     unsafe fn fill_round_rect(
         &self,
         left: f32,
@@ -827,6 +829,7 @@ impl Graphics {
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
     unsafe fn text(
         &self,
         s: &str,
@@ -930,7 +933,7 @@ impl Graphics {
             // Snow inside the panel, clipped to the notch body.
             if th.snow {
                 let layer = self.ctx.CreateLayer(None)?;
-                let params = D2D1_LAYER_PARAMETERS1 {
+                let mut params = D2D1_LAYER_PARAMETERS1 {
                     contentBounds: D2D_RECT_F { left: 0.0, top: 0.0, right: WIN_W, bottom: WIN_H },
                     geometricMask: core::mem::ManuallyDrop::new(Some(geo.cast()?)),
                     maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
@@ -944,6 +947,7 @@ impl Graphics {
                     self.fill_ellipse(left + p.x, p.y, p.size, p.size, (1.0, 1.0, 1.0, p.alpha * open_a));
                 }
                 self.ctx.PopLayer();
+                core::mem::ManuallyDrop::drop(&mut params.geometricMask);
             }
 
             // Divider under the main row.
@@ -1389,8 +1393,10 @@ pub unsafe fn run(seconds: f32, demo: bool, force: Option<bool>, app: Option<tau
 fn process_mem_mb() -> (u32, u32) {
     unsafe {
         use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
-        let mut c = PROCESS_MEMORY_COUNTERS::default();
-        c.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        let mut c = PROCESS_MEMORY_COUNTERS {
+            cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+            ..Default::default()
+        };
         let h = GetCurrentProcess();
         if GetProcessMemoryInfo(h, &mut c, c.cb).is_ok() {
             (

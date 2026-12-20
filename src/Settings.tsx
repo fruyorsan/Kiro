@@ -65,7 +65,10 @@ function SettingsApp() {
   useEffect(() => {
     if (!scrollTarget) return;
     const id = window.setTimeout(() => {
-      document.getElementById(scrollTarget)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      window.dispatchEvent(new CustomEvent("kiro-open-section", { detail: scrollTarget }));
+      window.setTimeout(() => {
+        document.getElementById(scrollTarget)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 40);
       setScrollTarget(null);
     }, 180);
     return () => window.clearTimeout(id);

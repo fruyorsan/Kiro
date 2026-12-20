@@ -598,7 +598,10 @@ function App() {
   const [dualDayShift, setDualDayShift] = useState(0);
   const [isHovered, setIsHovered] = useState(false);
   const [isReady, setIsReady] = useState(false);
-  const [scale, setScale] = useState(() => parseFloat(localStorage.getItem("kiro-scale") || "1.0"));
+  const [scale, setScale] = useState(() => {
+    const n = parseFloat(localStorage.getItem("kiro-scale") || "1.0");
+    return Number.isFinite(n) && n > 0 ? n : 1.0;
+  });
   const [timeFormat24h, setTimeFormat24h] = useState(() => localStorage.getItem("kiro-time-format-24h") !== "false");
   // Clicking the notch clock turns seconds on; the choice survives a restart.
   const [clockSeconds, setClockSeconds] = useState(() => localStorage.getItem("kiro-clock-seconds") === "true");
@@ -1990,7 +1993,10 @@ function App() {
       "kiro-notch-eyes": (v) => setNotchEyesEnabled(v !== false && v !== "false"),
       [NOTCH_EYE_COLOR_KEY]: (v) => setNotchEyeColor(normalizeNotchEyeColor(v == null ? null : String(v))),
       "kiro-corners-enabled": setSettingsCornersEnabled,
-      "kiro-scale": setScale,
+      "kiro-scale": (v) => {
+        const n = Number(v);
+        if (Number.isFinite(n) && n > 0) setScale(n);
+      },
       "kiro-low-battery-threshold": setLowBatteryThreshold,
       "kiro-dock-enabled": setDockEnabled,
       "kiro-dock-mode": refreshDockMode,
@@ -2745,7 +2751,11 @@ function App() {
         return;
       }
 
-      const nextInfo = info.artwork && info.artwork.length > 0 ? info : { ...info, artwork: prev.artwork };
+      const sameTrack = prev.title === info.title && prev.artist === info.artist;
+      const nextInfo =
+        info.artwork && info.artwork.length > 0
+          ? info
+          : { ...info, artwork: sameTrack ? prev.artwork : [] };
       mediaInfoRef.current = nextInfo;
       setMediaInfo(nextInfo);
       setIsPlaying(info.is_playing);
@@ -4062,7 +4072,7 @@ function App() {
                         onLayoutChange={(layout) => {
                           setMediaLayout(layout);
                           localStorage.setItem("kiro-media-layout", layout);
-                          window.dispatchEvent(new CustomEvent("settings-changed", { detail: { key: "media-layout", value: layout } }));
+                          invoke("save_setting", { key: "kiro-media-layout", value: layout }).catch(() => {});
                         }}
                       />
                     ) : (
@@ -4077,7 +4087,7 @@ function App() {
                             e.stopPropagation();
                             setMediaLayout('compact');
                             localStorage.setItem("kiro-media-layout", "compact");
-                            window.dispatchEvent(new CustomEvent("settings-changed", { detail: { key: "media-layout", value: "compact" } }));
+                            invoke("save_setting", { key: "kiro-media-layout", value: "compact" }).catch(() => {});
                           }}
                           style={{ cursor: 'pointer' }}
                         >

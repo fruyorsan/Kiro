@@ -269,9 +269,22 @@ fn running_conflicts() -> String {
 
 fn sensitive_key(key: &str) -> bool {
     let k = key.to_lowercase();
-    ["caldav", "ics", "token", "password", "email", "account", "url", "location", "weather-cached"]
-        .iter()
-        .any(|s| k.contains(s))
+    [
+        "caldav",
+        "ics",
+        "token",
+        "password",
+        "email",
+        "account",
+        "url",
+        "location",
+        "weather-cached",
+        "key",
+        "secret",
+        "license",
+    ]
+    .iter()
+    .any(|s| k.contains(s))
 }
 
 fn settings_snapshot() -> String {
@@ -384,4 +397,18 @@ pub fn build_report(app: &AppHandle) -> String {
         let _ = fs::write(dir.join(REPORT_FILE), &report);
     }
     report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sensitive_key;
+
+    #[test]
+    fn sensitive_key_masks_ai_keys_and_secrets() {
+        assert!(sensitive_key("kiro-ai-key"));
+        assert!(sensitive_key("kiro-ai-key-gemini"));
+        assert!(sensitive_key("kiro-ai-key-openai"));
+        assert!(sensitive_key("kiro-license-token"));
+        assert!(!sensitive_key("kiro-theme-mode"));
+    }
 }

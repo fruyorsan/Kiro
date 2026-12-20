@@ -611,6 +611,7 @@ fn main() {
                             "restart" => {
                                 crate::state::SHUTTING_DOWN.store(true, std::sync::atomic::Ordering::Relaxed);
                                 crate::commands::clear_keep_awake();
+                                crate::fps_boost::shutdown(&ah);
                                 crate::desktop_widgets::destroy_all_windows(&ah);
                                 #[cfg(kiro_windows)]
                                 for (label, w) in ah.webview_windows() {

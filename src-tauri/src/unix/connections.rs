@@ -92,66 +92,88 @@ fn active_ssid() -> Option<String> {
 
 #[tauri::command]
 pub async fn wifi_scan() -> Result<Vec<WifiNetwork>, String> {
-    let out = run(
-        "nmcli",
-        &["-t", "-f", "SSID,SIGNAL,SECURITY,IN-USE", "device", "wifi", "list", "--rescan", "yes"],
-    )?;
-    let known = known_connections();
-    let active = active_ssid();
-    let mut networks: Vec<WifiNetwork> = Vec::new();
-    for line in out.lines() {
-        let fields = split_nmcli(line);
-        if fields.len() < 4 {
-            continue;
+    tauri::async_runtime::spawn_blocking(|| {
+        let out = run(
+            "nmcli",
+            &["-t", "-f", "SSID,SIGNAL,SECURITY,IN-USE", "device", "wifi", "list", "--rescan", "yes"],
+        )?;
+        let known = known_connections();
+        let active = active_ssid();
+        let mut networks: Vec<WifiNetwork> = Vec::new();
+        for line in out.lines() {
+            let fields = split_nmcli(line);
+            if fields.len() < 4 {
+                continue;
+            }
+            let ssid = fields[0].trim().to_string();
+            if ssid.is_empty() {
+                continue;
+            }
+            if networks.iter().any(|n| n.ssid == ssid) {
+                continue;
+            }
+            let signal = fields[1].trim().parse::<u32>().unwrap_or(0);
+            let security = fields[2].trim();
+            let in_use = fields[3].trim() == "*";
+            networks.push(WifiNetwork {
+                connected: in_use || active.as_deref() == Some(ssid.as_str()),
+                secured: !security.is_empty() && security != "--",
+                known: known.iter().any(|k| k == &ssid),
+                ssid,
+                signal,
+            });
         }
-        let ssid = fields[0].trim().to_string();
-        if ssid.is_empty() {
-            continue;
-        }
-        if networks.iter().any(|n| n.ssid == ssid) {
-            continue;
-        }
-        let signal = fields[1].trim().parse::<u32>().unwrap_or(0);
-        let security = fields[2].trim();
-        let in_use = fields[3].trim() == "*";
-        networks.push(WifiNetwork {
-            connected: in_use || active.as_deref() == Some(ssid.as_str()),
-            secured: !security.is_empty() && security != "--",
-            known: known.iter().any(|k| k == &ssid),
-            ssid,
-            signal,
-        });
-    }
-    networks.sort_by_key(|entry| std::cmp::Reverse(entry.signal));
-    Ok(networks)
+        networks.sort_by_key(|entry| std::cmp::Reverse(entry.signal));
+        Ok(networks)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn wifi_connect(ssid: String, password: Option<String>) -> Result<(), String> {
-    let mut args: Vec<&str> = vec!["device", "wifi", "connect", &ssid];
-    if let Some(password) = password.as_deref().filter(|p| !p.is_empty()) {
-        args.extend_from_slice(&["password", password]);
+    if ssid.is_empty() || ssid.starts_with('-') {
+        return Err("Invalid Wi-Fi network name".into());
     }
-    run("nmcli", &args).map(|_| ())
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut args: Vec<&str> = vec!["device", "wifi", "connect", &ssid];
+        if let Some(password) = password.as_deref().filter(|p| !p.is_empty()) {
+            args.extend_from_slice(&["password", password]);
+        }
+        run("nmcli", &args).map(|_| ())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn wifi_disconnect() -> Result<(), String> {
-    // NetworkManager has no "disconnect the current Wi-Fi" verb that works on
-    // every version, so turn the radio off and on again for the active device.
-    let out = run("nmcli", &["-t", "-f", "DEVICE,TYPE,STATE", "device"])?;
-    for line in out.lines() {
-        let fields = split_nmcli(line);
-        if fields.len() >= 3 && fields[1] == "wifi" && fields[2] == "connected" {
-            return run("nmcli", &["device", "disconnect", &fields[0]]).map(|_| ());
+    tauri::async_runtime::spawn_blocking(|| {
+        // NetworkManager has no "disconnect the current Wi-Fi" verb that works on
+        // every version, so turn the radio off and on again for the active device.
+        let out = run("nmcli", &["-t", "-f", "DEVICE,TYPE,STATE", "device"])?;
+        for line in out.lines() {
+            let fields = split_nmcli(line);
+            if fields.len() >= 3 && fields[1] == "wifi" && fields[2] == "connected" {
+                return run("nmcli", &["device", "disconnect", &fields[0]]).map(|_| ());
+            }
         }
-    }
-    Err("No connected Wi-Fi device".into())
+        Err("No connected Wi-Fi device".into())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn wifi_forget(ssid: String) -> Result<(), String> {
-    run("nmcli", &["connection", "delete", "id", &ssid]).map(|_| ())
+    if ssid.is_empty() || ssid.starts_with('-') {
+        return Err("Invalid Wi-Fi network name".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        run("nmcli", &["connection", "delete", "id", &ssid]).map(|_| ())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -196,25 +218,36 @@ pub fn open_ethernet_settings() {
 
 #[tauri::command]
 pub async fn bluetooth_devices() -> Result<Vec<BluetoothDeviceInfo>, String> {
-    let out = run("bluetoothctl", &["devices"])?;
-    let mut devices = Vec::new();
-    for line in out.lines() {
-        // "Device AA:BB:CC:DD:EE:FF Name"
-        let Some(rest) = line.strip_prefix("Device ") else { continue };
-        let Some((id, name)) = rest.split_once(' ') else { continue };
-        let connected = run("bluetoothctl", &["info", id])
-            .map(|info| info.lines().any(|l| l.trim() == "Connected: yes"))
-            .unwrap_or(false);
-        devices.push(BluetoothDeviceInfo {
-            id: id.to_string(),
-            name: name.to_string(),
-            connected,
-        });
-    }
-    Ok(devices)
+    tauri::async_runtime::spawn_blocking(|| {
+        let out = run("bluetoothctl", &["devices"])?;
+        let mut devices = Vec::new();
+        for line in out.lines() {
+            // "Device AA:BB:CC:DD:EE:FF Name"
+            let Some(rest) = line.strip_prefix("Device ") else { continue };
+            let Some((id, name)) = rest.split_once(' ') else { continue };
+            let connected = run("bluetoothctl", &["info", id])
+                .map(|info| info.lines().any(|l| l.trim() == "Connected: yes"))
+                .unwrap_or(false);
+            devices.push(BluetoothDeviceInfo {
+                id: id.to_string(),
+                name: name.to_string(),
+                connected,
+            });
+        }
+        Ok(devices)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn bluetooth_unpair(id: String) -> Result<(), String> {
-    run("bluetoothctl", &["remove", &id]).map(|_| ())
+    if id.is_empty() || id.starts_with('-') {
+        return Err("Invalid Bluetooth device ID".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        run("bluetoothctl", &["remove", &id]).map(|_| ())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

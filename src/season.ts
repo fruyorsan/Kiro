@@ -347,9 +347,11 @@ export function usePetPreview(): SeasonEffect | null {
     const onPreview = () => setRaw(localStorage.getItem(PET_PREVIEW_SETTING));
     window.addEventListener("storage", onStorage);
     window.addEventListener("kiro-pet-preview", onPreview);
+    window.addEventListener(SETTINGS_HYDRATED_EVENT, onPreview);
     return () => {
       window.removeEventListener("storage", onStorage);
       window.removeEventListener("kiro-pet-preview", onPreview);
+      window.removeEventListener(SETTINGS_HYDRATED_EVENT, onPreview);
     };
   }, []);
 
@@ -464,7 +466,11 @@ export function useFrostSpread(): boolean {
   useEffect(() => {
     const onStorage = () => setRaw(localStorage.getItem(FROST_SPREAD_SETTING));
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    window.addEventListener(SETTINGS_HYDRATED_EVENT, onStorage);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener(SETTINGS_HYDRATED_EVENT, onStorage);
+    };
   }, []);
 
   useSettingsSync({
@@ -551,7 +557,11 @@ export function usePetSettings(): PetSettings {
       setNameRaw(localStorage.getItem(PET_NAME_SETTING));
     };
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    window.addEventListener(SETTINGS_HYDRATED_EVENT, onStorage);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener(SETTINGS_HYDRATED_EVENT, onStorage);
+    };
   }, []);
 
   useSettingsSync({

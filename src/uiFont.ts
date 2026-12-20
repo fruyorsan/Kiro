@@ -65,9 +65,13 @@ export function applyUiFont(font: UiFont = readUiFont()) {
   document.documentElement.dataset.uiFont = font;
 }
 
+let uiFontInitialized = false;
+
 /** Applies the saved font now and follows changes made in the settings window. */
 export function initUiFont() {
   applyUiFont();
+  if (uiFontInitialized) return;
+  uiFontInitialized = true;
   listen<{ key: string; value: unknown }>("settings-changed", (event) => {
     if (event.payload.key !== UI_FONT_KEY) return;
     const v = String(event.payload.value);

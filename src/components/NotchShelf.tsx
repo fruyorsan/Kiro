@@ -376,23 +376,28 @@ export function useShelf(windowLabel: string, enabled: boolean, persist: boolean
   }, [enabled, windowLabel, add, openConvertSession, resolveZone]);
 
   const remove = useCallback((id: string) => {
+    let cleanupPath: string | null = null;
     setItems((prev) => {
       const target = prev.find((i) => i.id === id);
       if (target?.tempConverted && target.path) {
-        invoke("shelf_cleanup_temp", { paths: [target.path] }).catch(() => { });
+        cleanupPath = target.path;
       }
       return prev.filter((i) => i.id !== id);
     });
+    if (cleanupPath) {
+      invoke("shelf_cleanup_temp", { paths: [cleanupPath] }).catch(() => {});
+    }
   }, []);
 
   const clear = useCallback(() => {
+    let tempPaths: string[] = [];
     setItems((prev) => {
-      const tempPaths = prev.filter((i) => i.tempConverted && i.path).map((i) => i.path as string);
-      if (tempPaths.length > 0) {
-        invoke("shelf_cleanup_temp", { paths: tempPaths }).catch(() => { });
-      }
+      tempPaths = prev.filter((i) => i.tempConverted && i.path).map((i) => i.path as string);
       return [];
     });
+    if (tempPaths.length > 0) {
+      invoke("shelf_cleanup_temp", { paths: tempPaths }).catch(() => {});
+    }
   }, []);
 
   return {
@@ -430,7 +435,7 @@ type Props = {
   onConvert: (opts: ConvertOptions) => void;
   onCancelConvert: () => void;
   onOpenConvertForItem: (item: ShelfItem) => void;
-  onSaveItem: (id: string) => void;
+  onSaveItem: (id: string) => Promise<void> | void;
   onReorder: (items: ShelfItem[]) => void;
   onRemove: (id: string) => void;
   onClear: () => void;
@@ -531,7 +536,12 @@ export function NotchShelf({
     if (item.kind === "image") return;
     const icon = item.thumb ?? dragIcon.current;
     if (!icon) return;
-    const path = item.kind === "file" ? item.path : await invoke<string | null>("shelf_text_file", { text: item.text ?? "" });
+    let path: string | null = null;
+    try {
+      path = item.kind === "file" ? item.path ?? null : await invoke<string | null>("shelf_text_file", { text: item.text ?? "" });
+    } catch {
+      return;
+    }
     if (!path) return;
     onDragOutStart();
     try {
@@ -564,7 +574,7 @@ export function NotchShelf({
     setSaveBusy(true);
     try {
       for (const item of unsaved) {
-        onSaveItem(item.id);
+        await onSaveItem(item.id);
       }
     } finally {
       setSaveBusy(false);

@@ -85,14 +85,22 @@ function MixerTile({
     };
   }, [percentage]);
 
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => {
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = null;
+  }, []);
+
   const volumeFromY = (clientY: number) => {
     if (!barRef.current) return;
     const rect = barRef.current.getBoundingClientRect();
+    if (rect.height <= 0) return;
     const relativeY = rect.bottom - clientY;
     onVolumeChange(session.pid, Math.max(0, Math.min(1, relativeY / rect.height)));
   };
 
   const handleMouseDown = (e: React.MouseEvent) => {
+    dragCleanupRef.current?.();
     draggingRef.current = session.pid;
     volumeFromY(e.clientY);
     const handleMouseMove = (moveE: MouseEvent) => volumeFromY(moveE.clientY);
@@ -100,7 +108,9 @@ function MixerTile({
       draggingRef.current = null;
       document.removeEventListener("mousemove", handleMouseMove);
       document.removeEventListener("mouseup", handleMouseUp);
+      dragCleanupRef.current = null;
     };
+    dragCleanupRef.current = handleMouseUp;
     document.addEventListener("mousemove", handleMouseMove);
     document.addEventListener("mouseup", handleMouseUp);
   };
@@ -119,7 +129,7 @@ function MixerTile({
           const newVol = Math.max(0, Math.min(1, Math.round((session.volume + change) * 100) / 100));
           onVolumeChange(session.pid, newVol);
         }}
-        title={`${session.name} â€” ${percentage}%`}
+        title={`${session.name} — ${percentage}%`}
         style={{ cursor: "pointer" }}
       >
         <motion.div
@@ -405,9 +415,16 @@ function VolumeNotch({
     [sessions]
   );
 
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => {
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = null;
+  }, []);
+
   const handleBarInteraction = (e: React.MouseEvent | React.TouchEvent) => {
     if (!barRef.current) return;
     const rect = barRef.current.getBoundingClientRect();
+    if (rect.height <= 0) return;
     const clientY = "touches" in e ? e.touches[0].clientY : e.clientY;
     const relativeY = rect.bottom - clientY;
     const newVolume = Math.max(0, Math.min(1, relativeY / rect.height));
@@ -415,10 +432,12 @@ function VolumeNotch({
   };
 
   const handleMouseDown = (e: React.MouseEvent) => {
+    dragCleanupRef.current?.();
     handleBarInteraction(e);
     const handleMouseMove = (moveE: MouseEvent) => {
       if (!barRef.current) return;
       const rect = barRef.current.getBoundingClientRect();
+      if (rect.height <= 0) return;
       const relativeY = rect.bottom - moveE.clientY;
       const newVolume = Math.max(0, Math.min(1, relativeY / rect.height));
       onVolumeChange(newVolume);
@@ -426,7 +445,9 @@ function VolumeNotch({
     const handleMouseUp = () => {
       document.removeEventListener("mousemove", handleMouseMove);
       document.removeEventListener("mouseup", handleMouseUp);
+      dragCleanupRef.current = null;
     };
+    dragCleanupRef.current = handleMouseUp;
     document.addEventListener("mousemove", handleMouseMove);
     document.addEventListener("mouseup", handleMouseUp);
   };
@@ -638,10 +659,16 @@ function BrightnessNotch({
   side: Side;
 }) {
   const barRef = useRef<HTMLDivElement>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => {
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = null;
+  }, []);
 
   const handleBarInteraction = (e: React.MouseEvent | React.TouchEvent) => {
     if (!barRef.current) return;
     const rect = barRef.current.getBoundingClientRect();
+    if (rect.height <= 0) return;
     const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
     const relativeY = rect.bottom - clientY;
     const newBrightness = Math.max(0, Math.min(100, (relativeY / rect.height) * 100));
@@ -649,10 +676,12 @@ function BrightnessNotch({
   };
 
   const handleMouseDown = (e: React.MouseEvent) => {
+    dragCleanupRef.current?.();
     handleBarInteraction(e);
     const handleMouseMove = (moveE: MouseEvent) => {
       if (!barRef.current) return;
       const rect = barRef.current.getBoundingClientRect();
+      if (rect.height <= 0) return;
       const relativeY = rect.bottom - moveE.clientY;
       const newBrightness = Math.max(0, Math.min(100, (relativeY / rect.height) * 100));
       onBrightnessChange(newBrightness);
@@ -660,7 +689,9 @@ function BrightnessNotch({
     const handleMouseUp = () => {
       document.removeEventListener('mousemove', handleMouseMove);
       document.removeEventListener('mouseup', handleMouseUp);
+      dragCleanupRef.current = null;
     };
+    dragCleanupRef.current = handleMouseUp;
     document.addEventListener('mousemove', handleMouseMove);
     document.addEventListener('mouseup', handleMouseUp);
   };
@@ -776,7 +807,10 @@ function OverlayApp() {
   const [brightnessEdgeEnabled, setBrightnessEdgeEnabled] = useState(() => localStorage.getItem("kiro-brightness-edge-enabled") !== "false");
 
   // Shared state
-  const [scale, setScale] = useState(() => parseFloat(localStorage.getItem("kiro-scale") || "1.0"));
+  const [scale, setScale] = useState(() => {
+    const n = parseFloat(localStorage.getItem("kiro-scale") || "1.0");
+    return Number.isFinite(n) && n > 0 ? n : 1.0;
+  });
   const timeoutRef = useRef<any>(null);
   const hideWindowTimeoutRef = useRef<any>(null);
   const splashActiveRef = useRef(false);
@@ -807,7 +841,7 @@ function OverlayApp() {
       if (settings && settings["kiro-scale"] !== undefined) {
         // parseFloat("") is NaN and an empty field would blank the overlay.
         const parsedScale = parseFloat(String(settings["kiro-scale"]));
-        if (Number.isFinite(parsedScale)) setScale(parsedScale);
+        if (Number.isFinite(parsedScale) && parsedScale > 0) setScale(parsedScale);
       }
       if (settings && settings["kiro-brightness-overlay-enabled"] !== undefined) {
         // settings.json may store a boolean (imported profile, older build);
@@ -846,6 +880,7 @@ function OverlayApp() {
         }
         const appWindow = getCurrentWebviewWindow();
         await invoke('sync_overlay_position');
+        if (!alive || !perfNoticeRef.current || isGameCompatActive()) return;
         await appWindow.show();
       } catch (e) {
         console.error("Perf notice window error:", e);
@@ -1045,7 +1080,10 @@ function OverlayApp() {
       "kiro-brightness-edge-enabled": setBrightnessEdgeEnabled,
       "kiro-volume-side": (v: string) => setVolumeSide(asSide(v, "left")),
       "kiro-brightness-side": (v: string) => setBrightnessSide(asSide(v, "right")),
-      "kiro-scale": setScale,
+      "kiro-scale": (v) => {
+        const n = Number(v);
+        if (Number.isFinite(n) && n > 0) setScale(n);
+      },
     }
   );
 
@@ -1060,8 +1098,9 @@ function OverlayApp() {
     if (!brightnessOverlayEnabled && mode === 'brightness') setMode('idle');
   }, [brightnessOverlayEnabled, mode]);
 
-  // â”€â”€ Window Visibility Management â”€â”€
+  // ── Window Visibility Management ──
   useEffect(() => {
+    let cancelled = false;
     const syncWindow = async () => {
       try {
         const appWindow = getCurrentWebviewWindow();
@@ -1075,12 +1114,13 @@ function OverlayApp() {
           hideWindowTimeoutRef.current = setTimeout(async () => {
             // A game boost banner is drawn in this same window: hiding it here
             // would swallow the notice the player is supposed to see.
-            if (perfNoticeRef.current) return;
+            if (cancelled || perfNoticeRef.current) return;
             await appWindow.hide();
           }, 400);
         } else {
           // Position the window first, then show
           await invoke('sync_overlay_position');
+          if (cancelled) return;
           await appWindow.show();
         }
       } catch (e) {
@@ -1088,12 +1128,13 @@ function OverlayApp() {
       }
     };
 
-    // Don't manage window visibility during splash â€” Rust handles it
+    // Don't manage window visibility during splash — Rust handles it
     if (mode !== 'splash' && !splashActiveRef.current) {
       syncWindow();
     }
 
     return () => {
+      cancelled = true;
       if (hideWindowTimeoutRef.current) clearTimeout(hideWindowTimeoutRef.current);
     };
   }, [mode]);

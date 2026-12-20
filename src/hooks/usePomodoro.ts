@@ -189,6 +189,8 @@ export function usePomodoro({ dndActive, setDnd, onPhaseComplete }: UsePomodoroO
   const endAtRef = useRef<number | null>(null);
   const remainingSecRef = useRef<number>(remainingSec);
   remainingSecRef.current = remainingSec;
+  const totalSecRef = useRef<number>(totalSec);
+  totalSecRef.current = totalSec;
   const pomoEnabledDndRef = useRef(false);
   const dndActiveRef = useRef(dndActive);
   dndActiveRef.current = dndActive;
@@ -281,8 +283,14 @@ export function usePomodoro({ dndActive, setDnd, onPhaseComplete }: UsePomodoroO
         customLongBreakMin
       );
       if (finishedPhase === "focus") {
-        const nextSessions = todayStatsRef.current.sessions + 1;
-        const nextMins = todayStatsRef.current.focusMinutes + Math.max(1, Math.round(focusSec / 60));
+        const today = pomoDayKey();
+        const baseStats = today === dayToken ? todayStatsRef.current : readTodayStats();
+        if (today !== dayToken) {
+          setDayToken(today);
+        }
+        const nextSessions = baseStats.sessions + 1;
+        const loggedSec = Math.max(focusSec, totalSecRef.current);
+        const nextMins = baseStats.focusMinutes + Math.max(1, Math.round(loggedSec / 60));
         todayStatsRef.current = { sessions: nextSessions, focusMinutes: nextMins };
         setTodayStats({ sessions: nextSessions, focusMinutes: nextMins });
         writeTodayStats(nextSessions, nextMins);

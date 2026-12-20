@@ -404,7 +404,22 @@ pub fn start(app: AppHandle) {
     let Ok(addr) = listener.local_addr() else { return };
     let Some(path) = config_path() else { return };
     let config = serde_json::json!({ "port": addr.port(), "token": token }).to_string();
-    if std::fs::write(&path, config).is_err() {
+    #[cfg(unix)]
+    let wrote = {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&path)
+            .and_then(|mut f| f.write_all(config.as_bytes()))
+            .is_ok()
+    };
+    #[cfg(not(unix))]
+    let wrote = std::fs::write(&path, config).is_ok();
+    if !wrote {
         return;
     }
 
@@ -549,11 +564,14 @@ fn ask(args: &[String]) {
         let _ = send_with(&forwarded, question);
         return;
     }
-    let detail = ["command", "file_path", "url", "pattern", "description"]
-        .iter()
-        .find_map(|key| tool_input.get(*key).and_then(|v| v.as_str()))
-        .map(str::to_string)
-        .or_else(|| (!tool_input.is_null()).then(|| tool_input.to_string()));
+    let detail = clean(
+        ["command", "file_path", "url", "pattern", "description"]
+            .iter()
+            .find_map(|key| tool_input.get(*key).and_then(|v| v.as_str()))
+            .map(str::to_string)
+            .or_else(|| (!tool_input.is_null()).then(|| tool_input.to_string())),
+        200,
+    );
     let body = serde_json::json!({
         "name": name,
         "project": project,

@@ -274,11 +274,19 @@ pub fn watch_window_input(app: AppHandle) {
                         // oversized window pass clicks through.
                         let hide = match w.cursor_position() {
                             Ok(cursor) => {
+                                // `cursor_position` is global screen coordinates while
+                                // `box_rect` is window-relative (for apply_input_shape).
+                                let (ox, oy) = w
+                                    .outer_position()
+                                    .map(|p| (p.x as f64, p.y as f64))
+                                    .unwrap_or((0.0, 0.0));
+                                let local_x = cursor.x - ox;
+                                let local_y = cursor.y - oy;
                                 let over = !hidden
-                                    && cursor.x >= box_rect.0 as f64
-                                    && cursor.x <= (box_rect.0 + box_rect.2) as f64
-                                    && cursor.y >= box_rect.1 as f64
-                                    && cursor.y <= (box_rect.1 + box_rect.3) as f64;
+                                    && local_x >= box_rect.0 as f64
+                                    && local_x <= (box_rect.0 + box_rect.2) as f64
+                                    && local_y >= box_rect.1 as f64
+                                    && local_y <= (box_rect.1 + box_rect.3) as f64;
                                 if over {
                                     track.misses = 0;
                                 } else {
@@ -776,21 +784,26 @@ fn playerctl(args: &[&str]) -> Option<String> {
 }
 
 fn artwork_data_url(art_url: &str) -> Option<Vec<String>> {
-    let path = art_url.strip_prefix("file://")?;
-    let path = if let Some(rest) = path.strip_prefix("localhost") {
-        rest
-    } else {
-        path
-    };
-    let bytes = std::fs::read(path).ok()?;
+    const MAX_ART_BYTES: u64 = 10 * 1024 * 1024;
+    let url = reqwest::Url::parse(art_url).ok()?;
+    if url.scheme() != "file" {
+        return None;
+    }
+    let path = url.to_file_path().ok()?;
+    let meta = std::fs::metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_ART_BYTES {
+        return None;
+    }
     // A broken cover would make the media card render a blank rectangle, so
     // only hand back something the webview can actually decode.
-    let mime = match Path::new(path).extension().and_then(|e| e.to_str()) {
-        Some("png") => "image/png",
-        Some("jpg") | Some("jpeg") => "image/jpeg",
-        Some("webp") => "image/webp",
+    let ext = path.extension().and_then(|e| e.to_str())?.to_ascii_lowercase();
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
         _ => return None,
     };
+    let bytes = std::fs::read(&path).ok()?;
     use base64::Engine;
     Some(vec![format!(
         "data:{mime};base64,{}",
@@ -1015,19 +1028,9 @@ pub fn setup_keyboard_hook(_app: AppHandle) -> Option<()> {
 
 pub fn setup_taskbar_hook() {}
 
-/// There is no portable "the foreground window changed" signal, so the media
-/// poller (which is the only consumer of that signal here) runs on its own
-/// timer instead.
-pub fn setup_window_change_hook(app: AppHandle) {
-    std::thread::spawn(move || {
-        // First sample immediately so the media card is populated on startup.
-        let mut last: Option<MediaSignature> = None;
-        loop {
-            poll_media(&app, &mut last);
-            std::thread::sleep(Duration::from_millis(1500));
-        }
-    });
-}
+/// Media polling is already run by `setup_system_worker` on Linux; keeping a
+/// second poller here doubled `playerctl` spawns and emitted duplicate events.
+pub fn setup_window_change_hook(_app: AppHandle) {}
 
 pub fn setup_thumbnail_capture(_app: AppHandle) {}
 

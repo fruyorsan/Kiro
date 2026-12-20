@@ -197,6 +197,12 @@ export const BreathPanel = memo(function BreathPanel({
   const [paused, setPaused] = useState(false);
   const [completed, setCompleted] = useState(false);
   const [stats, setStats] = useState(readTodayStats);
+  const statsDayRef = useRef<string>(
+    (() => {
+      const d = new Date();
+      return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+    })()
+  );
 
   // Coarse UI state updated only when second/phase/cycle changes (avoids 10-60Hz React renders)
   const [display, setDisplay] = useState({
@@ -332,11 +338,13 @@ export const BreathPanel = memo(function BreathPanel({
         elapsedMsRef.current = targetMs;
         paintVisuals(targetMs);
         const addSecs = Math.round(targetMs / 1000);
-        setStats((prev) => {
-          const next = { sessions: prev.sessions + 1, seconds: prev.seconds + addSecs };
-          saveTodayStats(next.sessions, next.seconds);
-          return next;
-        });
+        const d = new Date();
+        const todayKey = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+        const base = statsDayRef.current === todayKey ? stats : readTodayStats();
+        statsDayRef.current = todayKey;
+        const next = { sessions: base.sessions + 1, seconds: base.seconds + addSecs };
+        setStats(next);
+        saveTodayStats(next.sessions, next.seconds);
         setCompleted(true);
         if (soundRef.current) playCompletionChord();
         try {
@@ -406,6 +414,7 @@ export const BreathPanel = memo(function BreathPanel({
     elapsedMsRef.current = 0;
     lastPhaseKeyRef.current = "";
     lastDisplayKeyRef.current = "";
+    paintVisuals(0);
   };
 
   const mm = String(Math.floor(display.elapsedSecs / 60)).padStart(2, "0");

@@ -27,9 +27,14 @@ export function requestClockTab(tab: Tab) {
 /** The wall clock in the timer column, seconds included: the notch itself only
  *  reveals seconds on a click, and the panel is where a precise time is handy. */
 function NowClock() {
-  const [text, setText] = useState(() =>
-    new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
-  );
+  const formatNow = () =>
+    new Date().toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: localStorage.getItem("kiro-time-format-24h") === "false",
+    });
+  const [text, setText] = useState(formatNow);
 
   useEffect(() => {
     // Own timer (rather than the shared visible interval) so the seconds flip
@@ -37,7 +42,7 @@ function NowClock() {
     let timer: number;
     const schedule = () => {
       timer = window.setTimeout(() => {
-        setText(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+        setText(formatNow());
         schedule();
       }, 1000 - (Date.now() % 1000) + 10);
     };

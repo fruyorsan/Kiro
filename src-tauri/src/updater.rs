@@ -22,7 +22,7 @@ const MANIFEST_URL: &str = "https://github.com/fruyorsan/Kiro/releases/latest/do
 /// Serializes manifest requests so concurrent callers share a single network hit.
 static CHECK_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static UPDATE_BUSY: AtomicBool = AtomicBool::new(false);
-static LAST_CHECK: Mutex<Option<UpdateCheckResult>> = Mutex::new(None);
+static LAST_CHECK: Mutex<Option<(String, UpdateCheckResult)>> = Mutex::new(None);
 
 #[derive(Clone, Default, Serialize)]
 pub struct UpdateCheckResult {
@@ -222,7 +222,7 @@ pub async fn check(app: &AppHandle, force: bool) -> Result<UpdateCheckResult, St
         },
     );
     if let Ok(mut cached) = LAST_CHECK.lock() {
-        *cached = Some(result.clone());
+        *cached = Some((channel_name(app).to_string(), result.clone()));
     }
     Ok(result)
 }
@@ -416,17 +416,21 @@ pub async fn release_notes() -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn get_update_state(app: AppHandle) -> UpdateCheckResult {    if let Ok(cached) = LAST_CHECK.lock() {
-        if let Some(result) = cached.as_ref() {
-            return result.clone();
+pub fn get_update_state(app: AppHandle) -> UpdateCheckResult {
+    let channel = channel_name(&app);
+    if let Ok(cached) = LAST_CHECK.lock() {
+        if let Some((cached_channel, result)) = cached.as_ref() {
+            if cached_channel == channel {
+                return result.clone();
+            }
         }
     }
     let state = read_state(&app);
     // The state file survives the update it describes: right after installing
     // 1.9.3 it still says "1.9.3 is available" (recorded while running 1.9.2),
     // so the badge pointed at the build the user had just installed. Only trust
-    // state that was recorded against the version actually running.
-    if state.app_version != app.package_info().version.to_string() {
+    // state that was recorded against the version actually running and channel.
+    if state.app_version != app.package_info().version.to_string() || state.channel != channel {
         return UpdateCheckResult::default();
     }
     result_from_state(&state)

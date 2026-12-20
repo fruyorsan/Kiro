@@ -188,7 +188,10 @@ export default function App() {
       setState(s);
       if (s.uninstallMode) {
         if (s.autoUninstall) {
-          handleConfirmUninstall();
+          if (!autoStarted.current) {
+            autoStarted.current = true;
+            handleConfirmUninstall(true);
+          }
         } else {
           setScreen("uninstall-confirm");
         }
@@ -265,13 +268,13 @@ export default function App() {
     closeWindow();
   };
 
-  const handleConfirmUninstall = async () => {
+  const handleConfirmUninstall = async (autoClose?: boolean) => {
     setScreen("uninstalling");
     const unlisten = await onUninstallProgress((p) => setProgress(p));
     try {
       await startUninstall();
       setScreen("uninstall-done");
-      if (state?.autoUninstall) {
+      if (autoClose ?? state?.autoUninstall) {
         // The file cleanup runs in a detached PowerShell that waits for this
         // process to exit before it can delete uninstall.exe. A silent
         // uninstall must therefore close itself instead of sitting on the

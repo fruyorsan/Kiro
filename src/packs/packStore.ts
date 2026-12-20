@@ -1,7 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { clearTemplateCache } from "./perimeterEngine";
 import { sanitizePackCss, sanitizeSvgMarkup } from "./sanitize";
 import type {
   AnimatedPass,
@@ -84,37 +83,40 @@ function removeInactiveStyles(keepId: string | null) {
   }
 }
 
+const activePackRefCounts = new Map<string, number>();
+
 /**
- * Mounts only the currently active/previewed pack stylesheet into `<head>`,
- * keeping unused theme CSS rules out of inactive windows and `<head>`.
+ * Mounts the active/previewed pack stylesheet into `<head>`, ref-counted per
+ * packId so unmounting one SeasonLayer does not strip styles from another.
  */
-export function activatePackStyle(packId: string | null | undefined): void {
+export function activatePackStyle(packId: string | null | undefined, prevPackId?: string | null): void {
+  if (prevPackId && prevPackId !== packId) {
+    const prevCount = activePackRefCounts.get(prevPackId) ?? 0;
+    if (prevCount <= 1) activePackRefCounts.delete(prevPackId);
+    else activePackRefCounts.set(prevPackId, prevCount - 1);
+  }
+  if (packId) {
+    activePackRefCounts.set(packId, (activePackRefCounts.get(packId) ?? 0) + 1);
+  }
   activeStylePackId = packId ?? null;
   if (packId) {
-    let evicted = false;
-    for (const k of Array.from(packs.keys())) {
-      if (k !== packId && k !== "pets") {
-        packs.delete(k);
-        vineFilterCache.delete(k);
-        evicted = true;
-      }
-    }
-    if (evicted) {
-      clearTemplateCache();
-    }
     if (installedIds.has(packId) && !packs.has(packId)) {
       void ensurePackLoaded(packId);
     }
   }
-  const nextId = packId && packs.has(packId) ? packId : null;
-  removeInactiveStyles(nextId);
-  if (nextId) {
-    const pack = packs.get(nextId);
-    if (pack?.css) {
-      syncStyleElement(nextId, pack.css);
-    } else {
-      removeInactiveStyles(null);
+  if (activeStylePackId) {
+    const nextId = packs.has(activeStylePackId) ? activeStylePackId : null;
+    removeInactiveStyles(nextId);
+    if (nextId) {
+      const pack = packs.get(nextId);
+      if (pack?.css) {
+        syncStyleElement(nextId, pack.css);
+      } else {
+        removeInactiveStyles(null);
+      }
     }
+  } else if (activePackRefCounts.size === 0) {
+    removeInactiveStyles(null);
   }
 }
 
@@ -224,10 +226,33 @@ function sanitizePack(raw: KiroPackV1): KiroPackV1 {
     clean.perimeter = {
       ...bp,
       defs: bp.defs ? sanitizeSvgMarkup(bp.defs) : undefined,
+      lightsClass: bp.lightsClass && /^[a-zA-Z0-9 _-]+$/.test(bp.lightsClass) ? bp.lightsClass : "season-perim-dynamic",
       templates,
       stemFoliageRules: sanitizeStemFoliageRules(bp.stemFoliageRules),
       clusterRules: bp.clusterRules.map(sanitizeClusterRule),
       animatedPasses: sanitizeAnimatedPasses(bp.animatedPasses),
+    };
+  } else if (raw.perimeter && raw.perimeter.mode === "tentacleArms") {
+    const cleanToken = (v: unknown) =>
+      typeof v === "string" ? v.replace(/["'<>\\]/g, "") : "";
+    const bp = raw.perimeter;
+    clean.perimeter = {
+      ...bp,
+      bodyShadow: cleanToken(bp.bodyShadow),
+      bodyStroke: cleanToken(bp.bodyStroke),
+      ridgeStroke: cleanToken(bp.ridgeStroke),
+      spiralStroke: cleanToken(bp.spiralStroke),
+      spiralHiStroke: cleanToken(bp.spiralHiStroke),
+      suckerFill: cleanToken(bp.suckerFill),
+      suckerStroke: cleanToken(bp.suckerStroke),
+      suckerInnerFill: cleanToken(bp.suckerInnerFill),
+      suckerHiFill: cleanToken(bp.suckerHiFill),
+      gradientStops: Array.isArray(bp.gradientStops)
+        ? bp.gradientStops.map((s) => ({
+            offset: cleanToken(s.offset),
+            color: cleanToken(s.color),
+          }))
+        : [],
     };
   }
   return clean;

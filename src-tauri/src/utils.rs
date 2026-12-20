@@ -1018,7 +1018,7 @@ fn capture_monitor_rgb(cursor_x: i32, cursor_y: i32) -> Option<(i32, i32, u32, u
         }
 
         let mut rgb = Vec::with_capacity((width as usize) * (height as usize) * 3);
-        for chunk in pixels.chunks_exact(4) {
+        for chunk in pixels.as_chunks::<4>().0 {
             rgb.push(chunk[2]);
             rgb.push(chunk[1]);
             rgb.push(chunk[0]);
@@ -1145,6 +1145,7 @@ pub fn crop_snip_buffer(_nx: f64, _ny: f64, _nw: f64, _nh: f64, _max_width: u32)
 /// Reads currently selected text from the focused window.
 /// Primary path uses UI Automation `TextPattern::GetSelection` (zero clipboard side effects).
 /// Fallback path synthesizes Ctrl+C with clipboard save/restore and history suppression.
+#[allow(dead_code)]
 pub fn capture_selected_text_windows() -> Option<String> {
     unsafe {
         use windows::Win32::System::Com::{
@@ -1160,7 +1161,7 @@ pub fn capture_selected_text_windows() -> Option<String> {
             KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN,
         };
 
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let com_ok = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
         let uia_text = (|| -> Option<String> {
             let uia: IUIAutomation =
                 CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -1192,7 +1193,9 @@ pub fn capture_selected_text_windows() -> Option<String> {
                 None
             }
         })();
-        CoUninitialize();
+        if com_ok {
+            CoUninitialize();
+        }
 
         if uia_text.is_some() {
             return uia_text;

@@ -490,7 +490,7 @@ export function Pet() {
       setBusy(true);
       setElapsed(0);
       setMood("thinking");
-      setLastPrompt({ prompt: finalPrompt, image: useShot ?? null, sel: useSel ?? null });
+      setLastPrompt({ prompt: typed || t.defaultShotPrompt, image: useShot ?? null, sel: useSel ?? null });
       if (!askExpandedRef.current) {
         askExpandedRef.current = true;
         syncWindowSize("ask", true, null);
@@ -533,6 +533,7 @@ export function Pet() {
   );
 
   const captureFullScreen = useCallback(async () => {
+    modeRef.current = "ask";
     setUiMode("ask");
     askExpandedRef.current = messages.length > 0;
     syncWindowSize("ask", askExpandedRef.current, null);
@@ -540,20 +541,24 @@ export function Pet() {
     setError("");
     try {
       const data = await invoke<string>("capture_screen_for_ai", { maxWidth: 1400 });
+      if (modeRef.current !== "ask") return;
       if (data && data.startsWith("data:image/")) {
         setShot(data);
       } else {
         setError(t.shotError);
       }
     } catch {
-      setError(t.shotError);
+      if (modeRef.current === "ask") setError(t.shotError);
     } finally {
-      setShotBusy(false);
-      window.setTimeout(() => inputRef.current?.focus(), 100);
+      if (modeRef.current === "ask") {
+        setShotBusy(false);
+        window.setTimeout(() => inputRef.current?.focus(), 100);
+      }
     }
   }, [messages.length, syncWindowSize, t.shotError]);
 
   const startSnip = useCallback(async () => {
+    const startedMode = modeRef.current;
     startingSnipRef.current = true;
     finishingSnipRef.current = false;
     snipStartRef.current = null;
@@ -562,9 +567,14 @@ export function Pet() {
     setSnipCur(null);
     try {
       const data = await invoke<SnipData>("start_pet_snip");
+      if (modeRef.current !== startedMode && modeRef.current !== "snip") {
+        invoke("cancel_pet_snip").catch(() => {});
+        return;
+      }
       setSnipData(data);
       setUiMode("snip");
     } catch (err) {
+      if (modeRef.current === "follow") return;
       const msg = typeof err === "string" && err.trim() ? err : t.shotError;
       setError(msg);
       openAskBox({ expanded: false, keepSel: true, keepShot: true, keepError: true });
@@ -696,6 +706,11 @@ export function Pet() {
           snipStartRef.current = null;
           const end = { x: e.clientX, y: e.clientY };
           void finishSnipSelection(start, end);
+        }}
+        onPointerCancel={() => {
+          snipStartRef.current = null;
+          setSnipStart(null);
+          setSnipCur(null);
         }}
       >
         <img className="pet-snip-bg" src={snipData.preview} alt="" draggable={false} />

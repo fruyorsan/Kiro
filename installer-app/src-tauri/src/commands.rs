@@ -61,7 +61,15 @@ pub fn relaunch_elevated(
     all_users: bool,
     desktop_shortcut: bool,
 ) -> Result<(), String> {
-    let mut args = vec![format!("--install-dir=\"{}\"", install_dir), "--auto-install".to_string()];
+    let safe_dir = {
+        let trimmed = install_dir.trim_end_matches(['\\', '/']);
+        if trimmed.len() == 2 && trimmed.ends_with(':') {
+            format!("{trimmed}\\\\")
+        } else {
+            trimmed.to_string()
+        }
+    };
+    let mut args = vec![format!("--install-dir=\"{}\"", safe_dir), "--auto-install".to_string()];
     if all_users {
         args.push("--all-users".to_string());
     }
@@ -112,6 +120,7 @@ pub async fn start_install(
     let app_extract = app.clone();
     let install_path_extract = install_path.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        crate::uninstall::stop_running_kiro();
         crate::payload::extract(&install_path_extract, |p, msg| {
             let _ = app_extract.emit(
                 "install-progress",
@@ -132,12 +141,16 @@ pub async fn start_install(
 
     if let Some(dir) = crate::known_folders::start_menu_programs_dir(all_users) {
         let lnk = dir.join("Kiro.lnk");
-        let _ = crate::shortcuts::create_shortcut(&lnk, &exe_path, "", &exe_path, "Kiro");
+        if let Err(e) = crate::shortcuts::create_shortcut(&lnk, &exe_path, "", &exe_path, "Kiro") {
+            eprintln!("Failed to create Start Menu shortcut {}: {e}", lnk.display());
+        }
     }
     if desktop_shortcut {
         if let Some(dir) = crate::known_folders::desktop_dir(all_users) {
             let lnk = dir.join("Kiro.lnk");
-            let _ = crate::shortcuts::create_shortcut(&lnk, &exe_path, "", &exe_path, "Kiro");
+            if let Err(e) = crate::shortcuts::create_shortcut(&lnk, &exe_path, "", &exe_path, "Kiro") {
+                eprintln!("Failed to create Desktop shortcut {}: {e}", lnk.display());
+            }
         }
     }
 
@@ -147,7 +160,14 @@ pub async fn start_install(
     );
 
     let self_exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let _ = std::fs::copy(&self_exe, &uninstall_exe);
+    let same_exe = match (std::fs::canonicalize(&self_exe), std::fs::canonicalize(&uninstall_exe)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    };
+    if !same_exe {
+        std::fs::copy(&self_exe, &uninstall_exe)
+            .map_err(|e| format!("Failed to copy uninstaller to {}: {e}", uninstall_exe.display()))?;
+    }
 
     let _ = std::fs::write(
         install_path.join(".install-scope"),

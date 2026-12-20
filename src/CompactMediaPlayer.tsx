@@ -162,8 +162,9 @@ export function CompactMediaPlayer({
     if (!isSeekingRef.current) {
       backendPosRef.current = positionMs;
       backendTimeRef.current = positionUpdatedAt || Date.now();
+      setDisplayPosition(Math.min(positionMs, durationMs || Infinity));
     }
-  }, [positionMs, positionUpdatedAt]);
+  }, [positionMs, positionUpdatedAt, durationMs]);
 
   // displayPosition is the live, extrapolated position
   const [displayPosition, setDisplayPosition] = useState(() => {
@@ -185,23 +186,48 @@ export function CompactMediaPlayer({
     return () => clearInterval(interval);
   }, [isPlaying, durationMs]);
 
-  // Seek handlers
-  const handleSeekStart = useCallback(() => {
-    isSeekingRef.current = true;
-  }, []);
-
-  const handleSeekChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    setDisplayPosition(Number(e.target.value));
-  }, []);
+  const displayPositionRef = useRef(displayPosition);
+  displayPositionRef.current = displayPosition;
+  const seekCleanupRef = useRef<(() => void) | null>(null);
 
   const handleSeekEnd = useCallback(() => {
-    const seekPos = displayPosition;
+    if (!isSeekingRef.current) return;
+    if (seekCleanupRef.current) {
+      seekCleanupRef.current();
+      seekCleanupRef.current = null;
+    }
+    const seekPos = displayPositionRef.current;
     isSeekingRef.current = false;
     // Update backend refs to the seek position so extrapolation continues from there
     backendPosRef.current = seekPos;
     backendTimeRef.current = Date.now();
     invoke('media_seek', { positionMs: seekPos }).catch(() => {});
-  }, [displayPosition]);
+  }, []);
+
+  // Seek handlers
+  const handleSeekStart = useCallback(() => {
+    isSeekingRef.current = true;
+    if (seekCleanupRef.current) seekCleanupRef.current();
+    const onRelease = () => handleSeekEnd();
+    window.addEventListener('mouseup', onRelease);
+    window.addEventListener('touchend', onRelease);
+    window.addEventListener('touchcancel', onRelease);
+    seekCleanupRef.current = () => {
+      window.removeEventListener('mouseup', onRelease);
+      window.removeEventListener('touchend', onRelease);
+      window.removeEventListener('touchcancel', onRelease);
+    };
+  }, [handleSeekEnd]);
+
+  useEffect(() => {
+    return () => {
+      if (seekCleanupRef.current) seekCleanupRef.current();
+    };
+  }, []);
+
+  const handleSeekChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    setDisplayPosition(Number(e.target.value));
+  }, []);
 
   const progressPercent = durationMs > 0 ? (displayPosition / durationMs) * 100 : 0;
 

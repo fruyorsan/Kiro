@@ -40,6 +40,7 @@ function formatLiters(ml: number): string {
 
 export function bumpWaterIntake(addMl?: number) {
   const cupMl = Math.max(100, readInt(CUP_ML_KEY, 250));
+  const goal = Math.max(1, readInt(GOAL_KEY, 8));
   const amount = addMl ?? cupMl;
   const gKey = dayKey();
   const mKey = mlDayKey();
@@ -47,16 +48,23 @@ export function bumpWaterIntake(addMl?: number) {
   const curMl = readInt(mKey, curGlasses * cupMl);
   const nextMl = Math.max(0, Math.min(10000, curMl + amount));
   const nextGlasses = Math.round(nextMl / cupMl);
+  let nextStreak = readInt(STREAK_KEY, 0);
   try {
     localStorage.setItem(mKey, String(nextMl));
     localStorage.setItem(gKey, String(nextGlasses));
-    localStorage.setItem(LAST_AT_KEY, String(Date.now()));
+    if (nextMl > curMl) localStorage.setItem(LAST_AT_KEY, String(Date.now()));
+    if (nextMl >= goal * cupMl && localStorage.getItem(STREAK_DAY_KEY) !== gKey) {
+      const prevDay = localStorage.getItem(STREAK_DAY_KEY);
+      nextStreak = prevDay === dayKey(-1) ? nextStreak + 1 : 1;
+      localStorage.setItem(STREAK_KEY, String(nextStreak));
+      localStorage.setItem(STREAK_DAY_KEY, gKey);
+    }
     const syncPayload = {
-      day: dayKey(),
+      day: gKey,
       ml: nextMl,
-      goal: Math.max(1, readInt(GOAL_KEY, 8)),
+      goal,
       cupMl,
-      streak: readInt(STREAK_KEY, 0),
+      streak: nextStreak,
     };
     localStorage.setItem(WATER_SYNC_KEY, JSON.stringify(syncPayload));
     invoke("save_setting", { key: WATER_SYNC_KEY, value: JSON.stringify(syncPayload) }).catch(() => {});
@@ -105,10 +113,22 @@ export function WaterTracker() {
         const k = dayKey();
         if (parsed.day !== k) return;
         const curCup = typeof parsed.cupMl === "number" && parsed.cupMl >= 100 ? parsed.cupMl : Math.max(100, readInt(CUP_ML_KEY, 250));
+        const curGoal = typeof parsed.goal === "number" && parsed.goal > 0 ? parsed.goal : Math.max(1, readInt(GOAL_KEY, 8));
+        if (typeof parsed.cupMl === "number" && parsed.cupMl >= 100) {
+          setCupMl(curCup);
+          localStorage.setItem(CUP_ML_KEY, String(curCup));
+        }
+        if (typeof parsed.goal === "number" && parsed.goal > 0) {
+          setGoal(curGoal);
+          localStorage.setItem(GOAL_KEY, String(curGoal));
+        }
         if (typeof parsed.ml === "number") {
           setMl(parsed.ml);
           localStorage.setItem(`${k}-ml`, String(parsed.ml));
           localStorage.setItem(k, String(Math.round(parsed.ml / curCup)));
+          if (parsed.ml >= curGoal * curCup) {
+            localStorage.setItem(STREAK_DAY_KEY, k);
+          }
         }
         if (typeof parsed.streak === "number") {
           setStreak(parsed.streak);
@@ -135,24 +155,26 @@ export function WaterTracker() {
 
   const commitMl = useCallback(
     (nextMlRaw: number, targetGoalMl = goalMl, curCup = cupMl) => {
+      const today = dayKey();
       const nextMl = Math.max(0, Math.min(10000, nextMlRaw));
       const nextGlasses = Math.round(nextMl / curCup);
+      setKey(today);
       setMl(nextMl);
       try {
-        localStorage.setItem(`${key}-ml`, String(nextMl));
-        localStorage.setItem(key, String(nextGlasses));
+        localStorage.setItem(`${today}-ml`, String(nextMl));
+        localStorage.setItem(today, String(nextGlasses));
         if (nextMl > ml) localStorage.setItem(LAST_AT_KEY, String(Date.now()));
-        if (nextMl >= targetGoalMl && localStorage.getItem(STREAK_DAY_KEY) !== key) {
+        if (nextMl >= targetGoalMl && localStorage.getItem(STREAK_DAY_KEY) !== today) {
           const prevDay = localStorage.getItem(STREAK_DAY_KEY);
           const nextStreak = prevDay === dayKey(-1) ? readInt(STREAK_KEY, 0) + 1 : 1;
           localStorage.setItem(STREAK_KEY, String(nextStreak));
-          localStorage.setItem(STREAK_DAY_KEY, key);
+          localStorage.setItem(STREAK_DAY_KEY, today);
           setStreak(nextStreak);
-          const syncPayload = { day: key, ml: nextMl, goal: Math.round(targetGoalMl / curCup), cupMl: curCup, streak: nextStreak };
+          const syncPayload = { day: today, ml: nextMl, goal: Math.round(targetGoalMl / curCup), cupMl: curCup, streak: nextStreak };
           localStorage.setItem(WATER_SYNC_KEY, JSON.stringify(syncPayload));
           invoke("save_setting", { key: WATER_SYNC_KEY, value: JSON.stringify(syncPayload) }).catch(() => {});
         } else {
-          const syncPayload = { day: key, ml: nextMl, goal: Math.round(targetGoalMl / curCup), cupMl: curCup, streak };
+          const syncPayload = { day: today, ml: nextMl, goal: Math.round(targetGoalMl / curCup), cupMl: curCup, streak };
           localStorage.setItem(WATER_SYNC_KEY, JSON.stringify(syncPayload));
           invoke("save_setting", { key: WATER_SYNC_KEY, value: JSON.stringify(syncPayload) }).catch(() => {});
         }
@@ -161,7 +183,7 @@ export function WaterTracker() {
       }
       window.dispatchEvent(new Event("kiro-water-updated"));
     },
-    [cupMl, goalMl, key, ml, streak]
+    [cupMl, goalMl, ml, streak]
   );
 
   const changeGoal = (n: number) => {

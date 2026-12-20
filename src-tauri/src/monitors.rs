@@ -288,9 +288,28 @@ fn sync_kind(app: &AppHandle, kind: WindowKind, monitors: &[Monitor]) {
     }
 
     for (label, monitor) in &desired {
-        if app.get_webview_window(label).is_none() {
+        if app.get_webview_window(label).is_none() && begin_monitor_spawn(label) {
             crate::services::create_monitor_window(app, kind, label, monitor);
         }
+    }
+}
+
+fn in_flight_monitor_spawns() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static SET: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    SET.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
+fn begin_monitor_spawn(label: &str) -> bool {
+    in_flight_monitor_spawns()
+        .lock()
+        .map(|mut set| set.insert(label.to_string()))
+        .unwrap_or(false)
+}
+
+pub fn finish_monitor_spawn(label: &str) {
+    if let Ok(mut set) = in_flight_monitor_spawns().lock() {
+        set.remove(label);
     }
 }
 

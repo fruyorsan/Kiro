@@ -1867,10 +1867,35 @@ fn icon_from_aumid(aumid: &str) -> Option<String> {
     }
 }
 
+/// RAII guard that balances `CoInitializeEx` without uninitializing an apartment
+/// that was already initialized with a different mode (`RPC_E_CHANGED_MODE`).
+#[cfg(kiro_windows)]
+struct ComGuard(bool);
+
+#[cfg(kiro_windows)]
+impl ComGuard {
+    unsafe fn init_mta() -> Self {
+        let hr = windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_MULTITHREADED,
+        );
+        Self(hr.is_ok())
+    }
+}
+
+#[cfg(kiro_windows)]
+impl Drop for ComGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { windows::Win32::System::Com::CoUninitialize(); }
+        }
+    }
+}
+
 #[cfg(kiro_windows)]
 /// Package family name (Name_PublisherId) from a WindowsApps exe path.
 fn package_family_from_windows_apps_path(path: &str) -> Option<String> {
-    let lower = path.to_lowercase();
+    let lower = path.to_ascii_lowercase();
     let idx = lower.find("\\windowsapps\\")?;
     let rest = &path[idx + "\\windowsapps\\".len()..];
     let folder = rest.split(['\\', '/']).next()?;
@@ -1930,7 +1955,7 @@ fn find_aumid_by_family(family: &str) -> Option<String> {
 /// Package root (the `Name_version__publisher` folder) of an exe inside
 /// WindowsApps, derived straight from the path.
 fn package_root_from_path(path: &str) -> Option<std::path::PathBuf> {
-    let lower = path.to_lowercase();
+    let lower = path.to_ascii_lowercase();
     let idx = lower.find("\\windowsapps\\")?;
     let rest = &path[idx + "\\windowsapps\\".len()..];
     let folder = rest.split(['\\', '/']).next()?;
@@ -2146,10 +2171,14 @@ fn image_size_score(path: &std::path::Path) -> u64 {
             let (w, h) = token.split_at(idx);
             let h = &h[1..];
             if let (Ok(w), Ok(h)) = (w.parse::<u64>(), h.parse::<u64>()) {
-                score = score.max(w * h);
+                if w <= 4096 && h <= 4096 {
+                    score = score.max(w.saturating_mul(h));
+                }
             }
         } else if let Ok(n) = token.parse::<u64>() {
-            score = score.max(n * n);
+            if n <= 4096 {
+                score = score.max(n.saturating_mul(n));
+            }
         }
     }
     score
@@ -2429,13 +2458,11 @@ pub async fn get_app_icon(app: AppHandle, path: String, name: Option<String>, hw
     if aumid_opt.is_some() || packaged_exe {
         let path_owned = path.clone();
         let result = tauri::async_runtime::spawn_blocking(move || {
-            let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
-            let icon = match aumid_opt {
+            let _com = unsafe { ComGuard::init_mta() };
+            match aumid_opt {
                 Some(aumid) => icon_from_aumid(&aumid),
                 None => packaged_exe_icon(&path_owned),
-            };
-            unsafe { windows::Win32::System::Com::CoUninitialize(); }
-            icon
+            }
         }).await.unwrap_or(None);
 
         if let Some(base64) = result {
@@ -2451,22 +2478,20 @@ pub async fn get_app_icon(app: AppHandle, path: String, name: Option<String>, hw
         // use it so browser-host detection (PWA logos) works for those too.
         let path_owned = window_exe.clone().unwrap_or_else(|| path.clone());
         let result = tauri::async_runtime::spawn_blocking(move || unsafe {
-            use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED, CoUninitialize};
             use windows::Win32::UI::WindowsAndMessaging::{GetClassLongPtrW, GCLP_HICON, WM_GETICON, ICON_BIG, SendMessageTimeoutW, SMTO_ABORTIFHUNG};
-            
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+
+            let _com = ComGuard::init_mta();
 
             // Browser-hosted PWAs only show the browser icon on the window, so go by the
             // window's AUMID (command line as fallback).
             if is_browser_host_process(&path_owned) {
                 if let Some(icon) = pwa_icon_for_window(HWND(h as *mut _), &path_owned) {
-                    CoUninitialize();
                     return Some(icon);
                 }
             }
 
             let h_hwnd = HWND(h as *mut _);
-            
+
             let mut h_icon = windows::Win32::UI::WindowsAndMessaging::HICON(GetClassLongPtrW(h_hwnd, GCLP_HICON) as *mut _);
             if h_icon.is_invalid() {
                 h_icon = windows::Win32::UI::WindowsAndMessaging::HICON(GetClassLongPtrW(h_hwnd, windows::Win32::UI::WindowsAndMessaging::GCL_HICON) as *mut _);
@@ -2477,11 +2502,8 @@ pub async fn get_app_icon(app: AppHandle, path: String, name: Option<String>, hw
                 let _ = SendMessageTimeoutW(h_hwnd, WM_GETICON, windows::Win32::Foundation::WPARAM(ICON_BIG as usize), windows::Win32::Foundation::LPARAM(0), SMTO_ABORTIFHUNG, 250, Some(&mut res));
                 if res != 0 { h_icon = windows::Win32::UI::WindowsAndMessaging::HICON(res as *mut _); }
             }
-            
-            let res = if !h_icon.is_invalid() { icon_to_base64(h_icon) } else { None };
-            
-            CoUninitialize();
-            res
+
+            if !h_icon.is_invalid() { icon_to_base64(h_icon) } else { None }
         }).await.unwrap_or(None);
 
         if let Some(base64) = result {
@@ -2503,11 +2525,10 @@ pub async fn get_app_icon(app: AppHandle, path: String, name: Option<String>, hw
     };
     let ck_clone = cache_key.clone();
     let file_icon = tauri::async_runtime::spawn_blocking(move || unsafe {
-        use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED, CoUninitialize};
         use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
         use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
-        
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+
+        let _com = ComGuard::init_mta();
         let result = {
             let (mut actual_path, args) = if path_clone.to_lowercase().ends_with(".lnk") {
                 resolve_shortcut(&path_clone).unwrap_or((path_clone.clone(), String::new()))
@@ -2538,7 +2559,6 @@ pub async fn get_app_icon(app: AppHandle, path: String, name: Option<String>, hw
 
             if let Some(icon) = icon_data {
                 if let Some(cache) = ICON_CACHE.get() { if let Ok(mut lock) = cache.lock() { lock.insert(ck_clone, icon.clone()); } }
-                CoUninitialize();
                 return Some(icon);
             }
 
@@ -2575,7 +2595,6 @@ pub async fn get_app_icon(app: AppHandle, path: String, name: Option<String>, hw
             if actual_path.to_lowercase().starts_with("shell:") {
                 if let Some(icon) = crate::utils::icon_from_parsing_name(&actual_path) {
                     if let Some(cache) = ICON_CACHE.get() { if let Ok(mut lock) = cache.lock() { lock.insert(ck_clone, icon.clone()); } }
-                    CoUninitialize();
                     return Some(icon);
                 }
             }
@@ -2597,7 +2616,6 @@ pub async fn get_app_icon(app: AppHandle, path: String, name: Option<String>, hw
                 Some(base64_icon)
             } else { None }
         };
-        CoUninitialize();
         result.flatten()
     }).await.map_err(|e| e.to_string())?;
 
@@ -3251,6 +3269,7 @@ pub fn pet_ui_busy() -> bool {
 }
 
 #[cfg(kiro_windows)]
+#[allow(dead_code)]
 pub fn point_in_pet_window(x: i32, y: i32) -> bool {
     let wx = PET_WIN_X.load(std::sync::atomic::Ordering::Relaxed);
     let wy = PET_WIN_Y.load(std::sync::atomic::Ordering::Relaxed);
@@ -3476,6 +3495,7 @@ pub fn open_pet_context_menu(app: &AppHandle, x: i32, y: i32) {
 }
 
 #[cfg(kiro_windows)]
+#[allow(dead_code)]
 pub fn open_pet_selection_pill(app: &AppHandle, text: String, x: i32, y: i32) {
     if !PET_FOLLOW_ACTIVE.load(std::sync::atomic::Ordering::SeqCst)
         || PET_FOLLOW_CANCEL.load(std::sync::atomic::Ordering::SeqCst)
@@ -3668,6 +3688,7 @@ pub async fn start_pet_snip(_app: AppHandle) -> Result<SnipStartPayload, String>
 }
 
 #[cfg(kiro_windows)]
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn finish_pet_snip(
     app: AppHandle,
@@ -3779,7 +3800,7 @@ pub fn set_pet_ui_mode(
         return;
     }
     PET_UI_MODE.store(code, std::sync::atomic::Ordering::SeqCst);
-    let steal_focus = matches!(code, 1 | 2 | 3 | 4);
+    let steal_focus = matches!(code, 1..=4);
     let _ = app.run_on_main_thread(move || {
         apply_pet_window_bounds(&win, code, anchor_x, anchor_y, steal_focus);
     });
@@ -4909,10 +4930,16 @@ pub async fn restart_kiro(handle: AppHandle) {
 pub fn relaunch_kiro(handle: &AppHandle) {
     SHUTTING_DOWN.store(true, Ordering::Relaxed);
     clear_keep_awake();
+    crate::fps_boost::shutdown(handle);
     crate::desktop_widgets::destroy_all_windows(handle);
-    if let Some(w) = handle.get_webview_window("main") { if let Ok(hwnd) = w.hwnd() { unregister_appbar_native(hwnd); } }
-    if let Some(w) = handle.get_webview_window("dock") { if let Ok(hwnd) = w.hwnd() { unregister_appbar_native(hwnd); } }
+    for (label, w) in handle.webview_windows() {
+        if crate::state::is_notch_label(&label) || crate::state::is_dock_label(&label) {
+            if let Ok(hwnd) = w.hwnd() { unregister_appbar_native(hwnd); }
+        }
+    }
     if let Some(w) = handle.get_webview_window("settings") { let _ = w.destroy(); }
+    if let Some(w) = handle.get_webview_window("calendar") { let _ = w.destroy(); }
+    if let Some(w) = handle.get_webview_window("notepad") { let _ = w.destroy(); }
     std::env::set_var("KIRO_RESTARTING", "1");
     close_single_instance_handles();
     handle.restart();
@@ -5053,6 +5080,10 @@ pub async fn close_window(hwnd: isize) {
 
 #[cfg(kiro_windows)]
 fn re_register_appbars(app: &AppHandle, settings: &HashMap<String, serde_json::Value>) {
+    let dock_enabled = settings
+        .get("kiro-dock-enabled")
+        .and_then(|v| v.as_str())
+        != Some("false");
     // Read through the same normaliser as everything else: an empty or unknown
     // mode must not look like "not fixed" and strip the appbar.
     let notch_fixed = crate::monitors::normalize_mode(
@@ -5066,7 +5097,7 @@ fn re_register_appbars(app: &AppHandle, settings: &HashMap<String, serde_json::V
     for (label, win) in app.webview_windows() {
         if crate::state::is_notch_label(&label) && notch_fixed {
             crate::services::register_appbar(win);
-        } else if crate::state::is_dock_label(&label) && dock_fixed {
+        } else if crate::state::is_dock_label(&label) && dock_fixed && dock_enabled {
             crate::services::register_dock_appbar(win);
         }
     }
@@ -5303,11 +5334,7 @@ pub async fn capture_window_thumbnail(hwnd: isize, max_width: u32, max_height: u
 #[cfg(kiro_windows)]
 fn get_radio_state_sync(kind: windows::Devices::Radios::RadioKind) -> Result<bool, String> {
     use windows::Devices::Radios::{Radio, RadioState};
-    unsafe {
-        let _ = windows::Win32::System::Com::CoInitializeEx(
-            None, windows::Win32::System::Com::COINIT_MULTITHREADED,
-        );
-    }
+    let _com = unsafe { ComGuard::init_mta() };
     let radios = Radio::GetRadiosAsync()
         .and_then(|op| op.get())
         .map_err(|e| e.to_string())?;
@@ -5324,11 +5351,7 @@ fn get_radio_state_sync(kind: windows::Devices::Radios::RadioKind) -> Result<boo
 #[cfg(kiro_windows)]
 fn set_radio_state_sync(kind: windows::Devices::Radios::RadioKind, enabled: bool) -> Result<(), String> {
     use windows::Devices::Radios::{Radio, RadioState};
-    unsafe {
-        let _ = windows::Win32::System::Com::CoInitializeEx(
-            None, windows::Win32::System::Com::COINIT_MULTITHREADED,
-        );
-    }
+    let _com = unsafe { ComGuard::init_mta() };
     let radios = Radio::GetRadiosAsync()
         .and_then(|op| op.get())
         .map_err(|e| e.to_string())?;
@@ -5569,11 +5592,7 @@ pub async fn get_battery_saver_state() -> Result<bool, String> {
     }
     // Uses Windows Runtime PowerManager - no PowerShell required.
     tauri::async_runtime::spawn_blocking(|| {
-        unsafe {
-            let _ = windows::Win32::System::Com::CoInitializeEx(
-                None, windows::Win32::System::Com::COINIT_MULTITHREADED,
-            );
-        }
+        let _com = unsafe { ComGuard::init_mta() };
         use windows::System::Power::{EnergySaverStatus, PowerManager};
         match PowerManager::EnergySaverStatus() {
             Ok(status) => Ok(status == EnergySaverStatus::On),
@@ -5636,11 +5655,7 @@ pub async fn set_battery_saver(app: tauri::AppHandle, enabled: bool) -> Result<b
 #[tauri::command]
 pub async fn has_battery() -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(|| {
-        unsafe {
-            let _ = windows::Win32::System::Com::CoInitializeEx(
-                None, windows::Win32::System::Com::COINIT_MULTITHREADED,
-            );
-        }
+        let _com = unsafe { ComGuard::init_mta() };
         use windows::System::Power::{BatteryStatus, PowerManager};
         use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
         let mut power = SYSTEM_POWER_STATUS::default();
@@ -5751,7 +5766,7 @@ pub fn get_cpu_usage() -> Result<u32, String> {
         if total == 0 {
             return Ok(0);
         }
-        let usage = ((total - idle_delta) * 100) / total;
+        let usage = (total.saturating_sub(idle_delta).saturating_mul(100) / total).min(100);
         Ok(usage as u32)
     }
 }
@@ -5950,10 +5965,16 @@ fn perch_watcher(app: AppHandle) {
             let mut y = from_y;
             let mut vy = 40.0f32;
             for _ in 0..20 {
+                if PET_FOLLOW_ACTIVE.load(Ordering::SeqCst) || SHUTTING_DOWN.load(Ordering::Relaxed) {
+                    return;
+                }
                 vy += 240.0;
                 y += (vy * 0.02) as i32;
                 let _ = win.set_position(tauri::PhysicalPosition::new(from_x, y));
                 std::thread::sleep(Duration::from_millis(20));
+            }
+            if PET_FOLLOW_ACTIVE.load(Ordering::SeqCst) {
+                return;
             }
             let _ = win.hide();
             let _ = win.set_size(tauri::PhysicalSize::new(1, 1));
@@ -6005,7 +6026,24 @@ fn perch_watcher(app: AppHandle) {
             let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32;
             let w = rect.right - rect.left;
             let h = rect.bottom - rect.top;
-            let (sw, sh) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+            let (sw, sh) = unsafe {
+                use windows::Win32::Graphics::Gdi::{
+                    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+                };
+                let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                let mut mi = MONITORINFO {
+                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                if GetMonitorInfoW(mon, &mut mi).as_bool() {
+                    (
+                        mi.rcMonitor.right - mi.rcMonitor.left,
+                        mi.rcMonitor.bottom - mi.rcMonitor.top,
+                    )
+                } else {
+                    (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN))
+                }
+            };
             let has_bar = style & WS_CAPTION.0 != 0 && style & WS_CHILD.0 == 0;
             // Fullscreen and maximized windows have their "top edge" under the
             // notch or off-screen, so there is nothing to sit on.
@@ -6101,10 +6139,12 @@ fn perch_watcher(app: AppHandle) {
 /// about 62% of the height, so the window is lifted by that much.
 #[cfg(kiro_windows)]
 fn perch_position(app: &AppHandle, rect: &windows::Win32::Foundation::RECT) -> (i32, i32) {
-    let (w, h) = app
+    let scale = app
         .get_webview_window("pet")
-        .and_then(|win| win.outer_size().ok().map(|s| (s.width as i32, s.height as i32)))
-        .unwrap_or((188, 212));
+        .and_then(|win| win.scale_factor().ok())
+        .unwrap_or(1.0);
+    let w = (150.0 * scale).round() as i32;
+    let h = (170.0 * scale).round() as i32;
     let feet = (h as f32 * 0.62) as i32;
     let x = (rect.left + rect.right) / 2 - w / 2;
     let y = rect.top - feet + 2;
@@ -6503,7 +6543,7 @@ pub fn setup_settings_watcher(app: AppHandle) {
                 _ => return,
             };
 
-            let mut notify_buffer = [0u8; 4096];
+            let mut notify_buffer = [0u32; 1024];
             let mut bytes_returned = 0u32;
 
             loop {
@@ -6516,7 +6556,7 @@ pub fn setup_settings_watcher(app: AppHandle) {
                 let watched = ReadDirectoryChangesW(
                     dir_handle,
                     notify_buffer.as_mut_ptr() as *mut _,
-                    notify_buffer.len() as u32,
+                    std::mem::size_of_val(&notify_buffer) as u32,
                     false,
                     FILE_NOTIFY_CHANGE_LAST_WRITE
                         | FILE_NOTIFY_CHANGE_FILE_NAME
@@ -6740,7 +6780,7 @@ fn shelf_shell_thumbnail(path: &str) -> Option<String> {
     use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_THUMBNAILONLY};
 
     unsafe {
-        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        let _com = ComGuard::init_mta();
         let factory: IShellItemImageFactory = SHCreateItemFromParsingName(&windows::core::HSTRING::from(path), None).ok()?;
         let hbitmap = factory
             .GetImage(SIZE { cx: 256, cy: 256 }, SIIGBF(SIIGBF_THUMBNAILONLY.0 | SIIGBF_BIGGERSIZEOK.0))
@@ -6915,8 +6955,8 @@ pub fn pointer_over_notch(window: Window) -> bool {
     let scale = window.scale_factor().unwrap_or(1.0);
     let left = win_pos.x + (r.x as f64 * scale) as i32;
     let right = left + (r.width as f64 * scale) as i32;
-    let top = win_pos.y;
-    let bottom = win_pos.y + (r.height as f64 * scale) as i32;
+    let top = win_pos.y + (r.y as f64 * scale) as i32;
+    let bottom = top + (r.height as f64 * scale) as i32;
     pt.x >= left && pt.x <= right && pt.y >= top && pt.y <= bottom
 }
 

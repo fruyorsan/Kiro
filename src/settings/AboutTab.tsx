@@ -148,12 +148,14 @@ export function AboutTab({
   const getExportLabel = () => {
     if (exportStatus === "exporting") return t("about.export.working");
     if (exportStatus === "success") return t("about.export.done");
+    if (exportStatus === "error") return t("about.pill.error");
     return t("about.export");
   };
 
   const getImportLabel = () => {
     if (importStatus === "importing") return t("about.import.working");
     if (importStatus === "success") return t("about.import.done");
+    if (importStatus === "error") return t("about.pill.error");
     return t("about.import");
   };
 
@@ -287,7 +289,7 @@ export function AboutTab({
           desc={getUpdateDesc()}
           action
           divider={false}
-          onClick={() => (updateStatus === "available" ? installUpdate() : checkForUpdates())}
+          onClick={pillBusy ? undefined : () => (updateStatus === "available" ? installUpdate() : checkForUpdates())}
         />
       </div>
 

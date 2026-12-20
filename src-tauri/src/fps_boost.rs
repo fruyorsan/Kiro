@@ -403,7 +403,10 @@ fn set_process_boost(pid: u32) -> Option<SavedProcess> {
 
         let priority = GetPriorityClass(process);
 
-        let mut throttling = PROCESS_POWER_THROTTLING_STATE::default();
+        let mut throttling = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ..Default::default()
+        };
         let throttle_ok = GetProcessInformation(
             process,
             windows::Win32::System::Threading::ProcessPowerThrottling,
@@ -443,9 +446,9 @@ fn set_process_boost(pid: u32) -> Option<SavedProcess> {
         }
 
         if memory_ok {
-            // 7 = MEMORY_PRIORITY_HIGH. The crate only exposes up to NORMAL.
+            // Windows accepts memory priorities 1..=5 (MEMORY_PRIORITY_NORMAL = 5).
             let high = MEMORY_PRIORITY_INFORMATION {
-                MemoryPriority: MEMORY_PRIORITY(7),
+                MemoryPriority: MEMORY_PRIORITY(5),
             };
             let _ = SetProcessInformation(
                 process,
@@ -679,8 +682,12 @@ fn apply_profile_for(app: &AppHandle, exe: &str) -> Result<(), String> {
             file.profiles.len() - 1
         }
     };
-    // Back up the current values before touching anything, then write.
+    // Back up the current values only before Kiro applies the profile;
+    // re-applying while already applied would overwrite the original backup.
     let profile = &mut file.profiles[position];
+    if profile.applied {
+        return Ok(());
+    }
     profile.gpu_previous = reg_get_string(HKEY_CURRENT_USER, GPU_KEY, exe);
     profile.layers_previous = reg_get_string(HKEY_CURRENT_USER, LAYERS_KEY, exe);
     let gpu_before = profile.gpu_previous.clone();

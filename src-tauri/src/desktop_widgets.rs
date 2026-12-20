@@ -97,41 +97,38 @@ fn default_position_for(app: &AppHandle, id: &str) -> WidgetPlacement {
     let (_, w, h) = widget_spec(id).unwrap_or(("clock", 224.0, 120.0));
     let slot = WIDGET_SPECS.iter().position(|(k, _, _)| *k == id).unwrap_or(0);
 
-    let (work_left, work_top, work_right, work_bottom) = app
-        .primary_monitor()
-        .ok()
-        .flatten()
+    let (scale, work_left, work_top, work_right, work_bottom) = crate::monitors::primary_monitor(app)
         .map(|m| {
-            let scale = m.scale_factor().max(0.5);
+            let s = m.scale_factor().max(0.5);
             let wa = m.work_area();
-            let left = wa.position.x as f64 / scale;
-            let top = wa.position.y as f64 / scale;
-            let right = left + wa.size.width as f64 / scale;
-            let bottom = top + wa.size.height as f64 / scale;
-            (left, top, right, bottom)
+            let left = wa.position.x as f64;
+            let top = wa.position.y as f64;
+            let right = left + wa.size.width as f64;
+            let bottom = top + wa.size.height as f64;
+            (s, left, top, right, bottom)
         })
-        .unwrap_or((0.0, 0.0, 1920.0, 1040.0));
+        .unwrap_or((1.0, 0.0, 0.0, 1920.0, 1040.0));
 
-    let gap = 14.0;
-    let margin_right = 28.0;
-    let col_step = 286.0;
+    let gap = 14.0 * scale;
+    let margin_right = 28.0 * scale;
+    let col_step = 286.0 * scale;
     let mut col = 0usize;
-    let mut y = work_top + 64.0;
+    let mut y = work_top + 64.0 * scale;
 
-    for i in 0..slot {
-        let (_, _, prev_h) = WIDGET_SPECS[i];
-        y += prev_h + gap;
-        if y + h > work_bottom - 48.0 {
+    for &(_, _, prev_h) in WIDGET_SPECS.iter().take(slot) {
+        y += prev_h * scale + gap;
+        if y + h * scale > work_bottom - 48.0 * scale {
             col += 1;
-            y = work_top + 64.0;
+            y = work_top + 64.0 * scale;
         }
     }
-    if y + h > work_bottom - 48.0 {
+    if y + h * scale > work_bottom - 48.0 * scale {
         col += 1;
-        y = work_top + 64.0;
+        y = work_top + 64.0 * scale;
     }
 
-    let x = (work_right - w - margin_right - (col as f64) * col_step).max(work_left + 16.0);
+    let x = (work_right - w * scale - margin_right - (col as f64) * col_step)
+        .max(work_left + 16.0 * scale);
 
     WidgetPlacement {
         x: x.round(),
@@ -145,31 +142,28 @@ fn clamp_placement(app: &AppHandle, id: &str, placement: WidgetPlacement) -> Wid
     let (_, w, h) = widget_spec(id).unwrap_or(("clock", 224.0, 120.0));
     let min_visible = 48.0;
 
-    let mut monitors: Vec<(f64, f64, f64, f64)> = app
-        .available_monitors()
-        .ok()
-        .unwrap_or_default()
+    let mut monitors: Vec<(f64, f64, f64, f64, f64)> = crate::monitors::available_monitors(app)
         .into_iter()
         .map(|m| {
             let scale = m.scale_factor().max(0.5);
             let wa = m.work_area();
-            let left = wa.position.x as f64 / scale;
-            let top = wa.position.y as f64 / scale;
-            let right = left + wa.size.width as f64 / scale;
-            let bottom = top + wa.size.height as f64 / scale;
-            (left, top, right, bottom)
+            let left = wa.position.x as f64;
+            let top = wa.position.y as f64;
+            let right = left + wa.size.width as f64;
+            let bottom = top + wa.size.height as f64;
+            (scale, left, top, right, bottom)
         })
         .collect();
 
     if monitors.is_empty() {
-        if let Ok(Some(m)) = app.primary_monitor() {
+        if let Some(m) = crate::monitors::primary_monitor(app) {
             let scale = m.scale_factor().max(0.5);
             let wa = m.work_area();
-            let left = wa.position.x as f64 / scale;
-            let top = wa.position.y as f64 / scale;
-            let right = left + wa.size.width as f64 / scale;
-            let bottom = top + wa.size.height as f64 / scale;
-            monitors.push((left, top, right, bottom));
+            let left = wa.position.x as f64;
+            let top = wa.position.y as f64;
+            let right = left + wa.size.width as f64;
+            let bottom = top + wa.size.height as f64;
+            monitors.push((scale, left, top, right, bottom));
         }
     }
 
@@ -177,10 +171,10 @@ fn clamp_placement(app: &AppHandle, id: &str, placement: WidgetPlacement) -> Wid
         return placement;
     }
 
-    let is_visible_on_any = monitors.iter().any(|&(left, top, right, bottom)| {
-        let overlap_x = (placement.x + w).min(right) - placement.x.max(left);
-        let overlap_y = (placement.y + h).min(bottom) - placement.y.max(top);
-        overlap_x >= min_visible && overlap_y >= min_visible
+    let is_visible_on_any = monitors.iter().any(|&(scale, left, top, right, bottom)| {
+        let overlap_x = (placement.x + w * scale).min(right) - placement.x.max(left);
+        let overlap_y = (placement.y + h * scale).min(bottom) - placement.y.max(top);
+        overlap_x >= min_visible * scale && overlap_y >= min_visible * scale
     });
 
     if is_visible_on_any {
@@ -353,7 +347,10 @@ fn present_widget(win: &WebviewWindow, placement: &WidgetPlacement, bring_to_top
         }
     }
     let _ = win.set_always_on_top(placement.pinned);
-    let _ = win.set_position(tauri::LogicalPosition::new(placement.x, placement.y));
+    let _ = win.set_position(tauri::PhysicalPosition::new(
+        placement.x.round() as i32,
+        placement.y.round() as i32,
+    ));
     let _ = win.show();
     apply_desktop_layer(win, placement.pinned, bring_to_top);
 }
@@ -400,7 +397,6 @@ fn spawn_or_show_widget(
     let build_res = WebviewWindowBuilder::new(app, &label, url)
         .title(format!("Kiro Widget - {id}"))
         .inner_size(width, height)
-        .position(placement.x, placement.y)
         .decorations(false)
         .transparent(true)
         .resizable(false)
@@ -427,6 +423,15 @@ fn spawn_or_show_widget(
         }
     };
 
+    // Re-check enabled state and shutdown after async build so toggling off
+    // mid-build cannot leave a ghost window visible.
+    if crate::state::SHUTTING_DOWN.load(Ordering::Relaxed)
+        || !load_state(app).enabled.iter().any(|e| e == id)
+    {
+        let _ = win.destroy();
+        return Ok(());
+    }
+
     let win_present = win.clone();
     let p_present = placement.clone();
     let _ = app.run_on_main_thread(move || {
@@ -442,17 +447,16 @@ fn spawn_or_show_widget(
     let id_owned = id.to_string();
     win.on_window_event(move |event| match event {
         WindowEvent::Moved(phys_pos) => {
-            let scale = win_for_events.scale_factor().unwrap_or(1.0).max(0.5);
-            let lx = (phys_pos.x as f64 / scale).round();
-            let ly = (phys_pos.y as f64 / scale).round();
+            let px = phys_pos.x as f64;
+            let py = phys_pos.y as f64;
             let gen = MOVE_COUNTER.fetch_add(1, Ordering::Relaxed);
             if let Ok(mut map) = move_gen_map().lock() {
                 map.insert(id_owned.clone(), gen);
             }
             let ah = app_for_events.clone();
             let id_save = id_owned.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(400));
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
                 let is_latest = move_gen_map()
                     .lock()
                     .ok()
@@ -472,11 +476,11 @@ fn spawn_or_show_widget(
                     .positions
                     .entry(id_save.clone())
                     .or_insert_with(|| default_position_for(&ah, &id_save));
-                if (entry.x - lx).abs() < 0.5 && (entry.y - ly).abs() < 0.5 {
+                if (entry.x - px).abs() < 0.5 && (entry.y - py).abs() < 0.5 {
                     return;
                 }
-                entry.x = lx;
-                entry.y = ly;
+                entry.x = px;
+                entry.y = py;
                 let _ = save_state(&ah, &state);
             });
         }

@@ -12,7 +12,7 @@ fn kiro_running() -> bool {
         .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("kiro.exe"))
 }
 
-fn stop_running_kiro() {
+pub(crate) fn stop_running_kiro() {
     let _ = std::process::Command::new("taskkill")
         .args(["/IM", "kiro.exe"])
         .creation_flags(CREATE_NO_WINDOW)
@@ -89,7 +89,7 @@ fn remove_app_files_command(install_dir: &Path, all_users: bool) -> String {
         .map(|f| install_dir.join(f).to_string_lossy().replace('\'', "''"))
         .collect();
     let files = paths.iter().map(|p| format!("'{p}'")).collect::<Vec<_>>().join(", ");
-    let del_args = paths.iter().map(|p| format!("\"{p}\"")).collect::<Vec<_>>().join(" ");
+    let ps_files = paths.iter().map(|p| format!("''{p}''")).collect::<Vec<_>>().join(",");
     format!(
         "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
          $files = @({files}); \
@@ -99,8 +99,8 @@ fn remove_app_files_command(install_dir: &Path, all_users: bool) -> String {
            if ((& $left).Count) {{ Start-Sleep -Milliseconds 500 }} \
          }}; \
          if ((& $left).Count) {{ \
-           Add-Content (Join-Path $env:TEMP 'kiro-uninstall.log') (\"Could not remove Kiro files from {dir}: \" + ($failed | Out-String)); \
-           New-ItemProperty -Path '{run_once}' -Name 'KiroCleanup' -Value 'cmd /c del /f /q {del_args}' -Force -ErrorAction SilentlyContinue | Out-Null \
+           Add-Content (Join-Path $env:TEMP 'kiro-uninstall.log') ('Could not remove Kiro files from {dir}: ' + ($failed | Out-String)); \
+           New-ItemProperty -Path '{run_once}' -Name 'KiroCleanup' -Value ('powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command \"Remove-Item -LiteralPath @({ps_files}) -Force -ErrorAction SilentlyContinue\"') -Force -ErrorAction SilentlyContinue | Out-Null \
          }}",
         pid = std::process::id(),
         run_once = run_once_key(all_users)
@@ -134,8 +134,8 @@ pub fn uninstall(install_dir: &Path, all_users: bool, shortcuts: &[PathBuf]) -> 
                if (Test-Path -LiteralPath '{dir}') {{ Start-Sleep -Milliseconds 500 }} \
              }}; \
              if (Test-Path -LiteralPath '{dir}') {{ \
-               Add-Content (Join-Path $env:TEMP 'kiro-uninstall.log') (\"Could not remove {dir}: \" + ($failed | Out-String)); \
-               New-ItemProperty -Path '{run_once}' -Name 'KiroCleanup' -Value 'cmd /c rd /s /q \"{dir}\"' -Force -ErrorAction SilentlyContinue | Out-Null \
+               Add-Content (Join-Path $env:TEMP 'kiro-uninstall.log') ('Could not remove {dir}: ' + ($failed | Out-String)); \
+               New-ItemProperty -Path '{run_once}' -Name 'KiroCleanup' -Value ('powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command \"Remove-Item -LiteralPath ''{dir}'' -Recurse -Force -ErrorAction SilentlyContinue\"') -Force -ErrorAction SilentlyContinue | Out-Null \
              }}",
             pid = pid,
             dir = dir_str,

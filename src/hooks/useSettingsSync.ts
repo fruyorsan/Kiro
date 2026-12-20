@@ -46,17 +46,23 @@ export function useSettingsSync(
       "settings-changed",
       (event) => {
         const { key, value } = event.payload;
-        if (value !== null && value !== undefined) {
-          // Mirror the write into this window's localStorage. The sender already
-          // persisted the same value, but WebView2 windows each keep their own
-          // in-memory copy: the notch reading localStorage (theme, AI key, dock
-          // delay, ...) could otherwise keep the stale value until a restart and
-          // ignore the change the user just made in Settings.
-          localStorage.setItem(key, storageText(value));
+        try {
+          if (value !== null && value !== undefined) {
+            // Mirror the write into this window's localStorage. The sender already
+            // persisted the same value, but WebView2 windows each keep their own
+            // in-memory copy: the notch reading localStorage (theme, AI key, dock
+            // delay, ...) could otherwise keep the stale value until a restart and
+            // ignore the change the user just made in Settings.
+            localStorage.setItem(key, storageText(value));
+          } else if (value === null) {
+            localStorage.removeItem(key);
+          }
+        } catch {
+          // storage full or unavailable
         }
         const handler = handlersRef.current[key];
-        if (handler && value !== null && value !== undefined) {
-          handler(convertSettingValue(value));
+        if (handler && value !== undefined) {
+          handler(value === null ? null : convertSettingValue(value));
         }
       }
     );
@@ -65,16 +71,19 @@ export function useSettingsSync(
       "settings-external-changed",
       (event) => {
         const { key, value } = event.payload;
-
-        if (value !== null) {
-          localStorage.setItem(key, storageText(value));
-        } else {
-          localStorage.removeItem(key);
+        try {
+          if (value !== null && value !== undefined) {
+            localStorage.setItem(key, storageText(value));
+          } else if (value === null) {
+            localStorage.removeItem(key);
+          }
+        } catch {
+          // storage full or unavailable
         }
 
         const handler = handlersRef.current[key];
-        if (handler && value !== null && value !== undefined) {
-          handler(convertSettingValue(value));
+        if (handler && value !== undefined) {
+          handler(value === null ? null : convertSettingValue(value));
         }
       }
     );

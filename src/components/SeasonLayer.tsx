@@ -1655,15 +1655,22 @@ export const SeasonLayer = memo(function SeasonLayer({
   const frostSpreadEnabled = useFrostSpread();
   const audioReactiveSetting = useAudioReactive();
   const petSettings = usePetSettings();
+  const petNameValueRef = useRef(petSettings.name);
+  petNameValueRef.current = petSettings.name;
   const packVer = useInstalledPacks();
 
+  const prevPackRef = useRef<string | null>(null);
   useEffect(() => {
-    activatePackStyle(season);
+    const prevPack = prevPackRef.current;
+    prevPackRef.current = season;
+    activatePackStyle(season, prevPack);
     invoke("set_season_pointer_wanted", {
       enabled: !!getLoadedPack(season)?.behavior?.lanternSelector,
     }).catch(() => {});
     return () => {
-      activatePackStyle(null);
+      activatePackStyle(null, season);
+      prevPackRef.current = null;
+      invoke("set_season_pointer_wanted", { enabled: false }).catch(() => {});
     };
   }, [season, packVer]);
   const entitlements = useEntitlements();
@@ -1775,7 +1782,7 @@ export const SeasonLayer = memo(function SeasonLayer({
       if (!sim.petAllowed || !pSeason || !cr.active) return;
       const pPack = getLoadedPack(pSeason);
       const tr = dateLocale().startsWith("tr");
-      const petName = petSettings.name;
+      const petName = petNameValueRef.current;
       cr.sleeping = false;
       cr.awakeFor = 16;
       cr.pauseTimer = 0;

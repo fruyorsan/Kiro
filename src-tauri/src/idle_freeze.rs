@@ -144,7 +144,7 @@ const IDLE_JS: &str = r#"(function () {
     if (!document.documentElement) return;
     hookWake();
     var i;
-    if on {
+    if (on) {
       hookRaf();
       state.frozen = true;
     } else if (state.rafHooked && state.frozen) {

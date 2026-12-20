@@ -720,18 +720,29 @@ pub async fn load_pinned_apps(app: AppHandle) -> Vec<AppInfo> {
             }
         }
     }
-    // Fresh profile: a small, desktop-agnostic starting set.
+    // Fresh profile: a small, desktop-agnostic starting set. Resolve real
+    // `.desktop` files when available so launching via `gio launch` works.
+    let resolve_desktop = |desktop_id: &str, fallback_bin: &str| -> String {
+        let filename = format!("{desktop_id}.desktop");
+        for dir in crate::services::application_dirs() {
+            let candidate = dir.join(&filename);
+            if candidate.is_file() {
+                return candidate.to_string_lossy().to_string();
+            }
+        }
+        fallback_bin.to_string()
+    };
     let defaults = [
-        ("Files", "org.gnome.Nautilus", "system-file-manager"),
-        ("Terminal", "org.gnome.Terminal", "utilities-terminal"),
-        ("Browser", "firefox", "web-browser"),
-        ("Settings", "kiro-settings", "preferences-system"),
+        ("Files", resolve_desktop("org.gnome.Nautilus", "nautilus"), "system-file-manager"),
+        ("Terminal", resolve_desktop("org.gnome.Terminal", "gnome-terminal"), "utilities-terminal"),
+        ("Browser", resolve_desktop("firefox", "firefox"), "web-browser"),
+        ("Settings", "kiro-settings".to_string(), "preferences-system"),
     ];
     defaults
-        .iter()
+        .into_iter()
         .map(|(name, path, _icon)| AppInfo {
-            name: (*name).into(),
-            path: (*path).into(),
+            name: name.into(),
+            path,
             icon: None,
             is_running: false,
             hwnd: None,
@@ -1275,6 +1286,28 @@ pub fn open_dock_extra(target: String) -> Result<(), String> {
             .map(|_| ())
             .map_err(|e| format!("could not open the trash: {e}"));
     }
+    if target == "/" {
+        return Command::new("gio")
+            .args(["open", "/"])
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("could not open root filesystem: {e}"));
+    }
+    let allowed_mount = target.starts_with("/media/")
+        || target.starts_with("/run/media/")
+        || target.starts_with("/mnt/");
+    if allowed_mount
+        && !std::path::Path::new(&target)
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+        && std::path::Path::new(&target).exists()
+    {
+        return Command::new("gio")
+            .args(["open", &target])
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string());
+    }
     if target.len() == 1 {
         // A single letter is a drive on Windows; on Linux removable media is
         // mounted under /media or /run/media, so open the mount root instead.
@@ -1411,8 +1444,8 @@ fn pointer_over_notch_here(window: &Window, label: &str) -> bool {
     let scale = window.scale_factor().unwrap_or(1.0);
     let left = win_pos.x + (r.x as f64 * scale) as i32;
     let right = left + (r.width as f64 * scale) as i32;
-    let top = win_pos.y;
-    let bottom = win_pos.y + (r.height as f64 * scale) as i32;
+    let top = win_pos.y + (r.y as f64 * scale) as i32;
+    let bottom = top + (r.height as f64 * scale) as i32;
     cursor.x >= left as f64
         && cursor.x <= right as f64
         && cursor.y >= top as f64

@@ -372,12 +372,17 @@ function NoteWidget() {
   const saveTimer = useRef<number | undefined>(undefined);
   const flashTimer = useRef<number | undefined>(undefined);
 
+  const pendingLocalRef = useRef(false);
+  const latestTextRef = useRef(text);
+  latestTextRef.current = text;
+
   useEffect(() => {
     invoke<Record<string, unknown>>("load_settings")
       .then((s) => {
         const remote = s[STICKY_NOTE_KEY];
-        if (typeof remote === "string") {
+        if (!pendingLocalRef.current && typeof remote === "string") {
           setText(remote);
+          latestTextRef.current = remote;
           try {
             localStorage.setItem(STICKY_NOTE_KEY, remote);
           } catch {}
@@ -386,7 +391,10 @@ function NoteWidget() {
       .catch(() => {});
     const unlisten = listen<{ key: string; value: unknown }>("settings-changed", (e) => {
       if (e.payload.key === STICKY_NOTE_KEY && typeof e.payload.value === "string") {
+        // Ignore stale echoes while the user has newer unsaved text locally.
+        if (pendingLocalRef.current && e.payload.value !== latestTextRef.current) return;
         setText(e.payload.value);
+        latestTextRef.current = e.payload.value;
       }
     });
     return () => {
@@ -398,6 +406,8 @@ function NoteWidget() {
 
   const persist = (val: string) => {
     setText(val);
+    latestTextRef.current = val;
+    pendingLocalRef.current = true;
     try {
       localStorage.setItem(STICKY_NOTE_KEY, val);
     } catch {}
@@ -405,11 +415,14 @@ function NoteWidget() {
     saveTimer.current = window.setTimeout(() => {
       invoke("save_setting", { key: STICKY_NOTE_KEY, value: val })
         .then(() => {
+          if (latestTextRef.current === val) pendingLocalRef.current = false;
           setSavedLabel(t("notepad.saved"));
           window.clearTimeout(flashTimer.current);
           flashTimer.current = window.setTimeout(() => setSavedLabel(""), 1400);
         })
-        .catch(() => {});
+        .catch(() => {
+          if (latestTextRef.current === val) pendingLocalRef.current = false;
+        });
     }, 400);
   };
 
@@ -480,8 +493,13 @@ function WaterWidget() {
     const unlisten = listen<{ key: string; value: unknown }>("settings-changed", (e) => {
       if (e.payload.key === WATER_SYNC_KEY) applySync(e.payload.value);
     });
+    const rollover = window.setInterval(() => {
+      const today = todayWaterKey();
+      setState((prev) => (prev.day === today ? prev : { ...prev, day: today, ml: 0 }));
+    }, 60_000);
     return () => {
       unlisten.then((f) => f());
+      window.clearInterval(rollover);
     };
   }, [applySync]);
 
@@ -493,7 +511,7 @@ function WaterWidget() {
     let nextStreak = state.streak;
     if (nextMl >= goalMl && localStorage.getItem(WATER_STREAK_DAY_KEY) !== day) {
       const prevDay = localStorage.getItem(WATER_STREAK_DAY_KEY);
-      nextStreak = prevDay === todayWaterKey(-1) ? nextStreak + 1 : Math.max(1, nextStreak);
+      nextStreak = prevDay === todayWaterKey(-1) ? nextStreak + 1 : 1;
       try {
         localStorage.setItem(WATER_STREAK_DAY_KEY, day);
         localStorage.setItem(WATER_STREAK_KEY, String(nextStreak));
@@ -510,6 +528,7 @@ function WaterWidget() {
     try {
       localStorage.setItem(`${day}-ml`, String(nextMl));
       localStorage.setItem(day, String(Math.round(nextMl / state.cupMl)));
+      if (nextMl > curMl) localStorage.setItem("kiro-water-last-at", String(Date.now()));
       localStorage.setItem(WATER_SYNC_KEY, JSON.stringify(payload));
     } catch {}
     invoke("save_setting", { key: WATER_SYNC_KEY, value: JSON.stringify(payload) }).catch(() => {});
@@ -638,19 +657,29 @@ function PomodoroWidget() {
   const circ = 2 * Math.PI * r;
   const dashOffset = circ * (1 - progress);
 
+  const endAtRef = useRef<number | null>(null);
+  const completedRef = useRef(false);
+
   useEffect(() => {
-    if (!running) return;
+    if (!running) {
+      endAtRef.current = null;
+      return;
+    }
+    completedRef.current = false;
+    endAtRef.current = Date.now() + remaining * 1000;
     const id = window.setInterval(() => {
-      setRemaining((prev) => {
-        if (prev <= 1) {
-          setRunning(false);
-          if (modeIdx === 0) setDoneCount((c) => Math.min(4, c + 1));
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+      if (endAtRef.current === null) return;
+      const left = Math.max(0, Math.ceil((endAtRef.current - Date.now()) / 1000));
+      setRemaining(left);
+      if (left <= 0 && !completedRef.current) {
+        completedRef.current = true;
+        endAtRef.current = null;
+        setRunning(false);
+        if (modeIdx === 0) setDoneCount((c) => Math.min(4, c + 1));
+      }
+    }, 250);
     return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [running, modeIdx]);
 
   const selectMode = (idx: number) => {
