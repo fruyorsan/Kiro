@@ -1,4 +1,4 @@
-﻿import { useState, useEffect, useLayoutEffect, useMemo, useRef, memo, type MouseEvent as ReactMouseEvent } from 'react';
+﻿import { Suspense, lazy, useState, useEffect, useLayoutEffect, useMemo, useRef, memo, type MouseEvent as ReactMouseEvent } from 'react';
 import { motion, AnimatePresence, Reorder } from 'framer-motion';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -17,7 +17,11 @@ import { setVisibleInterval, setRegionInterval } from "./hooks/visibleInterval";
 import { appAttention } from "./attention";
 import { DockSearch, loadInstalledApps, normalizeSearchText } from "./components/DockSearch";
 import { useKiroLogo } from "./kiroLogo";
-import { SeasonLayer } from "./components/SeasonLayer";
+// Deferred like the notch copy: the season layer does not delay the dock's
+// first frame, and the local chunk is evaluated right after mount.
+const SeasonLayer = lazy(() =>
+  import("./components/SeasonLayer").then((m) => ({ default: m.SeasonLayer })),
+);
 import { Zap } from "lucide-react";
 interface AppInfo {
   name: string;
@@ -358,15 +362,6 @@ const Dock = memo(function Dock() {
 
   const [pinnedApps, setPinnedApps] = useState<AppInfo[]>([]);
   const [activeApps, setActiveApps] = useState<AppInfo[]>([]);
-  // Apps the user removed from the dock by hand while they were still running.
-  // The dock mirrors every open window, so without this "Dock'tan Kaldır" looked
-  // like a dead button: the pin was gone but the icon stayed until the app was
-  // closed. Entries are kept as AppInfo, not keys, because the pin and the
-  // running window can describe the same app with different identities (exe vs
-  // .lnk vs AUMID) and a key-only match left the duplicate icon on screen.
-  // An entry is dropped as soon as that app stops running, so the next launch
-  // shows it again like any other running app.
-  const [hiddenUnpinned, setHiddenUnpinned] = useState<AppInfo[]>([]);
   const iconsRef = useRef<Record<string, string>>({});
   const [, setIconsTick] = useState(0); 
   const [dockMode, setDockMode] = useState(() => {
@@ -1114,15 +1109,9 @@ const Dock = memo(function Dock() {
     let newPinned;
     if (app.is_pinned) {
       // itemKey is exact: a pin stored as a .lnk/AUMID and a running window
-      // pointing at the .exe have different keys, so "Dock'tan Kaldır" did
-      // nothing and the icon stayed. Remove every entry that is the same app.
+      // pointing at the .exe have different keys. Remove every matching pin
+      // entry, and leave the app visible on the dock if it is still running.
       newPinned = pinnedApps.filter(a => itemKey(a) !== itemKey(app) && !isSameApp(a, app));
-      // A running app still owns a window, and the dock lists running windows
-      // too, so dropping the pin alone left the icon in place. Remember it
-      // until the app exits so the click visibly does what it says.
-      if (app.is_running) {
-        setHiddenUnpinned(prev => (prev.some(h => itemKey(h) === itemKey(app)) ? prev : [...prev, app]));
-      }
     } else {
       // Same app pinned under another entry shape (running window vs shortcut) must not duplicate.
       if (pinnedApps.some(a => isSameApp(a, app))) return;
@@ -1399,25 +1388,12 @@ const Dock = memo(function Dock() {
         && !matchedRunningKeys.has(appIdentity(a.path, a.executable, a.name))
         // Pinned under any shape: the pin itself already paints this app.
         && !pinnedApps.some(p => isSameApp(p, a))
-        // Removed from the dock by hand while still open: stay hidden until the
-        // window closes, then the entry is forgotten and it can appear again.
-        && !hiddenUnpinned.some(h => itemKey(h) === itemKey(a) || isSameApp(h, a))
       );
 
     return [...pinned, ...unpinned];
-  }, [pinnedApps, activeApps, activeOrder, hiddenUnpinned]);
+  }, [pinnedApps, activeApps, activeOrder]);
 
   const startItem = useMemo(() => dockItems.find(i => i.path === 'start') as AppInfo, [dockItems]);
-
-  // Forget "removed while running" entries once that window is gone, so the app
-  // is listed again the next time it is opened.
-  useEffect(() => {
-    if (hiddenUnpinned.length === 0) return;
-    setHiddenUnpinned(prev => {
-      const next = prev.filter(h => activeApps.some(a => itemKey(a) === itemKey(h) || isSameApp(h, a)));
-      return next.length === prev.length ? prev : next;
-    });
-  }, [activeApps, hiddenUnpinned]);
 
   const attentionBadge = (app: AppInfo) => {
     if (!dockAttentionEnabled || legacyMode || !app.is_running) return null;
@@ -1564,10 +1540,16 @@ const Dock = memo(function Dock() {
     const handleFocus = () => window.clearTimeout(blurTimer);
     window.addEventListener('blur', handleBlur);
     window.addEventListener('focus', handleFocus);
+    const unlistenDismiss = listen('dock-dismiss-menu', () => {
+      closeMenu();
+      closePopup();
+      setShowSearch(false);
+    });
     return () => {
       window.clearTimeout(blurTimer);
       window.removeEventListener('blur', handleBlur);
       window.removeEventListener('focus', handleFocus);
+      unlistenDismiss.then((fn) => fn());
     };
   }, []);
 
@@ -1785,6 +1767,7 @@ const Dock = memo(function Dock() {
           radius={(isImpacted || isExpanded) && !isHidden ? 18 : 17}
           edgeRadius={(isImpacted || isExpanded) && !isHidden ? 0 : 17}
         />
+        <Suspense fallback={null}>
         <SeasonLayer
           density={12}
           pile={14}
@@ -1793,6 +1776,7 @@ const Dock = memo(function Dock() {
           revision={dockItems.length}
           radius={(isImpacted || isExpanded) && !isHidden ? 18 : 17}
         />
+        </Suspense>
         <AnimatePresence>
           {isExpanded && (
             <motion.div

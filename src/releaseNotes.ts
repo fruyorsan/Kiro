@@ -12,6 +12,34 @@
  * old behaviour (the published release body), so this file is never required.
  */
 export const RELEASE_NOTES: Record<string, Record<string, string[]>> = {
+  "1.20.32": {
+    en: [
+      "Desktop widgets & fresh look: pin Clock, Weather, System, Media, Note, Water, Calendar, Focus and Prayer cards, plus animated mascot eyes and launch greeting.",
+      "Pet AI upgraded: select a screen region to ask questions, capture screenshots and enjoy smarter cursor-follow interactions.",
+      "Animated synced lyrics & pin button: smoothly scrolling karaoke lyrics synced live without lag, artist marquee and a tiny player pin toggle.",
+      "Control Center & themes: guided breathing, power menu, Keep Awake (Caffeine), all 15 Polar themes (incl. Maple & Sakura) in Lifetime, and smoother wake-up.",
+    ],
+    tr: [
+      "Masaüstü widget'ları ve yenilenen tasarım: Saat, Hava, Sistem, Medya, Not, Su, Takvim, Odak ve Namaz kartları; maskot gözleri ve karşılama animasyonu.",
+      "Pet AI güçlendi: ekrandan alan seçip soru sorma, ekran görüntüsüyle analiz ve çok daha akıcı takip modu eklendi.",
+      "Animasyonlu şarkı sözleri ve pin tuşu: gecikmesiz canlı senkronla akan karaoke sözler, kayan sanatçı adı ve oynatıcıyı sabitleme tuşu.",
+      "Kontrol Merkezi ve temalar: rehberli nefes egzersizi, güç menüsü, Uyanık Tut, tüm 15 tema (Maple ve Sakura dahil) ve daha akıcı performans.",
+    ],
+  },
+  "1.20.31": {
+    en: [
+      "Desktop widgets: pin Clock, Weather, System, Media, Note, Water, Calendar, Pomodoro and Prayer cards right above your wallpaper.",
+      "Notch mascot eyes: Pearl White default, live preview pill and custom colour picker in Settings > Appearance.",
+      "Dock & Pet fixes: Unpin keeps running apps visible in the dock, and Pet region select now aligns cleanly across the screen.",
+      "Smoother idle wake-up: notch, dock and widgets stay warm in RAM so hovering after a break feels instant.",
+    ],
+    tr: [
+      "Masaüstü widget'ları: Saat, Hava, Sistem, Medya, Not, Su, Takvim, Odak ve Namaz Vakitleri artık masaüstünde sabitleniyor.",
+      "Çentik gözleri: Varsayılan İnci Beyazı, canlı önizleme ve özel renk seçici Ayarlar > Görünüm altında eklendi.",
+      "Dock ve Pet düzeltmeleri: Sabitlemeyi kaldırınca açık uygulama dock'ta kalıyor; Pet alan seçimi tüm ekrana düzgün oturuyor.",
+      "Daha akıcı uyanma: çentik, dock ve widget'lar boşta RAM'den atılmıyor; mola sonrası üzerine gelince donmuyor.",
+    ],
+  },
   "1.20.29": {
     en: [
       "Kiro Themes Lifetime is now ₺215 in Türkiye (down from ₺230); the discount is live on Polar.",

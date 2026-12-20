@@ -4,7 +4,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::core::BOOL;
-use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, IsWindowVisible, GetWindowLongW, GWL_EXSTYLE, WS_EX_TOOLWINDOW, WH_MOUSE_LL, MSLLHOOKSTRUCT, WM_MOUSEMOVE, WM_LBUTTONDOWN, SetWindowsHookExW, CallNextHookEx};
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, IsWindowVisible, GetWindowLongW, GWL_EXSTYLE, WS_EX_TOOLWINDOW, WH_MOUSE_LL, MSLLHOOKSTRUCT, WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_RBUTTONUP, SetWindowsHookExW, CallNextHookEx};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_NAME_WIN32};
 use windows::Win32::Foundation::CloseHandle;
@@ -1042,6 +1042,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
             let mut last_device_check = std::time::Instant::now();
             #[allow(clippy::type_complexity)]
             let mut last_emitted_info: Option<(String, String, bool, bool, Option<String>, i64, i64)> = None;
+            let mut last_emitted_at: u64 = 0;
             let mut art_attempts: (String, u32) = (String::new(), 0);
             let mut last_volume: f32 = -1.0;
             let mut last_sessions_json = String::new();
@@ -1186,7 +1187,13 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 }
                 // A game is in front and the notch is hidden: SMTC property reads
                 // (and artwork decoding) can wait, so poll far less often.
-                let media_poll_ms = if crate::perf::active() { 10_000 } else { 2_000 };
+                let media_poll_ms = if crate::perf::active() {
+                    10_000
+                } else if ANY_MEDIA_PLAYING.load(Ordering::Relaxed) {
+                    1_000
+                } else {
+                    2_000
+                };
                 if last_processed_media.elapsed().as_millis() >= media_poll_ms || MEDIA_REFRESH.swap(false, Ordering::Relaxed) {
                     last_processed_media = std::time::Instant::now();
                     let mut best_info: Option<MediaInfo> = None;
@@ -1267,18 +1274,49 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                                                 }
                                             }
 
-                                            // Extract timeline properties for progress bar
+                                            let now_ms = std::time::SystemTime::now()
+                                                .duration_since(std::time::UNIX_EPOCH)
+                                                .map(|d| d.as_millis() as u64)
+                                                .unwrap_or(0);
+
+                                            // Extract timeline properties for progress bar & synced lyrics.
+                                            // WinRT `Position()` is a snapshot recorded at `LastUpdatedTime()`,
+                                            // NOT the live playback position at `now_ms`. Players like Spotify
+                                            // and Chrome only refresh it every few seconds, so using it raw
+                                            // leaves lyrics trailing 1-4+ seconds behind the audio.
                                             let (position_ms, duration_ms, seek_enabled) = {
                                                 let defaults = (0i64, 0i64, false);
                                                 match session.GetTimelineProperties() {
                                                     Ok(timeline) => {
                                                         let start = timeline.StartTime().map(|t| t.Duration / 10_000).unwrap_or(0);
                                                         let end = timeline.EndTime().map(|t| t.Duration / 10_000).unwrap_or(0);
-                                                        let pos = timeline.Position().map(|t| t.Duration / 10_000).unwrap_or(0);
+                                                        let raw_pos = timeline.Position().map(|t| t.Duration / 10_000).unwrap_or(0);
                                                         let dur = (end - start).max(0);
-                                                        // If duration is 0 but position > 0, some players don't report start/end
-                                                        // but still track position — use position as fallback duration indicator
                                                         let effective_dur = if dur > 0 { dur } else { 0 };
+                                                        let pos = if is_playing {
+                                                            const FILETIME_UNIX_EPOCH_TICKS: i64 = 116_444_736_000_000_000;
+                                                            let updated_unix_ms = timeline
+                                                                .LastUpdatedTime()
+                                                                .ok()
+                                                                .map(|dt| (dt.UniversalTime - FILETIME_UNIX_EPOCH_TICKS) / 10_000);
+                                                            if let Some(upd_ms) = updated_unix_ms {
+                                                                let age_ms = now_ms as i64 - upd_ms;
+                                                                if upd_ms > 0 && (-2_000..=600_000).contains(&age_ms) {
+                                                                    let advanced = raw_pos + age_ms.max(0);
+                                                                    if effective_dur > 0 {
+                                                                        advanced.clamp(0, effective_dur)
+                                                                    } else {
+                                                                        advanced.max(0)
+                                                                    }
+                                                                } else {
+                                                                    raw_pos
+                                                                }
+                                                            } else {
+                                                                raw_pos
+                                                            }
+                                                        } else {
+                                                            raw_pos
+                                                        };
                                                         // Check if seeking is supported
                                                         let seek = session.GetPlaybackInfo().ok()
                                                             .and_then(|pi| pi.Controls().ok())
@@ -1290,10 +1328,6 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                                                 }
                                             };
 
-                                            let now_ms = std::time::SystemTime::now()
-                                                .duration_since(std::time::UNIX_EPOCH)
-                                                .map(|d| d.as_millis() as u64)
-                                                .unwrap_or(0);
                                             let info = MediaInfo { title, artist, is_playing, has_media: true, artwork, position_ms, duration_ms, seek_enabled, position_updated_at: now_ms, source_id: active_id.clone() };
                                             if is_playing { best_info = Some(info); break; } else if best_info.is_none() { best_info = Some(info); }
                                         }
@@ -1305,9 +1339,14 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                     let current = best_info.unwrap_or(MediaInfo { title: "".into(), artist: "".into(), is_playing: false, has_media: false, artwork: None, position_ms: 0, duration_ms: 0, seek_enabled: false, position_updated_at: 0, source_id: String::new() });
                     let art_str = current.artwork.as_ref().and_then(|a| a.first()).cloned();
                     if last_emitted_info.as_ref().is_none_or(|(t, a, p, h, art, pos, _dur)| {
+                        let expected_pos = if *p && current.position_updated_at > last_emitted_at {
+                            *pos + (current.position_updated_at - last_emitted_at) as i64
+                        } else {
+                            *pos
+                        };
                         t != &current.title || a != &current.artist || p != &current.is_playing || h != &current.has_media || art != &art_str ||
-                        // For position: emit if >1s difference (avoid spamming on every poll)
-                        (*pos - current.position_ms).abs() > 1000
+                        // Only re-emit for position when playback actually jumps/drifts (>450ms)
+                        (expected_pos - current.position_ms).abs() > 450
                     }) {
                         let art_is_new = last_emitted_info.as_ref().is_none_or(|(_, _, _, _, art, _, _)| art != &art_str);
                         let mut payload = current.clone();
@@ -1319,6 +1358,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                         }
                         let _ = handle_system.emit("media-update", payload);
                         ANY_MEDIA_PLAYING.store(current.is_playing, Ordering::Relaxed);
+                        last_emitted_at = current.position_updated_at;
                         last_emitted_info = Some((current.title, current.artist, current.is_playing, current.has_media, art_str, current.position_ms, current.duration_ms));
                     }
                 }
@@ -1375,8 +1415,12 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
         let mut last_emit = Instant::now();
         let mut is_desktop_or_shell_cached = false;
         let my_process_id = std::process::id();
-        let mut last_monitor_update = Instant::now() - Duration::from_secs(5);
+        let mut last_monitor_update = Instant::now() - Duration::from_secs(10);
         let mut cached_scale = 1.0f64;
+        let mut cached_main_mon: Option<(i32, i32, i32, i32)> = None;
+        let mut cached_dock_mon: Option<(i32, i32, i32, i32)> = None;
+        let mut last_raw_fg_hwnd = HWND(std::ptr::null_mut());
+        let mut last_raw_fg_shell = false;
         
         loop {
             if SHUTTING_DOWN.load(Ordering::Relaxed) {
@@ -1385,11 +1429,20 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
             }
             unsafe {
                 let now = Instant::now();
-                if now.duration_since(last_monitor_update) > Duration::from_millis(1000) {
+                let heartbeat = last_emit.elapsed() >= Duration::from_secs(30);
+                if now.duration_since(last_monitor_update) > Duration::from_secs(5) {
                     if let Some(m) = handle_visibility.primary_monitor().ok().flatten() {
                         cached_scale = m.scale_factor();
-                        last_monitor_update = now;
                     }
+                    cached_main_mon = handle_visibility
+                        .get_webview_window("main")
+                        .and_then(|w| w.hwnd().ok())
+                        .and_then(monitor_rect_for_hwnd);
+                    cached_dock_mon = handle_visibility
+                        .get_webview_window("dock")
+                        .and_then(|w| w.hwnd().ok())
+                        .and_then(monitor_rect_for_hwnd);
+                    last_monitor_update = now;
                 }
                 use windows::Win32::Graphics::Gdi::{MonitorFromWindow, GetMonitorInfoA, MONITORINFO, MONITOR_DEFAULTTONEAREST};
                 let mut hwnd = GetForegroundWindow();
@@ -1441,8 +1494,12 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 let raw_foreground = GetForegroundWindow();
                 let raw_foreground_visible = !raw_foreground.is_invalid()
                     && IsWindowVisible(raw_foreground).as_bool();
-                let raw_is_shell_launcher = raw_foreground_visible
-                    && is_windows_shell_launcher_window(raw_foreground);
+                if raw_foreground != last_raw_fg_hwnd {
+                    last_raw_fg_hwnd = raw_foreground;
+                    last_raw_fg_shell = raw_foreground_visible
+                        && is_windows_shell_launcher_window(raw_foreground);
+                }
+                let raw_is_shell_launcher = raw_foreground_visible && last_raw_fg_shell;
 
                 // Show Desktop (Win+D) and Minimize All (Win+M) hand the
                 // foreground to the desktop. Detect the transition once per
@@ -1458,7 +1515,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 // would wait for the 3s refresh.
                 let fg_is_maximized = !hwnd.is_invalid() && IsZoomed(hwnd).as_bool();
 
-                if !hwnd.is_invalid() && (hwnd != last_hwnd || fg_is_maximized != last_fg_maximized || last_emit.elapsed() >= Duration::from_secs(3)) {
+                if !hwnd.is_invalid() && (hwnd != last_hwnd || fg_is_maximized != last_fg_maximized || heartbeat) {
                     last_hwnd = hwnd;
                     last_fg_maximized = fg_is_maximized;
                     let mut class_name = [0u8; 256];
@@ -1600,10 +1657,13 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 }
 
                 // Overlap only counts on the monitor the foreground window is on.
-                let monitor_of = |label: &str| {
-                    handle_visibility.get_webview_window(label)
+                let monitor_of = |label: &str| match label {
+                    "main" => cached_main_mon,
+                    "dock" => cached_dock_mon,
+                    _ => handle_visibility
+                        .get_webview_window(label)
                         .and_then(|w| w.hwnd().ok())
-                        .and_then(monitor_rect_for_hwnd)
+                        .and_then(monitor_rect_for_hwnd),
                 };
                 let fg_on = |label: &str| match (fg_info, monitor_of(label)) {
                     (Some((screen, _, _)), Some((mx, my, _, _))) => screen.left == mx && screen.top == my,
@@ -1633,7 +1693,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 crate::state::set_overlap(crate::state::notch_overlap(), "main", if should_notch_overlap { 1 } else { 0 });
                 let shell_on_dock = shell_on("dock");
                 CURRENT_FOREGROUND_SHELL_ON_DOCK.store(shell_on_dock, Ordering::Relaxed);
-                if Some(shell_on_dock) != last_dock_shell_surface || last_emit.elapsed() >= Duration::from_secs(3) {
+                if Some(shell_on_dock) != last_dock_shell_surface || heartbeat {
                     let _ = handle_visibility.emit_to("dock", "dock-shell-surface", shell_on_dock);
                     last_dock_shell_surface = Some(shell_on_dock);
                 }
@@ -1677,29 +1737,31 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 crate::fps_boost::update(&handle_visibility, perf_fullscreen, hwnd);
                 let fullscreen_on_dock = current_is_fs && fg_on("dock");
                 CURRENT_FOREGROUND_FULLSCREEN_ON_DOCK.store(fullscreen_on_dock, Ordering::Relaxed);
-                if Some(fullscreen_on_dock) != last_dock_fullscreen || last_emit.elapsed() >= Duration::from_secs(3) {
+                if Some(fullscreen_on_dock) != last_dock_fullscreen || heartbeat {
                     let _ = handle_visibility.emit_to("dock", "dock-fullscreen", fullscreen_on_dock);
                     last_dock_fullscreen = Some(fullscreen_on_dock);
                 }
                 let fullscreen_on_notch = current_is_fs && fg_on("main");
                 crate::state::set_flag(crate::state::notch_fullscreen(), "main", fullscreen_on_notch);
-                if Some(fullscreen_on_notch) != last_notch_fullscreen || last_emit.elapsed() >= Duration::from_secs(3) {
+                if Some(fullscreen_on_notch) != last_notch_fullscreen || heartbeat {
                     let _ = handle_visibility.emit_to("main", "notch-fullscreen", fullscreen_on_notch);
                     last_notch_fullscreen = Some(fullscreen_on_notch);
                 }
 
-                if Some(effective_dock_overlap) != last_dock_overlap || last_emit.elapsed() >= Duration::from_secs(3) {
+                if Some(effective_dock_overlap) != last_dock_overlap || heartbeat {
                     let _ = handle_visibility.emit_to("dock", "dock-overlap", effective_dock_overlap);
                     last_dock_overlap = Some(effective_dock_overlap);
-                    last_emit = Instant::now();
                 }
 
-                if Some(should_notch_overlap) != last_notch_overlap || last_emit.elapsed() >= Duration::from_secs(3) {
+                if Some(should_notch_overlap) != last_notch_overlap || heartbeat {
                     let _ = handle_visibility.emit_to("main", "notch-overlap", should_notch_overlap);
                     last_notch_overlap = Some(should_notch_overlap);
                 }
 
                 // Docks and notches on other monitors get their own overlap state.
+                let has_secondary = crate::state::dock_rects().lock().map(|m| m.len() > 1).unwrap_or(false)
+                    || crate::state::notch_rects().lock().map(|m| m.len() > 1).unwrap_or(false);
+                if has_secondary {
                 for (label, win) in handle_visibility.webview_windows() {
                     let is_dock = is_dock_label(&label);
                     if !(is_dock || is_notch_label(&label)) || crate::state::monitor_suffix(&label).is_none() {
@@ -1766,12 +1828,16 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                         let _ = handle_visibility.emit_to(label.as_str(), event, overlap);
                     }
                 }
+                }
 
                 // Maximized signal for the adaptive dock. Not tied to dock visibility so init_dock can send the current value.
                 CURRENT_FOREGROUND_MAXIMIZED.store(should_maximized, Ordering::Relaxed);
-                if Some(should_maximized) != last_dock_maximized || last_emit.elapsed() >= Duration::from_secs(3) {
+                if Some(should_maximized) != last_dock_maximized || heartbeat {
                     let _ = handle_visibility.emit_to("dock", "dock-maximized", should_maximized);
                     last_dock_maximized = Some(should_maximized);
+                }
+                if heartbeat {
+                    last_emit = now;
                 }
 
                 // Update full-screen visibility (hides TopBar/Corners)
@@ -1820,7 +1886,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
             }
             // Fullscreen apps hide the dock/notch anyway, so do not keep waking
             // up this often while one owns the screen.
-            let tick_ms = if crate::perf::active() { 400 } else { 150 };
+            let tick_ms = if crate::perf::active() { 500 } else { 200 };
             std::thread::sleep(std::time::Duration::from_millis(tick_ms));
         }
     });
@@ -2267,6 +2333,7 @@ fn repair_after_show_desktop(app: &AppHandle) {
             let _ = app.emit_to(label.as_str(), "notch-fullscreen", false);
         }
     }
+    crate::desktop_widgets::restore_visible(app);
 }
 
 /// Schedule the Show Desktop repair. The first pass lands with the animation,
@@ -2863,6 +2930,9 @@ fn emit_season_pointer(app_handle: &AppHandle, label: &str, cursor: windows::Win
 }
 
 fn emit_season_pointers(app_handle: &AppHandle, cursor: windows::Win32::Foundation::POINT) {
+    if !crate::state::SEASON_POINTER_WANTED.load(Ordering::Relaxed) {
+        return;
+    }
     emit_season_pointer(app_handle, "main", cursor);
     emit_season_pointer(app_handle, "dock", cursor);
 }
@@ -3070,8 +3140,52 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
             crate::commands::toggle_show_desktop();
         }
     }
+    if code >= 0
+        && (wparam.0 == WM_LBUTTONDOWN as usize || wparam.0 == WM_RBUTTONDOWN as usize)
+        && !SHUTTING_DOWN.load(Ordering::Relaxed)
+        && MENU_IS_OPEN.load(Ordering::Relaxed)
+    {
+        let pt = (*(lparam.0 as *const MSLLHOOKSTRUCT)).pt;
+        MENU_CLICK_X.store(pt.x, Ordering::Relaxed);
+        MENU_CLICK_Y.store(pt.y, Ordering::Relaxed);
+        MENU_CLICK_IS_RIGHT.store(wparam.0 == WM_RBUTTONDOWN as usize, Ordering::Relaxed);
+        MENU_CLICK_PENDING.store(true, Ordering::Relaxed);
+        if let Some(worker) = MOUSE_WORKER.get() {
+            worker.unpark();
+        }
+    }
+    if code >= 0 && wparam.0 == WM_RBUTTONUP as usize && !SHUTTING_DOWN.load(Ordering::Relaxed) {
+        if crate::commands::PET_FOLLOW_ACTIVE.load(Ordering::Relaxed)
+            && !crate::commands::pet_ui_busy()
+        {
+            let pt = (*(lparam.0 as *const MSLLHOOKSTRUCT)).pt;
+            let now = now_ms();
+            let prev = PET_RCLICK_LAST_MS.swap(now, Ordering::Relaxed);
+            if now.saturating_sub(prev) > 220 {
+                let rx = pt.x;
+                let ry = pt.y;
+                if let Some(app) = KEYBOARD_HOOK_APP_HANDLE.get() {
+                    let ah = app.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(55));
+                        if crate::commands::PET_FOLLOW_ACTIVE.load(Ordering::Relaxed)
+                            && !crate::commands::pet_ui_busy()
+                        {
+                            crate::commands::open_pet_context_menu(&ah, rx, ry);
+                        }
+                    });
+                }
+            }
+        }
+    }
     CallNextHookEx(None, code, wparam, lparam)
 }
+
+static PET_RCLICK_LAST_MS: AtomicI64 = AtomicI64::new(0);
+static MENU_CLICK_PENDING: AtomicBool = AtomicBool::new(false);
+static MENU_CLICK_X: AtomicI32 = AtomicI32::new(0);
+static MENU_CLICK_Y: AtomicI32 = AtomicI32::new(0);
+static MENU_CLICK_IS_RIGHT: AtomicBool = AtomicBool::new(false);
 
 static MH_CORNER_RIGHT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 static MH_CORNER_BOTTOM: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
@@ -3260,6 +3374,66 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
             let fg_fs = CURRENT_FOREGROUND_FULLSCREEN.load(Ordering::Relaxed);
             let dock_fg_fs = CURRENT_FOREGROUND_FULLSCREEN_ON_DOCK.load(Ordering::Relaxed);
             let shell_focused = CURRENT_FOREGROUND_SHELL_ON_DOCK.load(Ordering::Relaxed);
+
+            // Dismiss Kiro's dock right-click menu when clicking anywhere outside
+            // it (desktop, another app, etc.). The dock window has focus=false so
+            // it never receives a blur event on its own.
+            if MENU_CLICK_PENDING.swap(false, Ordering::Relaxed) && MENU_IS_OPEN.load(Ordering::Relaxed) {
+                let opened_at = crate::state::MENU_LAST_SET_MS.load(Ordering::Relaxed);
+                let cx = MENU_CLICK_X.load(Ordering::Relaxed);
+                let cy = MENU_CLICK_Y.load(Ordering::Relaxed);
+                let is_right = MENU_CLICK_IS_RIGHT.load(Ordering::Relaxed);
+                if opened_at == 0 || now_ms().saturating_sub(opened_at) >= 120 {
+                    let menu_rect_opt = MENU_RECT.lock().ok().and_then(|g| *g);
+                    // Only auto-dismiss Kiro's own menus (where MENU_RECT is known);
+                    // leave native Win32 app menus untouched.
+                    if let Some(mr) = menu_rect_opt {
+                        let mut hit_menu = false;
+                        let mut hit_dock_for_rclick = false;
+                        for (label, dock_win) in app_handle.webview_windows() {
+                            if !is_dock_label(&label) {
+                                continue;
+                            }
+                            let scale = dock_win.scale_factor().unwrap_or(1.0);
+                            if let Some((wp, _ws)) = crate::state::dock_window_rects()
+                                .lock()
+                                .ok()
+                                .and_then(|m| m.get(&label).copied())
+                            {
+                                let pad = (6.0 * scale) as i32;
+                                let rx = wp.x + (mr.x as f64 * scale) as i32 - pad;
+                                let ry = wp.y + (mr.y as f64 * scale) as i32 - pad;
+                                let rw = (mr.width as f64 * scale) as i32 + pad * 2;
+                                let rh = (mr.height as f64 * scale) as i32 + pad * 2;
+                                if cx >= rx && cx <= rx + rw && cy >= ry && cy <= ry + rh {
+                                    hit_menu = true;
+                                    break;
+                                }
+                                if is_right {
+                                    if let Ok(region) = crate::state::dock_rects().try_lock() {
+                                        if let Some(dr) = region.get(&label).copied() {
+                                            let dx = wp.x + (dr.x as f64 * scale) as i32 - pad;
+                                            let dy = wp.y + (dr.y as f64 * scale) as i32 - pad;
+                                            let dw = (dr.width as f64 * scale) as i32 + pad * 2;
+                                            let dh = (dr.height as f64 * scale) as i32 + pad * 2;
+                                            if cx >= dx && cx <= dx + dw && cy >= dy && cy <= dy + dh {
+                                                hit_dock_for_rclick = true;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if !hit_menu && !hit_dock_for_rclick {
+                            for (label, _) in app_handle.webview_windows() {
+                                if is_dock_label(&label) {
+                                    let _ = app_handle.emit_to(label.as_str(), "dock-dismiss-menu", ());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             // --- Dock Interaction ---
             if let Some(dock_win) = app_handle.get_webview_window("dock") {

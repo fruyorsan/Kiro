@@ -1,6 +1,18 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Emitter};
+
+/// Suppresses clipboard-history recording until this epoch-ms timestamp.
+/// Used during internal selection-copy fallbacks so user history stays clean.
+pub static CLIPBOARD_SUPPRESS_UNTIL_MS: AtomicI64 = AtomicI64::new(0);
+
+pub fn suppress_for_ms(ms: i64) {
+    let until = crate::utils::get_now_ms().saturating_add(ms.max(0));
+    let cur = CLIPBOARD_SUPPRESS_UNTIL_MS.load(Ordering::Relaxed);
+    if until > cur {
+        CLIPBOARD_SUPPRESS_UNTIL_MS.store(until, Ordering::Relaxed);
+    }
+}
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct ClipboardEntry {
@@ -84,7 +96,7 @@ fn push_text(app: &AppHandle, text: String) -> bool {
 }
 
 #[cfg(kiro_windows)]
-unsafe fn read_clipboard_unicode() -> Option<String> {
+pub(crate) unsafe fn read_clipboard_unicode() -> Option<String> {
     use windows::Win32::Foundation::{HANDLE, HGLOBAL};
     use windows::Win32::System::DataExchange::{
         CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
@@ -122,7 +134,7 @@ unsafe fn read_clipboard_unicode() -> Option<String> {
 }
 
 #[cfg(kiro_windows)]
-unsafe fn write_clipboard_unicode(text: &str) -> Result<(), String> {
+pub(crate) unsafe fn write_clipboard_unicode(text: &str) -> Result<(), String> {
     use windows::Win32::Foundation::{HANDLE, HGLOBAL};
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber, OpenClipboard, SetClipboardData,
@@ -171,6 +183,9 @@ pub fn start_worker(app: AppHandle) {
                 let prev = LAST_SEQ.load(Ordering::Relaxed);
                 if seq != prev {
                     LAST_SEQ.store(seq, Ordering::Relaxed);
+                    if crate::utils::get_now_ms() < CLIPBOARD_SUPPRESS_UNTIL_MS.load(Ordering::Relaxed) {
+                        continue;
+                    }
                     if let Some(txt) = read_clipboard_unicode() {
                         push_text(&app, txt);
                     }

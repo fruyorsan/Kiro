@@ -192,6 +192,8 @@ pub static CURRENT_FOREGROUND_FULLSCREEN_ON_DOCK: AtomicBool = AtomicBool::new(f
 pub static CURRENT_FOREGROUND_SHELL_ON_DOCK: AtomicBool = AtomicBool::new(false);
 #[cfg(kiro_windows)]
 pub static CURRENT_FOREGROUND_MAXIMIZED: AtomicBool = AtomicBool::new(false);
+/// True when the active theme pack uses interactive cursor-driven ornaments (e.g. lanterns).
+pub static SEASON_POINTER_WANTED: AtomicBool = AtomicBool::new(false);
 
 #[cfg(kiro_windows)]
 pub static SINGLE_INSTANCE_MUTEX_HANDLE: OnceLock<isize> = OnceLock::new();

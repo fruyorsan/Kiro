@@ -8,6 +8,10 @@ import type { UpdateCheckResult } from "../updater";
 import { useSettingsSync } from "../hooks/useSettingsSync";
 import { hexToHsl, DEFAULT_ACCENT_COLOR, STYLE_OPACITY, type ThemePreset } from "../theme";
 import { DEFAULT_DUAL_CLOCK_ZONE } from "../dualClock";
+import {
+  NOTCH_EYE_COLOR_KEY,
+  normalizeNotchEyeColor,
+} from "../components/NotchMascotEyes";
 import type { WidgetConfig, MonitorInfo, MonitorMode } from "./types";
 import { parseWidgetConfig } from "../widgetCatalog";
 import { hydrateStorageFromSettings } from "../storage";
@@ -215,6 +219,12 @@ export function useSettings() {
   const [notchNotificationsPrivate, setNotchNotificationsPrivate] = useState(
     () => localStorage.getItem("kiro-notch-notifications-private") === "true"
   );
+  const [notchEyesEnabled, setNotchEyesEnabled] = useState(
+    () => localStorage.getItem("kiro-notch-eyes") !== "false"
+  );
+  const [notchEyeColor, setNotchEyeColor] = useState(
+    () => normalizeNotchEyeColor(localStorage.getItem(NOTCH_EYE_COLOR_KEY))
+  );
   const [panelControlCenter, setPanelControlCenter] = useState(
     () => localStorage.getItem("kiro-panel-control-center-enabled") !== "false"
   );
@@ -415,6 +425,8 @@ export function useSettings() {
       apply(getVal("kiro-dock-adaptive"), setDockAdaptive, readBool);
       apply(getVal("kiro-dock-desktop-persist"), setDockDesktopPersist, (v) => v !== "false");
       apply(getVal("kiro-notch-position"), setNotchPosition, (v) => (v === "bottom-right" ? "bottom-right" : "top"));
+      apply(getVal("kiro-notch-eyes"), setNotchEyesEnabled, (v) => v !== "false");
+      apply(getVal(NOTCH_EYE_COLOR_KEY), setNotchEyeColor, (v) => normalizeNotchEyeColor(v));
       apply(getVal("kiro-dock-win-number-enabled"), setDockWinNumberEnabled, readBool);
       apply(getVal("kiro-dock-mixed-reorder"), setDockMixedReorder, readBool);
 
@@ -825,6 +837,19 @@ export function useSettings() {
     const next = !notchNotificationsPrivate;
     setNotchNotificationsPrivate(next);
     saveSetting("kiro-notch-notifications-private", String(next));
+  };
+
+  const toggleNotchEyes = () => {
+    const next = !notchEyesEnabled;
+    setNotchEyesEnabled(next);
+    saveSetting("kiro-notch-eyes", String(next));
+  };
+
+  const handleNotchEyeColorChange = (color: string) => {
+    const normalized = normalizeNotchEyeColor(color);
+    setNotchEyeColor(normalized);
+    saveSetting(NOTCH_EYE_COLOR_KEY, normalized);
+    void emit("kiro-preview-notch-eyes");
   };
 
   const testNotchNotification = () => {
@@ -1558,6 +1583,10 @@ export function useSettings() {
     toggleNotchNotifications,
     notchNotificationsPrivate,
     toggleNotchNotificationsPrivate,
+    notchEyesEnabled,
+    toggleNotchEyes,
+    notchEyeColor,
+    handleNotchEyeColorChange,
     testNotchNotification,
     mediaAmbienceEnabled,
     toggleAmbience,

@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { Visualizer } from './App';
 import { useT } from './i18n';
 import { PlayIcon, PauseIcon, SkipBackIcon, SkipForwardIcon, SpeakerIcon, AudioOutputIcon, VolumeLowIcon, VolumeHighIcon } from './icons';
-import { ChevronRight, Disc3, AlignLeft } from 'lucide-react';
+import { ChevronRight, Disc3, AlignLeft, Pin } from 'lucide-react';
 import { MediaSourceButton, type MediaSession } from "./components/MediaSourceButton";
 import { MediaArtworkSkin, type MediaSkin } from "./components/MediaArtworkSkin";
 import { SyncedLyrics } from "./components/SyncedLyrics";
@@ -45,12 +45,14 @@ interface CompactMediaPlayerProps {
   onCycleSkin: (e: React.MouseEvent) => void;
   lyricsOpen: boolean;
   onToggleLyrics: (e: React.MouseEvent) => void;
+  musicPinned: boolean;
+  onTogglePin: (e: React.MouseEvent) => void;
 }
 
 const MARQUEE_SPEED = 30;
 const MARQUEE_MIN_DURATION = 5;
 
-function TitleMarquee({ title }: { title: string }) {
+function TitleMarquee({ title, className = 'cmp-title' }: { title: string; className?: string }) {
   const textRef = useRef<HTMLSpanElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [isOverflowing, setIsOverflowing] = useState(false);
@@ -62,7 +64,7 @@ function TitleMarquee({ title }: { title: string }) {
       if (textRef.current && containerRef.current) {
         const textWidth = textRef.current.scrollWidth;
         const containerWidth = containerRef.current.clientWidth;
-        const overflow = textWidth > containerWidth;
+        const overflow = textWidth > containerWidth + 1;
         setIsOverflowing(overflow);
         if (overflow) {
           const distance = textWidth - containerWidth;
@@ -78,10 +80,10 @@ function TitleMarquee({ title }: { title: string }) {
   }, [title]);
 
   return (
-    <div ref={containerRef} className="cmp-marquee-wrap">
+    <div ref={containerRef} className={`cmp-marquee-wrap${isOverflowing ? ' is-overflowing' : ''}`}>
       <span
         ref={textRef}
-        className={`cmp-title ${isOverflowing ? 'cmp-marquee' : ''}`}
+        className={`${className} ${isOverflowing ? 'cmp-marquee' : ''}`}
         style={{
           '--scroll-distance': isOverflowing ? `-${scrollDistance}px` : undefined,
           '--scroll-duration': `${scrollDuration}s`,
@@ -132,6 +134,8 @@ export function CompactMediaPlayer({
   onCycleSkin,
   lyricsOpen,
   onToggleLyrics,
+  musicPinned,
+  onTogglePin,
 }: CompactMediaPlayerProps) {
   const t = useT();
 
@@ -217,7 +221,7 @@ export function CompactMediaPlayer({
         </div>
         <div className="cmp-track">
           <TitleMarquee title={mediaInfo.title} />
-          <span className="cmp-artist">{mediaInfo.artist}</span>
+          <TitleMarquee title={mediaInfo.artist} className="cmp-artist" />
         </div>
         <button
           className={`music-calendar-btn${mediaSkin !== 'cover' ? ' is-on' : ''}`}
@@ -234,6 +238,15 @@ export function CompactMediaPlayer({
           aria-label={t("music.lyricsToggle")}
         >
           <AlignLeft size={14} strokeWidth={1.85} />
+        </button>
+        <button
+          className={`music-calendar-btn music-pin-btn${musicPinned ? ' is-on' : ''}`}
+          onClick={onTogglePin}
+          title={musicPinned ? t("music.unpin") : t("music.pin")}
+          aria-label={musicPinned ? t("music.unpin") : t("music.pin")}
+          aria-pressed={musicPinned}
+        >
+          <Pin size={12} strokeWidth={2} />
         </button>
         <MediaSourceButton sessions={sessions} />
         <button className="music-calendar-btn" onClick={onNextPanel} title={t("music.nextPanel")} aria-label={t("music.nextPanel")}>

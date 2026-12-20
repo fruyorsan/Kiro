@@ -1,4 +1,4 @@
-﻿import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+﻿import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { dateLocale } from "../i18n";
@@ -385,6 +385,7 @@ async function rasterizeStaticSvg(
  * at these speeds nothing about the motion changes to the eye.
  */
 const AMBIENT_STEP_MS = 1000 / 12;
+const AMBIENT_STEP_IDLE_MS = 250;
 
 /**
  * Simulation rate cap for the falling particles, separate from the display
@@ -1635,7 +1636,7 @@ function ridgeSamples(
   return pts;
 }
 
-export function SeasonLayer({
+export const SeasonLayer = memo(function SeasonLayer({
   density,
   pile,
   scatter = true,
@@ -1658,7 +1659,12 @@ export function SeasonLayer({
 
   useEffect(() => {
     activatePackStyle(season);
-    return () => activatePackStyle(null);
+    invoke("set_season_pointer_wanted", {
+      enabled: !!getLoadedPack(season)?.behavior?.lanternSelector,
+    }).catch(() => {});
+    return () => {
+      activatePackStyle(null);
+    };
   }, [season, packVer]);
   const entitlements = useEntitlements();
   const petPreview = usePetPreview();
@@ -3365,7 +3371,20 @@ export function SeasonLayer({
   }, [season, effectivePaused, scatter, openBottom]);
 
   useEffect(() => {
-    if (!season || effectivePaused) return;
+    if (!season || effectivePaused) {
+      if (effectivePaused && rasterCacheRef.current.size > 1) {
+        const keepKey = simRef.current.lastPerimKey;
+        for (const [k, entry] of rasterCacheRef.current.entries()) {
+          if (k === keepKey) continue;
+          if (entry.canvas) {
+            entry.canvas.width = 0;
+            entry.canvas.height = 0;
+          }
+          rasterCacheRef.current.delete(k);
+        }
+      }
+      return;
+    }
 
     // The surface may have been hidden and shown again (or the SVG remounted),
     // so repaint the bank from the stored accumulation on the first frame
@@ -3428,7 +3447,7 @@ export function SeasonLayer({
      * letting them invalidate the ornament SVG on every display frame. The pet is
      * a sibling element, not part of this SVG, so it keeps the compositor clock.
      */
-    const stepAmbient = (now: number) => {
+    const stepAmbient = (now: number, idleFrozen: boolean) => {
       const sim = simRef.current;
       if (!sim.hasDynamic) return;
       const svg = perimeterSvgRef.current;
@@ -3451,7 +3470,8 @@ export function SeasonLayer({
         return;
       }
       const dt = now - sim.ornAt;
-      if (dt < AMBIENT_STEP_MS) return;
+      const stepMs = idleFrozen ? AMBIENT_STEP_IDLE_MS : AMBIENT_STEP_MS;
+      if (dt < stepMs) return;
       sim.ornAt = now;
       // A stale list means the markup was replaced under us; keep the objects and
       // let the gen check above re-capture on the next rebuild.
@@ -3480,7 +3500,20 @@ export function SeasonLayer({
           rasterCacheRef.current.delete(k);
         }
       }
-      const frameBudget = idleFrozen ? 1000 / 18 : AMBIENT_FRAME_MS;
+      const sim = simRef.current;
+      const beat = beatRef.current;
+      const audioReactiveOn = audioReactiveRef.current;
+      const activeInteraction =
+        now - sim.lastPointerT < 1500 ||
+        sim.clump.active ||
+        sim.crab.hopY < 0 ||
+        sim.crab.moodTimer > 0 ||
+        (audioReactiveOn && beat.energy > 0.05);
+      const frameBudget = idleFrozen
+        ? 1000 / 12
+        : activeInteraction
+          ? AMBIENT_FRAME_MS
+          : 1000 / 40;
       // Skip display frames faster than the simulation cap; when idle-frozen,
       // sleep via setTimeout instead of spinning rAF at 60–144 Hz.
       if (now - lastTs < frameBudget - 0.5) {
@@ -3489,17 +3522,13 @@ export function SeasonLayer({
       }
       const dt = Math.min(0.05, (now - lastTs) / 1000);
       lastTs = now;
-      const sim = simRef.current;
 
       // Pause rAF when hidden or unmeasured; ResizeObserver / visibilitychange wakes it immediately.
       if (sim.w <= 0 || sim.h <= 0) {
         return;
       }
 
-      if (!isSnowSurface(sim.season)) stepAmbient(now);
-
-      const beat = beatRef.current;
-      const audioReactiveOn = audioReactiveRef.current;
+      if (!isSnowSurface(sim.season)) stepAmbient(now, idleFrozen);
       if (beat.noteCooldown > 0) beat.noteCooldown = Math.max(0, beat.noteCooldown - dt);
       if (audioReactiveOn && beat.energy > 0.002 && now - beat.lastAt > 180) {
         const decay = Math.pow(0.03, dt);
@@ -3581,7 +3610,7 @@ export function SeasonLayer({
           }
           continue;
         }
-        el.dataset.v = "1";
+        if (el.dataset.v !== "1") el.dataset.v = "1";
 
         p.swayPhase += dt * (sim.season === "leaves" ? 2.1 : 1.7);
         const swayX = p.swayAmp > 0 ? Math.sin(p.swayPhase) * p.swayAmp : 0;
@@ -3695,8 +3724,8 @@ export function SeasonLayer({
         el.style.opacity = (p.alpha * fadeY).toFixed(2);
         el.style.transform =
           sim.season === "rain"
-            ? `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px) rotate(9deg) scale(${p.scale.toFixed(2)})`
-            : `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px) rotate(${p.rot.toFixed(0)}deg) scale(${p.scale.toFixed(2)})`;
+            ? `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0) rotate(9deg) scale(${p.scale.toFixed(2)})`
+            : `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0) rotate(${p.rot.toFixed(0)}deg) scale(${p.scale.toFixed(2)})`;
       }
 
       if (isSnowSurface(sim.season) && sim.dirtyDrift) {
@@ -3732,7 +3761,7 @@ export function SeasonLayer({
           el.style.opacity = "0";
           continue;
         }
-        el.dataset.v = "1";
+        if (el.dataset.v !== "1") el.dataset.v = "1";
 
         const grav = sp.kind === "shard" ? 310 : sp.kind === "droplet" ? 270 : 155;
         sp.vy += grav * dt;
@@ -3743,10 +3772,11 @@ export function SeasonLayer({
 
         const t = sp.life / sp.maxLife;
         const alpha = clamp(1 - t * t, 0, 1);
-        el.dataset.kind = sp.kind;
-        el.dataset.variant = String(sp.variant);
+        const spVariant = String(sp.variant);
+        if (el.dataset.kind !== sp.kind) el.dataset.kind = sp.kind;
+        if (el.dataset.variant !== spVariant) el.dataset.variant = spVariant;
         el.style.opacity = alpha.toFixed(2);
-        el.style.transform = `translate(${sp.x.toFixed(1)}px, ${sp.y.toFixed(1)}px) rotate(${sp.rot.toFixed(0)}deg) scale(${(sp.scale * (1 - 0.25 * t)).toFixed(2)})`;
+        el.style.transform = `translate3d(${sp.x.toFixed(1)}px, ${sp.y.toFixed(1)}px, 0) rotate(${sp.rot.toFixed(0)}deg) scale(${(sp.scale * (1 - 0.25 * t)).toFixed(2)})`;
       }
 
       for (let i = 0; i < MAX_RIPPLES; i++) {
@@ -3767,12 +3797,12 @@ export function SeasonLayer({
           el.style.opacity = "0";
           continue;
         }
-        el.dataset.v = "1";
+        if (el.dataset.v !== "1") el.dataset.v = "1";
 
         const p = rp.age / rp.maxAge;
         const rad = rp.maxR * p;
         el.style.opacity = ((1 - p) * 0.55).toFixed(2);
-        el.style.transform = `translate(${rp.x.toFixed(1)}px, ${rp.y.toFixed(1)}px) scale(${(rad / 10).toFixed(2)}, ${(rad / 24).toFixed(2)})`;
+        el.style.transform = `translate3d(${rp.x.toFixed(1)}px, ${rp.y.toFixed(1)}px, 0) scale(${(rad / 10).toFixed(2)}, ${(rad / 24).toFixed(2)})`;
       }
 
       // ---- The heap of leaves on the ridge --------------------------------
@@ -3799,7 +3829,7 @@ export function SeasonLayer({
         if (prevAge >= 0.25 && !sim.pileDirty && el.dataset.v === "1") {
           continue;
         }
-        el.dataset.v = "1";
+        if (el.dataset.v !== "1") el.dataset.v = "1";
         const lift =
           sim.ridgeEdge === "bottom"
             ? clamp(leaf.y - sim.h, 0, maxLift)
@@ -3809,7 +3839,7 @@ export function SeasonLayer({
         // A leaf fades in where it lands instead of popping into the heap.
         el.style.opacity = Math.min(1, leaf.age * 5).toFixed(2);
         el.style.transform =
-          `translate(${drawX.toFixed(1)}px, ${drawY.toFixed(1)}px) ` +
+          `translate3d(${drawX.toFixed(1)}px, ${drawY.toFixed(1)}px, 0) ` +
           `rotate(${leaf.rot.toFixed(0)}deg) scale(${leaf.scale.toFixed(2)})`;
       }
       sim.pileDirty = false;
@@ -3937,7 +3967,7 @@ export function SeasonLayer({
           // simply faded in: multiplying the fade by the mass made a fresh ball
           // flicker at a quarter opacity.
           c.alpha = Math.min(1, c.alpha + dt * 6);
-          clumpEl.dataset.v = "1";
+          if (clumpEl.dataset.v !== "1") clumpEl.dataset.v = "1";
           clumpEl.style.opacity = c.alpha.toFixed(2);
           clumpEl.style.transform =
             `translate3d(${c.x.toFixed(1)}px, ${c.y.toFixed(1)}px, 0) ` +
@@ -4084,7 +4114,7 @@ export function SeasonLayer({
           const edgeFade = clamp(Math.min((tw.x + 16) / 22, (sim.w + 16 - tw.x) / 22), 0, 1);
           const baseY = tw.hopY * twEdgeSign;
           twEl.style.opacity = (0.94 * edgeFade).toFixed(2);
-          twEl.style.transform = `translate(${tw.x.toFixed(1)}px, ${baseY.toFixed(1)}px) scale(${tw.scale.toFixed(2)}) rotate(${tw.rot.toFixed(0)}deg)`;
+          twEl.style.transform = `translate3d(${tw.x.toFixed(1)}px, ${baseY.toFixed(1)}px, 0) scale(${tw.scale.toFixed(2)}) rotate(${tw.rot.toFixed(0)}deg)`;
         }
       }
 
@@ -4555,7 +4585,7 @@ export function SeasonLayer({
       cr.speechTimer = 0;
       cr.mood = "alert";
       cr.moodTimer = 0.9;
-      invoke("show_pet_follow", { durationMs: 22000 }).catch(() => {});
+      invoke("show_pet_follow", { durationMs: 180000 }).catch(() => {});
       return;
     } else if (isMilestone) {
       cr.hopVy = -205;
@@ -5079,4 +5109,4 @@ export function SeasonLayer({
       </div>
     </div>
   );
-}
+});

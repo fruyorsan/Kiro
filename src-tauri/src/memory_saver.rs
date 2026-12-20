@@ -11,8 +11,9 @@ use windows::Win32::System::ProcessStatus::{
 };
 use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, SetProcessInformation, ProcessMemoryPriority,
-    MEMORY_PRIORITY_INFORMATION, MEMORY_PRIORITY_NORMAL, MEMORY_PRIORITY_VERY_LOW,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, PROCESS_SET_QUOTA,
+    MEMORY_PRIORITY, MEMORY_PRIORITY_INFORMATION, MEMORY_PRIORITY_LOW, MEMORY_PRIORITY_NORMAL,
+    MEMORY_PRIORITY_VERY_LOW, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION,
+    PROCESS_SET_QUOTA,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::WindowsAndMessaging::IsWindow;
@@ -26,14 +27,22 @@ use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 // 20 s (was 10 s): a short break -- reading a page, checking the desktop with
 // Win+D -- used to be long enough for a trim, and the return to the notch then
 // paid for it in page faults.
-const SETTLE_MS: i64 = 15_000;
+// Stage 1 (soft): after SETTLE_MS of quiet (or after closing a heavy window),
+// prune dead caches and drop child renderers to MEMORY_PRIORITY_LOW without
+// evicting their working sets.
+// Stage 2 (deep): only after DEEP_IDLE_MS (5 min) of genuine session idle,
+// call EmptyWorkingSet + MEMORY_PRIORITY_VERY_LOW.
+// Never evict active WebView2 GPU/renderer pages while the user is still at the
+// PC: hovering the notch or dock after a break stays instant with zero page-fault freeze.
+const SETTLE_MS: i64 = 90_000;
 
-// 35 s: the renderers grow back quickly from timers and small
-// polls, so trimming after SETTLE_MS of real idle keeps task-manager RAM low
-// while the whole tree is restored before the next hover.
-const RETRIM_MS: i64 = 35_000;
+const DEEP_IDLE_MS: i64 = 300_000;
 
-const MEDIA_RETRIM_MS: i64 = 120_000;
+const RETRIM_MS: i64 = 120_000;
+
+const FORCED_COOLDOWN_MS: i64 = 15_000;
+
+const MEDIA_RETRIM_MS: i64 = 180_000;
 
 // Ceiling for the idle backoff above. Ten minutes still leaves a machine that
 // sits at the desktop all afternoon with a trimmed tree, without the constant
@@ -202,12 +211,7 @@ pub fn trim_tree() -> usize {
 /// so the whole tree drops to VERY_LOW once it settles. It is not a hard cap:
 /// pages only leave when something else actually needs them, and the next
 /// interaction puts every process back to NORMAL.
-fn set_priority_pid(pid: u32, low: bool) -> bool {
-    let priority = if low {
-        MEMORY_PRIORITY_VERY_LOW
-    } else {
-        MEMORY_PRIORITY_NORMAL
-    };
+fn set_priority_pid_level(pid: u32, priority: MEMORY_PRIORITY) -> bool {
     let info = MEMORY_PRIORITY_INFORMATION {
         MemoryPriority: priority,
     };
@@ -244,7 +248,7 @@ fn set_priority_pid(pid: u32, low: bool) -> bool {
     }
 }
 
-fn set_tree_priority_pids(pids: &[u32], low: bool) {
+fn set_tree_priority_pids_level(pids: &[u32], priority: MEMORY_PRIORITY) {
     let me = std::process::id();
     for &pid in pids {
         // Same reason as `trim_tree`: the process that owns the input hooks
@@ -253,13 +257,18 @@ fn set_tree_priority_pids(pids: &[u32], low: bool) {
         if pid == me {
             continue;
         }
-        set_priority_pid(pid, low);
+        set_priority_pid_level(pid, priority);
     }
 }
 
 fn set_tree_priority(low: bool) {
     let pids = tree_pids();
-    set_tree_priority_pids(&pids, low);
+    let level = if low {
+        MEMORY_PRIORITY_VERY_LOW
+    } else {
+        MEMORY_PRIORITY_NORMAL
+    };
+    set_tree_priority_pids_level(&pids, level);
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -349,15 +358,8 @@ pub fn start_reclaim_worker(app: tauri::AppHandle) {
         .name("kiro-mem".into())
         .spawn(move || {
             let mut last_trim = 0i64;
-            // How long to wait after a trim before considering another one.
-            // Doubling this while the desktop stays idle turns a flat 45 s
-            // drumbeat (~1900 trims a day on a machine left alone) into a
-            // handful. Every trim is an `EmptyWorkingSet` sweep across the
-            // whole process tree, and each one makes the next dock/notch
-            // reveal fault its renderer back in - that is the stutter users
-            // feel when they come back to the keyboard. A trim that has
-            // already happened keeps its benefit; repeating it adds nothing
-            // but I/O.
+            let mut last_soft_pass = 0i64;
+            let mut last_forced_trim = 0i64;
             let mut backoff_ms = RETRIM_MS;
 
             loop {
@@ -392,21 +394,44 @@ pub fn start_reclaim_worker(app: tauri::AppHandle) {
                 }
 
                 let forced = TRIM_SOON.swap(false, Ordering::Relaxed);
-
-                // The session-wide input clock is the only judge of "the user
-                // is away". Foreground focus, a visible Settings window, Win+D
-                // on the desktop and a cursor parked near a hot edge all used
-                // to block trimming forever: leaving Settings open (or the
-                // mouse resting by the dock) kept the renderers at full size
-                // for the whole evening. Those states are not interaction; if
-                // the keyboard and mouse have been quiet for SETTLE_MS there
-                // is nobody to stutter.
                 let idle = system_idle_ms();
 
                 if !forced && idle < SETTLE_MS {
                     // The user is back at the keyboard. Drop back to the base
                     // interval so the next idle stretch trims promptly again.
                     backoff_ms = RETRIM_MS;
+                    continue;
+                }
+
+                // Only evict working-set pages after genuine long idle (DEEP_IDLE_MS).
+                // On short breaks or forced trims while the user is still active
+                // (e.g. closing a widget or Settings), only prune caches and lower
+                // priority to LOW so the shared WebView2 GPU/notch/dock pages stay
+                // warm in RAM and hovering never causes a page-fault freeze.
+                if idle < DEEP_IDLE_MS {
+                    if forced {
+                        if now.saturating_sub(last_forced_trim) < FORCED_COOLDOWN_MS {
+                            continue;
+                        }
+                        last_forced_trim = now;
+                        prune_caches();
+                        let pids = tree_pids();
+                        set_tree_priority_pids_level(&pids, MEMORY_PRIORITY_LOW);
+                        LOW_PRIORITY.store(true, Ordering::Relaxed);
+                        continue;
+                    }
+                    if now.saturating_sub(last_soft_pass) >= SETTLE_MS {
+                        last_soft_pass = now;
+                        prune_caches();
+                        let pids = tree_pids();
+                        set_tree_priority_pids_level(&pids, MEMORY_PRIORITY_LOW);
+                        LOW_PRIORITY.store(true, Ordering::Relaxed);
+                        crate::diagnostics::log("idle reclaim (soft): lowered priority & pruned caches");
+                    }
+                    continue;
+                }
+
+                if forced && now.saturating_sub(last_forced_trim) < FORCED_COOLDOWN_MS {
                     continue;
                 }
 
@@ -420,19 +445,17 @@ pub fn start_reclaim_worker(app: tauri::AppHandle) {
                 }
 
                 last_trim = now;
-                // Back off while the user stays away. Capped, so a returning
-                // user is never more than RETRIM_MAX_MS behind a fresh trim.
+                if forced {
+                    last_forced_trim = now;
+                }
                 backoff_ms = (backoff_ms * 2).min(RETRIM_MAX_MS);
                 prune_caches();
                 let pids = tree_pids();
                 let trimmed = trim_tree_pids(&pids);
-                // Sweep every time: a settings window or a new renderer may
-                // have appeared since the last trim and would otherwise keep
-                // normal priority forever.
-                set_tree_priority_pids(&pids, true);
+                set_tree_priority_pids_level(&pids, MEMORY_PRIORITY_VERY_LOW);
                 LOW_PRIORITY.store(true, Ordering::Relaxed);
                 crate::diagnostics::log(&format!(
-                    "idle reclaim: trimmed {trimmed} processes"
+                    "idle reclaim (deep): trimmed {trimmed} processes"
                 ));
             }
         })

@@ -72,6 +72,7 @@ mod ai;
 mod lyrics;
 mod clipboard;
 mod notifications;
+mod desktop_widgets;
 
 use tauri::Manager;
 #[cfg(kiro_windows)]
@@ -194,8 +195,15 @@ fn main() {
             open_sound_settings,
             open_notification_center,
             set_ignore_cursor_events,
+            set_season_pointer_wanted,
             show_pet_follow,
             stop_pet_follow,
+            set_pet_ask_open,
+            set_pet_ui_mode,
+            capture_screen_for_ai,
+            start_pet_snip,
+            finish_pet_snip,
+            cancel_pet_snip,
             set_window_height,
             resize_settings_window,
             hide_overlay,
@@ -360,7 +368,16 @@ fn main() {
             clipboard::clipboard_toggle_pin,
             clipboard::clipboard_clear,
             notifications::test_notch_notification,
-            notifications::notifications_listener_status
+            notifications::notifications_listener_status,
+            system_power_action,
+            set_keep_awake,
+            get_keep_awake,
+            desktop_widgets::desktop_widgets_list,
+            desktop_widgets::desktop_widget_toggle,
+            desktop_widgets::desktop_widget_set_pinned,
+            desktop_widgets::desktop_widget_set_locked,
+            desktop_widgets::desktop_widget_reset_pos,
+            desktop_widgets::desktop_widgets_close_all
         ])
         .setup(|app| {
             init_taskbar_marker(app.handle());
@@ -384,9 +401,16 @@ fn main() {
             // Undo a notification mute left behind by a killed session.
             crate::fps_boost::init(app.handle());
             agent_api::start(app.handle().clone());
-            // Warm the assistant's TLS connection now, so the first question
-            // does not pay for a handshake on top of the model's own latency.
-            ai::warm_up(app.handle().clone());
+            // Warm the assistant's TLS connection once the windows have had a
+            // moment to paint, so the first question still skips the handshake
+            // without the DNS/TLS work racing a cold WebView start.
+            {
+                let ah = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(1800));
+                    ai::warm_up(ah);
+                });
+            }
 
             #[cfg(not(debug_assertions))]
             std::thread::spawn(crate::uninstall_registry::heal_uninstall_registration);
@@ -397,6 +421,7 @@ fn main() {
             {
                 let app_handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
                     updater::run_startup_check(app_handle).await;
                 });
             }
@@ -474,7 +499,16 @@ fn main() {
                 let _ = crate::state::INSTALLED_APPS_CACHE.set(std::sync::Mutex::new(Vec::new()));
             }
             setup_thumbnail_capture(app.handle().clone());
-            trigger_app_scan();
+            // The Start Menu / AppsFolder scan is a burst of shell COM and disk
+            // work. Let the WebViews get their first frame on screen before it
+            // starts; callers that really need the list in the first second
+            // trigger the same scan themselves (get_app_icon / open_app).
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+                trigger_app_scan();
+            });
+            #[cfg(kiro_windows)]
+            crate::commands::preload_icon_cache(app.handle().clone());
             let tx = setup_system_worker(app.handle().clone());
             let _ = COMMAND_SENDER.set(tx.clone());
             services::setup_keyboard_hook(app.handle().clone());
@@ -487,6 +521,7 @@ fn main() {
             idle_freeze::init(app.handle());
             clipboard::start_worker(app.handle().clone());
             notifications::start_worker(app.handle().clone());
+            desktop_widgets::restore_on_startup(app.handle());
             // The pet and overlay windows start hidden and are only shown when
             // active (pet follower, splash, or volume/brightness OSD). Suspend
             // their WebView2s after startup finishes so idle renderers sleep.
@@ -575,6 +610,8 @@ fn main() {
                             }
                             "restart" => {
                                 crate::state::SHUTTING_DOWN.store(true, std::sync::atomic::Ordering::Relaxed);
+                                crate::commands::clear_keep_awake();
+                                crate::desktop_widgets::destroy_all_windows(&ah);
                                 #[cfg(kiro_windows)]
                                 for (label, w) in ah.webview_windows() {
                                     if crate::state::is_notch_label(&label) || crate::state::is_dock_label(&label) {

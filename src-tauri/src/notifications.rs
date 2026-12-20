@@ -78,10 +78,15 @@ unsafe fn find_visible_toast_hwnd() -> Option<windows::Win32::Foundation::HWND> 
         if !IsWindowVisible(hwnd).as_bool() {
             return BOOL(1);
         }
-        let mut cls = [0u16; 96];
+        const CORE_WINDOW: &[u16] = &[
+            b'W' as u16, b'i' as u16, b'n' as u16, b'd' as u16, b'o' as u16, b'w' as u16, b's' as u16,
+            b'.' as u16, b'U' as u16, b'I' as u16, b'.' as u16, b'C' as u16, b'o' as u16, b'r' as u16, b'e' as u16,
+            b'.' as u16, b'C' as u16, b'o' as u16, b'r' as u16, b'e' as u16, b'W' as u16, b'i' as u16, b'n' as u16,
+            b'd' as u16, b'o' as u16, b'w' as u16,
+        ];
+        let mut cls = [0u16; 64];
         let clen = GetClassNameW(hwnd, &mut cls) as usize;
-        let cls_name = String::from_utf16_lossy(&cls[..clen]);
-        if cls_name != "Windows.UI.Core.CoreWindow" {
+        if &cls[..clen] != CORE_WINDOW {
             return BOOL(1);
         }
         let mut title = [0u16; 128];
@@ -169,11 +174,14 @@ pub fn start_worker(app: AppHandle) {
             let mut seen_winrt: HashSet<u32> = HashSet::new();
             let mut winrt_primed = false;
             let mut recent_uia: HashMap<String, i64> = HashMap::new();
-            let uia: Option<IUIAutomation> =
-                CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok();
+            // Lazily instantiate UIAutomation only if a visible toast actually needs fallback reading.
+            let mut uia: Option<IUIAutomation> = None;
+            let mut last_toast_hwnd: Option<isize> = None;
+            let mut last_toast_checked_ms: i64 = 0;
 
             while !crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
-                std::thread::sleep(std::time::Duration::from_millis(750));
+                let poll_ms = if crate::idle_freeze::active() { 3_000 } else { 1_500 };
+                std::thread::sleep(std::time::Duration::from_millis(poll_ms));
                 if crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
                     break;
                 }
@@ -222,26 +230,38 @@ pub fn start_worker(app: AppHandle) {
                 }
 
                 if !handled_by_winrt {
-                    if let (Some(ref uia_inst), Some(toast_hwnd)) =
-                        (&uia, find_visible_toast_hwnd())
-                    {
-                        if let Some((app_name, title, body)) =
-                            read_uia_toast_text(uia_inst, toast_hwnd)
-                        {
-                            let key = format!("{app_name}\n{title}\n{body}");
-                            let now = crate::utils::get_now_ms();
-                            recent_uia.retain(|_, ts| now.saturating_sub(*ts) < 12_000);
-                            if !recent_uia.contains_key(&key) {
-                                recent_uia.insert(key, now);
-                                let payload = NotchNotification {
-                                    id: NEXT_NOTIF_ID.fetch_add(1, Ordering::Relaxed),
-                                    app: app_name,
-                                    title,
-                                    body,
-                                };
-                                let _ = app.emit("notch-notification", payload);
+                    if let Some(toast_hwnd) = find_visible_toast_hwnd() {
+                        let raw_hwnd = toast_hwnd.0 as isize;
+                        let now = crate::utils::get_now_ms();
+                        let same_recent = last_toast_hwnd == Some(raw_hwnd)
+                            && now.saturating_sub(last_toast_checked_ms) < 3_000;
+                        if !same_recent {
+                            last_toast_hwnd = Some(raw_hwnd);
+                            last_toast_checked_ms = now;
+                            if uia.is_none() {
+                                uia = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok();
+                            }
+                            if let Some(ref uia_inst) = uia {
+                                if let Some((app_name, title, body)) =
+                                    read_uia_toast_text(uia_inst, toast_hwnd)
+                                {
+                                    let key = format!("{app_name}\n{title}\n{body}");
+                                    recent_uia.retain(|_, ts| now.saturating_sub(*ts) < 12_000);
+                                    if !recent_uia.contains_key(&key) {
+                                        recent_uia.insert(key, now);
+                                        let payload = NotchNotification {
+                                            id: NEXT_NOTIF_ID.fetch_add(1, Ordering::Relaxed),
+                                            app: app_name,
+                                            title,
+                                            body,
+                                        };
+                                        let _ = app.emit("notch-notification", payload);
+                                    }
+                                }
                             }
                         }
+                    } else {
+                        last_toast_hwnd = None;
                     }
                 }
             }

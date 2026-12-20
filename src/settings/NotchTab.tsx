@@ -29,6 +29,7 @@ import {
   BellRing,
   Globe,
   Volume2,
+  Eye,
 } from "lucide-react";
 import { DEFAULT_PANEL_ORDER, type CcLayout, type PanelId } from "../panelOrder";
 import { ControlCenterConfig } from "../components/ControlCenterConfig";
@@ -94,6 +95,8 @@ interface NotchTabProps {
   toggleNotchNotifications: () => void;
   notchNotificationsPrivate: boolean;
   toggleNotchNotificationsPrivate: () => void;
+  notchEyesEnabled: boolean;
+  toggleNotchEyes: () => void;
   testNotchNotification: () => void;
   mediaAmbienceEnabled: boolean;
   toggleAmbience: () => void;
@@ -178,6 +181,8 @@ export function NotchTab({
   toggleNotchNotifications,
   notchNotificationsPrivate,
   toggleNotchNotificationsPrivate,
+  notchEyesEnabled,
+  toggleNotchEyes,
   testNotchNotification,
   mediaAmbienceEnabled,
   toggleAmbience,
@@ -520,6 +525,13 @@ export function NotchTab({
         <SettingRow icon={Pin} label={t("notch.shelfPersist")} desc={t("notch.shelfPersist.desc")}>
               <label className="toggle-switch">
                 <input type="checkbox" checked={shelfPersist} onChange={toggleShelfPersist} />
+                <span className="slider"></span>
+              </label>
+            </SettingRow>
+
+        <SettingRow icon={Eye} label={t("notch.mascotEyes")} desc={t("notch.mascotEyes.desc")}>
+              <label className="toggle-switch">
+                <input type="checkbox" checked={notchEyesEnabled} onChange={toggleNotchEyes} />
                 <span className="slider"></span>
               </label>
             </SettingRow>

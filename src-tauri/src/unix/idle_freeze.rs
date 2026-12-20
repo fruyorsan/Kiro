@@ -15,4 +15,6 @@ pub fn active() -> bool {
     false
 }
 
+pub fn wake_now(_app: &AppHandle) {}
+
 pub fn init(_app: &AppHandle) {}

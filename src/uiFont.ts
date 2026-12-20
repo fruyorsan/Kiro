@@ -24,8 +24,14 @@ function ensureGoogleFont() {
   if (linkEl || document.getElementById("kiro-google-fonts")) return;
   linkEl = document.createElement("link");
   linkEl.id = "kiro-google-fonts";
+  // Swap-in after load: a render-blocking cross-origin stylesheet here held
+  // back the first paint of every window (and looked like a startup freeze on
+  // a cold cache). The system stack in MODERN_STACK paints immediately, the
+  // webfont takes over as soon as it arrives, and no layout shifts.
   linkEl.rel = "stylesheet";
+  linkEl.media = "print";
   linkEl.href = GOOGLE_FONT_HREF;
+  linkEl.addEventListener("load", () => { linkEl!.media = "all"; });
   document.head.appendChild(linkEl);
 }
 

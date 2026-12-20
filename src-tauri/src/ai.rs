@@ -980,11 +980,16 @@ async fn ask_chat_completions(
             "stream": stream.is_some(),
             "messages": messages
         });
-        let request = client
+        let mut request = client
             .post(endpoint)
             .header("authorization", format!("Bearer {key}"))
-            .header("content-type", "application/json")
-            .body(body.to_string());
+            .header("content-type", "application/json");
+        if endpoint.contains("openrouter.ai") {
+            request = request
+                .header("HTTP-Referer", "https://fruyorsan.github.io/Kiro/")
+                .header("X-Title", "Kiro");
+        }
+        let request = request.body(body.to_string());
         let response = send_start(request, stream.is_some()).await;
 
         let (text, finish_reason) = match response {
@@ -1442,6 +1447,9 @@ pub async fn ai_ask(
     // streaming" and use the plain request path.
     let stream_id = stream_id.filter(|id| !id.trim().is_empty());
     let result = ask_provider(app, prompt, images, stream_id.as_deref()).await;
+    if let Err(ref err) = result {
+        crate::diagnostics::log(&format!("ai_ask error: {err}"));
+    }
     // The response body, the JSON parse, the base64 images and the answer
     // string are the only big allocations in this path. They are dropped by
     // now; ask the idle reclaim worker to push the freed pages out once the

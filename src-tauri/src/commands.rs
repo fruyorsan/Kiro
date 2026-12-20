@@ -6,9 +6,7 @@ use windows::core::Interface;
 use windows::Win32::Foundation::{HWND, LPARAM};
 #[cfg(kiro_windows)]
 use windows::Win32::UI::WindowsAndMessaging::EnumWindows;
-// `AtomicBool` is only needed by the Windows-only pet statics; importing it
-// unconditionally made the Linux build warn about an unused import.
-#[cfg(kiro_windows)]
+// `AtomicBool` is used across both Windows and Linux (e.g. `KEEP_AWAKE_ACTIVE`).
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
@@ -121,12 +119,18 @@ pub fn set_window_keyboard_focus(window: Window, enabled: bool, restore_previous
 pub async fn set_dock_hovered(window: Window, hovered: bool) {
     crate::state::set_flag(crate::state::dock_hovered(), window.label(), hovered);
     crate::memory_saver::set_busy(hovered);
+    if hovered {
+        crate::idle_freeze::wake_now(window.app_handle());
+    }
 }
 
 #[tauri::command]
 pub async fn set_notch_hovered(window: Window, hovered: bool) {
     crate::state::set_flag(crate::state::notch_hovered(), window.label(), hovered);
     crate::memory_saver::set_busy(hovered);
+    if hovered {
+        crate::idle_freeze::wake_now(window.app_handle());
+    }
 }
 
 #[tauri::command]
@@ -2246,11 +2250,46 @@ fn icon_from_exe_neighbourhood(exe: &str) -> Option<String> {
         .filter(|i| !is_generic_icon(i))
 }
 
+/// Disk cache of icon data URIs, read once per process. Parsing the ~1.5 MB
+/// JSON file used to run inside the first `get_app_icon` call on the async
+/// runtime; `preload_icon_cache` warms it on a worker thread instead.
+#[cfg(kiro_windows)]
+fn icon_cache(app: &AppHandle) -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
+    let cache_dir = app.path().app_config_dir().unwrap_or_default();
+    crate::state::ICON_CACHE.get_or_init(|| {
+        let cache_path = cache_dir.join("icons_cache.json");
+        let version_marker = cache_dir.join("icons_cache_v3");
+        if !version_marker.exists() {
+            let _ = std::fs::remove_file(&cache_path);
+            let _ = std::fs::create_dir_all(&cache_dir);
+            let _ = std::fs::write(&version_marker, b"1");
+        }
+        let mut map = std::collections::HashMap::new();
+        if let Ok(content) = std::fs::read_to_string(&cache_path) {
+            if let Ok(existing) = serde_json::from_str::<std::collections::HashMap<String, String>>(&content) {
+                map = existing;
+            }
+        }
+        std::sync::Mutex::new(map)
+    })
+}
+
+/// Loads the icon cache shortly after startup, off the command hot path.
+#[cfg(kiro_windows)]
+pub fn preload_icon_cache(app: AppHandle) {
+    std::thread::Builder::new()
+        .name("kiro-icon-cache".into())
+        .spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(350));
+            let _ = icon_cache(&app);
+        })
+        .ok();
+}
+
 #[cfg(kiro_windows)]
 #[tauri::command]
 pub async fn get_app_icon(app: AppHandle, path: String, name: Option<String>, hwnd: Option<isize>) -> Result<Option<String>, String> {
     let cache_dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    let cache_path = cache_dir.join("icons_cache.json");
     let cache_key = get_cache_key(&path, name.as_deref());
 
     if path == "kiro-settings" {
@@ -2277,21 +2316,7 @@ pub async fn get_app_icon(app: AppHandle, path: String, name: Option<String>, hw
         }
     }
 
-    let cache = ICON_CACHE.get_or_init(|| {
-        let version_marker = cache_dir.join("icons_cache_v3");
-        if !version_marker.exists() {
-            let _ = std::fs::remove_file(&cache_path);
-            let _ = std::fs::create_dir_all(&cache_dir);
-            let _ = std::fs::write(&version_marker, b"1");
-        }
-        let mut map = std::collections::HashMap::new();
-        if let Ok(content) = std::fs::read_to_string(&cache_path) {
-            if let Ok(existing) = serde_json::from_str::<std::collections::HashMap<String, String>>(&content) {
-                map = existing;
-            }
-        }
-        std::sync::Mutex::new(map)
-    });
+    let cache = icon_cache(&app);
 
     let is_uwp_host = path.to_lowercase().contains("applicationframehost.exe");
     let stale_store_path = path.to_lowercase().contains("\\windowsapps\\") && !std::path::Path::new(&path).exists();
@@ -3181,20 +3206,288 @@ pub fn hide_overlay(app: AppHandle) {
 /// Double-clicking a pet sends it out as a little assistant that rides beside
 /// the cursor for `duration_ms`, then slips back to the dock.
 ///
-/// The pet lives in its own tiny, click-through always-on-top window: the dock
-/// window only spans the bottom of the screen and stops receiving mouse events
-/// the moment it turns click-through, so a follower drawn inside it could never
-/// leave the taskbar. This window is moved by a cheap physical-pixel loop, so
-/// the pet keeps up with the pointer across the whole desktop.
+/// The pet lives in its own tiny always-on-top window: the dock window only
+/// spans the bottom of the screen and stops receiving mouse events the moment
+/// it turns click-through, so a follower drawn inside it could never leave the
+/// taskbar. This window is moved by a cheap physical-pixel loop, so the pet
+/// keeps up with the pointer across the whole desktop.
 ///
-/// The whole trick rests on a client being allowed to place its own window at
-/// absolute screen coordinates, which is a Windows (and X11) capability. The
-/// perch loop is already `kiro_windows`-only, so the follower is too: on Linux
-/// the pet stays in the dock instead of the command being compiled out and the
-/// frontend getting "command not found" when the pet is double-clicked.
-/// Desktop pet follower triggered by rapid clicks (3x) on the dock/notch pet.
+/// While following, the pet is also an AI shortcut: double-click it for a
+/// small ask box, or right-click it to take a screenshot and ask about it.
+/// The window only stops being click-through while the cursor is actually
+/// over the pet (or the ask box is open), so the rest of the desktop stays
+/// fully clickable.
+#[tauri::command]
+pub fn set_season_pointer_wanted(enabled: bool) {
+    crate::state::SEASON_POINTER_WANTED.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Companion UI mode for the floating cursor pet window:
+/// 0 = follow, 1 = selection pill, 2 = context menu, 3 = ask compact, 4 = ask expanded, 5 = snip.
+pub static PET_UI_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
 #[cfg(kiro_windows)]
 static PET_FOLLOW_CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(kiro_windows)]
+static PET_WIN_X: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-10000);
+#[cfg(kiro_windows)]
+static PET_WIN_Y: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-10000);
+#[cfg(kiro_windows)]
+static PET_WIN_W: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+#[cfg(kiro_windows)]
+static PET_WIN_H: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+#[cfg(kiro_windows)]
+static PET_IDLE_DEADLINE_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+#[cfg(kiro_windows)]
+static PET_IDLE_BUDGET_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(180_000);
+
+pub fn pet_ui_busy() -> bool {
+    PET_UI_MODE.load(std::sync::atomic::Ordering::Relaxed) != 0
+}
+
+#[cfg(kiro_windows)]
+pub fn point_in_pet_window(x: i32, y: i32) -> bool {
+    let wx = PET_WIN_X.load(std::sync::atomic::Ordering::Relaxed);
+    let wy = PET_WIN_Y.load(std::sync::atomic::Ordering::Relaxed);
+    let ww = PET_WIN_W.load(std::sync::atomic::Ordering::Relaxed);
+    let wh = PET_WIN_H.load(std::sync::atomic::Ordering::Relaxed);
+    ww > 0 && wh > 0 && x >= wx && x <= wx + ww && y >= wy && y <= wy + wh
+}
+
+#[cfg(kiro_windows)]
+fn update_pet_win_rect(x: i32, y: i32, w: i32, h: i32) {
+    use std::sync::atomic::Ordering;
+    PET_WIN_X.store(x, Ordering::Relaxed);
+    PET_WIN_Y.store(y, Ordering::Relaxed);
+    PET_WIN_W.store(w, Ordering::Relaxed);
+    PET_WIN_H.store(h, Ordering::Relaxed);
+}
+
+#[cfg(kiro_windows)]
+fn reset_pet_idle_deadline() {
+    use std::sync::atomic::Ordering;
+    let budget = PET_IDLE_BUDGET_MS.load(Ordering::Relaxed).max(15_000);
+    PET_IDLE_DEADLINE_MS.store(crate::utils::get_now_ms().saturating_add(budget), Ordering::Relaxed);
+}
+
+#[cfg(kiro_windows)]
+fn pet_mode_code(mode: &str) -> u8 {
+    match mode {
+        "pill" => 1,
+        "menu" => 2,
+        "ask-compact" => 3,
+        "ask-expanded" => 4,
+        "snip" => 5,
+        _ => 0,
+    }
+}
+
+#[cfg(kiro_windows)]
+fn hide_pet_window(win: &tauri::WebviewWindow) {
+    let _ = win.hide();
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+        if let Ok(hwnd) = win.hwnd() {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+    let _ = win.set_size(tauri::PhysicalSize::new(1, 1));
+    let _ = win.set_ignore_cursor_events(true);
+    update_pet_win_rect(-10000, -10000, 0, 0);
+}
+
+#[cfg(kiro_windows)]
+fn apply_pet_window_bounds(
+    win: &tauri::WebviewWindow,
+    mode_code: u8,
+    anchor_x: Option<i32>,
+    anchor_y: Option<i32>,
+    steal_focus: bool,
+) {
+    // Never show or resurrect the pet window after "Send Home" (or while stopping).
+    if !PET_FOLLOW_ACTIVE.load(std::sync::atomic::Ordering::SeqCst)
+        || PET_FOLLOW_CANCEL.load(std::sync::atomic::Ordering::SeqCst)
+    {
+        hide_pet_window(win);
+        return;
+    }
+    let scale = win.scale_factor().unwrap_or(1.0);
+    if mode_code == 0 {
+        let w = (150.0 * scale).round() as u32;
+        let h = (170.0 * scale).round() as u32;
+        let _ = win.show();
+        unsafe {
+            use windows::Win32::Foundation::RECT;
+            use windows::Win32::UI::WindowsAndMessaging::{
+                SetWindowPos, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+                SWP_SHOWWINDOW,
+            };
+            if let Ok(hwnd) = win.hwnd() {
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    w as i32,
+                    h as i32,
+                    SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+                );
+            }
+            let _ = win.with_webview(move |wv| {
+                let ctrl = wv.controller();
+                let _ = ctrl.SetIsVisible(true);
+                let _ = ctrl.SetBounds(RECT {
+                    left: 0,
+                    top: 0,
+                    right: w as i32,
+                    bottom: h as i32,
+                });
+                let _ = ctrl.NotifyParentWindowPositionChanged();
+            });
+        }
+        if let Ok(pos) = win.outer_position() {
+            update_pet_win_rect(pos.x, pos.y, w as i32, h as i32);
+        }
+        let _ = win.set_ignore_cursor_events(true);
+        reset_pet_idle_deadline();
+        crate::memory_saver::mark_interaction();
+        return;
+    }
+
+    let (lw, lh) = match mode_code {
+        1 => (360.0, 108.0),
+        2 => (264.0, 290.0),
+        3 => (400.0, 260.0),
+        4 => (430.0, 440.0),
+        _ => return,
+    };
+    let pw = (lw * scale).round();
+    let ph = (lh * scale).round();
+    let pos = win
+        .outer_position()
+        .unwrap_or(tauri::PhysicalPosition::new(200, 150));
+    let mut nx = anchor_x
+        .map(|x| {
+            if mode_code == 2 {
+                // Place our AI menu cleanly to the left of the cursor so it doesn't collide
+                // with a browser's native context menu that typically opens to the right.
+                x as f64 - pw - 16.0 * scale
+            } else {
+                x as f64 - pw * 0.5
+            }
+        })
+        .unwrap_or(pos.x as f64);
+    let mut ny = anchor_y
+        .map(|y| {
+            if mode_code == 1 {
+                y as f64 - ph - 14.0 * scale
+            } else if mode_code == 2 {
+                y as f64 - 16.0 * scale
+            } else {
+                y as f64 + 12.0 * scale
+            }
+        })
+        .unwrap_or(pos.y as f64);
+
+    if let Ok(Some(mon)) = win.current_monitor() {
+        let ms = mon.size();
+        let mp = mon.position();
+        let min_x = mp.x as f64 + 8.0 * scale;
+        let min_y = mp.y as f64 + 8.0 * scale;
+        let max_x = (mp.x + ms.width as i32) as f64 - pw - 8.0 * scale;
+        let max_y = (mp.y + ms.height as i32) as f64 - ph - 8.0 * scale;
+        // If selection pill doesn't fit above the selection, flip it below.
+        if mode_code == 1 && ny < min_y {
+            if let Some(ay) = anchor_y {
+                ny = ay as f64 + 18.0 * scale;
+            }
+        }
+        // If the AI menu doesn't fit to the left of cursor, place it to the right.
+        if mode_code == 2 && nx < min_x {
+            if let Some(ax) = anchor_x {
+                nx = ax as f64 + 18.0 * scale;
+            }
+        }
+        nx = nx.clamp(min_x, max_x.max(min_x));
+        ny = ny.clamp(min_y, max_y.max(min_y));
+    }
+
+    let ix = nx.round() as i32;
+    let iy = ny.round() as i32;
+    let iw = pw as u32;
+    let ih = ph as u32;
+    let _ = win.show();
+    unsafe {
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+        };
+        if let Ok(hwnd) = win.hwnd() {
+            let flags = if steal_focus {
+                SWP_SHOWWINDOW | SWP_FRAMECHANGED
+            } else {
+                SWP_SHOWWINDOW | SWP_FRAMECHANGED | SWP_NOACTIVATE
+            };
+            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), ix, iy, iw as i32, ih as i32, flags);
+        }
+        let _ = win.with_webview(move |wv| {
+            let ctrl = wv.controller();
+            let _ = ctrl.SetIsVisible(true);
+            let _ = ctrl.SetBounds(RECT {
+                left: 0,
+                top: 0,
+                right: iw as i32,
+                bottom: ih as i32,
+            });
+            let _ = ctrl.NotifyParentWindowPositionChanged();
+        });
+    }
+    update_pet_win_rect(ix, iy, iw as i32, ih as i32);
+    let _ = win.set_ignore_cursor_events(false);
+    if steal_focus {
+        let _ = win.set_focus();
+    }
+    reset_pet_idle_deadline();
+    crate::memory_saver::mark_interaction();
+}
+
+#[cfg(kiro_windows)]
+pub fn open_pet_context_menu(app: &AppHandle, x: i32, y: i32) {
+    if !PET_FOLLOW_ACTIVE.load(std::sync::atomic::Ordering::SeqCst)
+        || PET_FOLLOW_CANCEL.load(std::sync::atomic::Ordering::SeqCst)
+    {
+        return;
+    }
+    let Some(win) = app.get_webview_window("pet") else { return };
+    PET_UI_MODE.store(2, std::sync::atomic::Ordering::SeqCst);
+    let ah = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        apply_pet_window_bounds(&win, 2, Some(x), Some(y), true);
+        let _ = ah.emit(
+            "kiro-pet-open-menu",
+            serde_json::json!({ "x": x, "y": y }),
+        );
+    });
+}
+
+#[cfg(kiro_windows)]
+pub fn open_pet_selection_pill(app: &AppHandle, text: String, x: i32, y: i32) {
+    if !PET_FOLLOW_ACTIVE.load(std::sync::atomic::Ordering::SeqCst)
+        || PET_FOLLOW_CANCEL.load(std::sync::atomic::Ordering::SeqCst)
+    {
+        return;
+    }
+    let Some(win) = app.get_webview_window("pet") else { return };
+    PET_UI_MODE.store(1, std::sync::atomic::Ordering::SeqCst);
+    let ah = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        apply_pet_window_bounds(&win, 1, Some(x), Some(y), true);
+        let _ = ah.emit(
+            "kiro-pet-selection",
+            serde_json::json!({ "text": text, "x": x, "y": y }),
+        );
+    });
+}
 
 #[cfg(not(kiro_windows))]
 #[tauri::command]
@@ -3204,12 +3497,294 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
 
 #[cfg(not(kiro_windows))]
 #[tauri::command]
-pub fn stop_pet_follow() {}
+pub fn stop_pet_follow(_app: AppHandle) {}
+
+#[cfg(not(kiro_windows))]
+#[tauri::command]
+pub fn set_pet_ask_open(_app: AppHandle, _open: bool) {}
+
+#[cfg(not(kiro_windows))]
+#[tauri::command]
+pub fn set_pet_ui_mode(
+    _app: AppHandle,
+    _mode: String,
+    _anchor_x: Option<i32>,
+    _anchor_y: Option<i32>,
+) {}
+
+/// Captures the active monitor for the pet's "scan screen & ask" action
+/// on a blocking worker thread, temporarily hiding the pet window so it
+/// never photobombs the screenshot.
+#[tauri::command]
+pub async fn capture_screen_for_ai(app: AppHandle, max_width: Option<u32>) -> Result<String, String> {
+    let cursor = app
+        .cursor_position()
+        .unwrap_or(tauri::PhysicalPosition::new(100.0, 100.0));
+    let cx = cursor.x.round() as i32;
+    let cy = cursor.y.round() as i32;
+    let pet_win = app.get_webview_window("pet");
+    let was_visible = pet_win
+        .as_ref()
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
+    if was_visible {
+        if let Some(ref w) = pet_win {
+            let _ = w.hide();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(55)).await;
+    }
+    let res = tokio::task::spawn_blocking(move || {
+        crate::utils::capture_screen_to_data_url(cx, cy, max_width.unwrap_or(1400))
+            .ok_or_else(|| "Ekran görüntüsü alınamadı".to_string())
+    })
+    .await
+    .map_err(|_| "Ekran görüntüsü alınamadı".to_string())
+    .and_then(|r| r);
+    if was_visible {
+        if let Some(ref w) = pet_win {
+            let _ = w.show();
+        }
+    }
+    res
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct SnipStartPayload {
+    pub preview: String,
+    pub mon_x: i32,
+    pub mon_y: i32,
+    pub mon_w: u32,
+    pub mon_h: u32,
+}
 
 #[cfg(kiro_windows)]
 #[tauri::command]
-pub fn stop_pet_follow() {
+pub async fn start_pet_snip(app: AppHandle) -> Result<SnipStartPayload, String> {
+    let cursor = app
+        .cursor_position()
+        .unwrap_or(tauri::PhysicalPosition::new(100.0, 100.0));
+    let cx = cursor.x.round() as i32;
+    let cy = cursor.y.round() as i32;
+    let Some(win) = app.get_webview_window("pet") else {
+        return Err("Pet window unavailable".to_string());
+    };
+    PET_UI_MODE.store(5, std::sync::atomic::Ordering::SeqCst);
+    crate::diagnostics::log(&format!("pet snip: start cursor=({cx},{cy})"));
+    {
+        let win_hide = win.clone();
+        let (hide_tx, hide_rx) = tokio::sync::oneshot::channel::<()>();
+        let _ = app.run_on_main_thread(move || {
+            let _ = win_hide.hide();
+            let _ = hide_tx.send(());
+        });
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(300), hide_rx).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(55)).await;
+
+    let captured_res = tokio::task::spawn_blocking(move || {
+        crate::utils::capture_active_monitor_for_snip(cx, cy)
+    })
+    .await;
+
+    let captured = match captured_res {
+        Ok(Some(c)) => c,
+        _ => {
+            crate::diagnostics::log("pet snip: capture_active_monitor_for_snip failed");
+            PET_UI_MODE.store(0, std::sync::atomic::Ordering::SeqCst);
+            let win_restore = win.clone();
+            let (restore_tx, restore_rx) = tokio::sync::oneshot::channel::<()>();
+            let _ = app.run_on_main_thread(move || {
+                apply_pet_window_bounds(&win_restore, 0, None, None, false);
+                let _ = restore_tx.send(());
+            });
+            let _ = tokio::time::timeout(std::time::Duration::from_millis(300), restore_rx).await;
+            return Err("Ekran görüntüsü alınamadı".to_string());
+        }
+    };
+
+    let (preview, mx, my, mw, mh) = captured;
+    let win_main = win.clone();
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+    let _ = app.run_on_main_thread(move || {
+        let _ = win_main.show();
+        unsafe {
+            use windows::Win32::Foundation::RECT;
+            use windows::Win32::UI::WindowsAndMessaging::{
+                SetForegroundWindow, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_FRAMECHANGED,
+                SWP_SHOWWINDOW, SW_SHOW,
+            };
+            if let Ok(hwnd) = win_main.hwnd() {
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOPMOST),
+                    mx,
+                    my,
+                    mw as i32,
+                    mh as i32,
+                    SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+                );
+                let _ = ShowWindow(hwnd, SW_SHOW);
+                let _ = SetForegroundWindow(hwnd);
+            }
+            let _ = win_main.with_webview(move |wv| {
+                let ctrl = wv.controller();
+                let _ = ctrl.SetIsVisible(true);
+                let _ = ctrl.SetBounds(RECT {
+                    left: 0,
+                    top: 0,
+                    right: mw as i32,
+                    bottom: mh as i32,
+                });
+                let _ = ctrl.NotifyParentWindowPositionChanged();
+            });
+        }
+        let _ = win_main.set_ignore_cursor_events(false);
+        let _ = win_main.set_focus();
+        let _ = done_tx.send(());
+    });
+    let _ = tokio::time::timeout(std::time::Duration::from_millis(500), done_rx).await;
+    update_pet_win_rect(mx, my, mw as i32, mh as i32);
+    reset_pet_idle_deadline();
+    crate::diagnostics::log(&format!("pet snip: overlay ready @ ({mx},{my}) {mw}x{mh}"));
+    let payload = SnipStartPayload {
+        preview,
+        mon_x: mx,
+        mon_y: my,
+        mon_w: mw,
+        mon_h: mh,
+    };
+    Ok(payload)
+}
+
+#[cfg(not(kiro_windows))]
+#[tauri::command]
+pub async fn start_pet_snip(_app: AppHandle) -> Result<SnipStartPayload, String> {
+    Err("Unsupported platform".to_string())
+}
+
+#[cfg(kiro_windows)]
+#[tauri::command]
+pub async fn finish_pet_snip(
+    app: AppHandle,
+    nx: f64,
+    ny: f64,
+    nw: f64,
+    nh: f64,
+    anchor_x: Option<i32>,
+    anchor_y: Option<i32>,
+    max_width: Option<u32>,
+) -> Result<String, String> {
+    let cropped_res = tokio::task::spawn_blocking(move || {
+        crate::utils::crop_snip_buffer(nx, ny, nw, nh, max_width.unwrap_or(1400))
+    })
+    .await;
+
+    let cropped = match cropped_res {
+        Ok(Some(c)) => c,
+        _ => {
+            crate::diagnostics::log(&format!(
+                "pet snip: crop_snip_buffer failed rect=({nx:.3},{ny:.3},{nw:.3},{nh:.3})"
+            ));
+            if let Some(win) = app.get_webview_window("pet") {
+                PET_UI_MODE.store(0, std::sync::atomic::Ordering::SeqCst);
+                let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+                let _ = app.run_on_main_thread(move || {
+                    apply_pet_window_bounds(&win, 0, None, None, false);
+                    let _ = done_tx.send(());
+                });
+                let _ = tokio::time::timeout(std::time::Duration::from_millis(300), done_rx).await;
+            }
+            return Err("Kırpma başarısız".to_string());
+        }
+    };
+
+    crate::diagnostics::log("pet snip: cropped ok");
+    if let Some(win) = app.get_webview_window("pet") {
+        PET_UI_MODE.store(3, std::sync::atomic::Ordering::SeqCst);
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+        let _ = app.run_on_main_thread(move || {
+            apply_pet_window_bounds(&win, 3, anchor_x, anchor_y, true);
+            let _ = done_tx.send(());
+        });
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(500), done_rx).await;
+    }
+    Ok(cropped)
+}
+
+#[cfg(not(kiro_windows))]
+#[tauri::command]
+pub async fn finish_pet_snip(
+    _app: AppHandle,
+    _nx: f64,
+    _ny: f64,
+    _nw: f64,
+    _nh: f64,
+    _anchor_x: Option<i32>,
+    _anchor_y: Option<i32>,
+    _max_width: Option<u32>,
+) -> Result<String, String> {
+    Err("Unsupported platform".to_string())
+}
+
+#[tauri::command]
+pub fn cancel_pet_snip(app: AppHandle) {
+    crate::utils::clear_snip_buffer();
+    #[cfg(kiro_windows)]
+    if let Some(win) = app.get_webview_window("pet") {
+        PET_UI_MODE.store(0, std::sync::atomic::Ordering::SeqCst);
+        let _ = app.run_on_main_thread(move || {
+            apply_pet_window_bounds(&win, 0, None, None, false);
+        });
+    }
+    #[cfg(not(kiro_windows))]
+    let _ = app;
+}
+
+#[cfg(kiro_windows)]
+#[tauri::command]
+pub fn stop_pet_follow(app: AppHandle) {
+    crate::utils::clear_snip_buffer();
     PET_FOLLOW_CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
+    PET_FOLLOW_ACTIVE.store(false, std::sync::atomic::Ordering::SeqCst);
+    PET_UI_MODE.store(0, std::sync::atomic::Ordering::SeqCst);
+    if let Some(win) = app.get_webview_window("pet") {
+        let _ = app.run_on_main_thread(move || {
+            if !PET_FOLLOW_ACTIVE.load(std::sync::atomic::Ordering::SeqCst) {
+                hide_pet_window(&win);
+            }
+        });
+    }
+    let _ = app.emit("kiro-pet-follow-mood", "idle");
+    let _ = app.emit("kiro-pet-follow-state", false);
+}
+
+#[cfg(kiro_windows)]
+#[tauri::command]
+pub fn set_pet_ui_mode(
+    app: AppHandle,
+    mode: String,
+    anchor_x: Option<i32>,
+    anchor_y: Option<i32>,
+) {
+    let Some(win) = app.get_webview_window("pet") else { return };
+    let code = pet_mode_code(&mode);
+    // Do not let a stale blur from `win.hide()` inside start_pet_snip cancel
+    // an active region selection; only cancel_pet_snip/finish_pet_snip exit mode 5.
+    if code == 0 && PET_UI_MODE.load(std::sync::atomic::Ordering::SeqCst) == 5 {
+        return;
+    }
+    PET_UI_MODE.store(code, std::sync::atomic::Ordering::SeqCst);
+    let steal_focus = matches!(code, 1 | 2 | 3 | 4);
+    let _ = app.run_on_main_thread(move || {
+        apply_pet_window_bounds(&win, code, anchor_x, anchor_y, steal_focus);
+    });
+}
+
+#[cfg(kiro_windows)]
+#[tauri::command]
+pub fn set_pet_ask_open(app: AppHandle, open: bool) {
+    let mode = if open { "ask-compact" } else { "follow" };
+    set_pet_ui_mode(app, mode.to_string(), None, None);
 }
 
 #[cfg(kiro_windows)]
@@ -3220,36 +3795,67 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
 
     let Some(win) = app.get_webview_window("pet") else { return };
     if RUNNING.swap(true, Ordering::SeqCst) {
+        reset_pet_idle_deadline();
         return;
     }
+    crate::utils::clear_snip_buffer();
     PET_FOLLOW_CANCEL.store(false, Ordering::SeqCst);
-    let dur = duration_ms.unwrap_or(20_000).clamp(1_500, 60_000);
+    PET_UI_MODE.store(0, Ordering::SeqCst);
+    let dur = duration_ms.unwrap_or(180_000).clamp(15_000, 3_600_000) as i64;
+    PET_IDLE_BUDGET_MS.store(dur, Ordering::Relaxed);
+    reset_pet_idle_deadline();
 
     let _ = win.set_ignore_cursor_events(true);
 
     // Hide the dock/notch pet while the desktop follower is active so there is
-    // only one pet on screen — it genuinely leaves the dock to explore around the cursor.
-    PET_FOLLOW_ACTIVE.store(true, Ordering::Relaxed);
+    // only one pet on screen.
+    PET_FOLLOW_ACTIVE.store(true, Ordering::SeqCst);
     let _ = app.emit("kiro-pet-follow-state", true);
     let _ = app.emit("kiro-pet-follow-mood", "chase");
 
-    let initial = app.cursor_position().unwrap_or(tauri::PhysicalPosition::new(500.0, 500.0));
-    let mut off_x = 34.0_f64;
-    let mut off_y = 22.0_f64;
-    let mut cur_x = initial.x + off_x - 75.0;
-    let mut cur_y = initial.y + off_y - 85.0;
+    let initial = app
+        .cursor_position()
+        .unwrap_or(tauri::PhysicalPosition::new(500.0, 500.0));
+    let mut off_x = 38.0_f64;
+    let mut off_y = 26.0_f64;
     let p_scale = win.scale_factor().unwrap_or(1.0);
-    let _ = win.set_size(tauri::PhysicalSize::new(
-        (150.0 * p_scale).round() as u32,
-        (170.0 * p_scale).round() as u32,
-    ));
-    let _ = win.set_position(tauri::PhysicalPosition::new(cur_x as i32, cur_y as i32));
-    crate::on_demand_windows::resume_now(&win);
-    let _ = win.show();
+    let hw = 75.0 * p_scale;
+    let hh = 85.0 * p_scale;
+    let mut cur_x = initial.x + off_x - hw;
+    let mut cur_y = initial.y + off_y - hh;
+    let init_w = (150.0 * p_scale).round() as u32;
+    let init_h = (170.0 * p_scale).round() as u32;
+    let win_init = win.clone();
+    let init_x = cur_x as i32;
+    let init_y = cur_y as i32;
+    let _ = app.run_on_main_thread(move || {
+        if PET_FOLLOW_CANCEL.load(Ordering::SeqCst)
+            || !PET_FOLLOW_ACTIVE.load(Ordering::SeqCst)
+        {
+            return;
+        }
+        let _ = win_init.set_size(tauri::PhysicalSize::new(init_w, init_h));
+        let _ = win_init.set_position(tauri::PhysicalPosition::new(init_x, init_y));
+        update_pet_win_rect(init_x, init_y, init_w as i32, init_h as i32);
+        crate::on_demand_windows::resume_now(&win_init);
+        let _ = win_init.show();
+        unsafe {
+            use windows::Win32::Foundation::RECT;
+            let _ = win_init.with_webview(move |wv| {
+                let ctrl = wv.controller();
+                let _ = ctrl.SetIsVisible(true);
+                let _ = ctrl.SetBounds(RECT {
+                    left: 0,
+                    top: 0,
+                    right: init_w as i32,
+                    bottom: init_h as i32,
+                });
+                let _ = ctrl.NotifyParentWindowPositionChanged();
+            });
+        }
+    });
 
     std::thread::spawn(move || {
-        // Give a freshly-shown hidden WebView2 a brief beat and re-emit state so it
-        // never misses the transition out of `.is-resting`.
         std::thread::sleep(std::time::Duration::from_millis(35));
         if !PET_FOLLOW_CANCEL.load(Ordering::Relaxed) {
             let _ = app.emit("kiro-pet-follow-state", true);
@@ -3261,106 +3867,104 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
         let mut last_cx = initial.x;
         let mut last_cy = initial.y;
         let mut last_cursor_move_at = std::time::Instant::now();
-        let mut next_curious_at_ms: u128 = 900;
-        let mut curious_step: u32 = 0;
         let mut startle_until_ms: u128 = 0;
         let mut last_startle_ms: u128 = 0;
         let mut look_flip_at_ms: u128 = 0;
         let mut vx = 0.0_f64;
         let mut vy = 0.0_f64;
-        while start.elapsed().as_millis() < dur as u128
-            && !PET_FOLLOW_CANCEL.load(Ordering::Relaxed)
+        let mut sent_x = i32::MIN;
+        let mut sent_y = i32::MIN;
+        let mut was_busy = false;
+        let _ = win.set_ignore_cursor_events(true);
+
+        while !PET_FOLLOW_CANCEL.load(Ordering::Relaxed)
             && !crate::perf::active()
             && !crate::game_boost::active()
             && !SHUTTING_DOWN.load(Ordering::Relaxed)
         {
+            // Never expire while any companion UI (pill, menu, ask, snip) is open.
+            if PET_UI_MODE.load(Ordering::Relaxed) != 0 {
+                was_busy = true;
+                vx = 0.0;
+                vy = 0.0;
+                reset_pet_idle_deadline();
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                continue;
+            }
+            if crate::utils::get_now_ms() >= PET_IDLE_DEADLINE_MS.load(Ordering::Relaxed) {
+                break;
+            }
+            if was_busy {
+                was_busy = false;
+                sent_x = i32::MIN;
+                sent_y = i32::MIN;
+                let _ = win.set_ignore_cursor_events(true);
+                last_cursor_move_at = std::time::Instant::now();
+            }
+
             let elapsed_ms = start.elapsed().as_millis();
+            let mut frame_ms = 16;
             if let Ok(pos) = app.cursor_position() {
                 let cdx = pos.x - last_cx;
                 let cdy = pos.y - last_cy;
                 let cursor_speed = cdx.hypot(cdy);
                 last_cx = pos.x;
                 last_cy = pos.y;
+
+                // Always keep the follower 100% click-through so every left-click,
+                // drag, and scroll reaches the underlying app untouched.
+                let pet_center_x = cur_x + hw;
+                let pet_center_y = cur_y + hh;
+                let pet_to_cursor = (pos.x - pet_center_x).hypot(pos.y - pet_center_y);
+
                 if cursor_speed > 2.2 {
                     last_cursor_move_at = std::time::Instant::now();
-                    // Trail naturally behind cursor travel direction while staying beside it.
+                    reset_pet_idle_deadline();
                     if cursor_speed > 4.0 {
                         let nx = cdx / cursor_speed;
                         let ny = cdy / cursor_speed;
-                        off_x = -nx * 44.0 - ny * 14.0;
-                        off_y = -ny * 36.0 + 18.0;
+                        off_x = -nx * 46.0 - ny * 14.0;
+                        off_y = -ny * 38.0 + 18.0;
                     }
                 }
                 let idle_ms = last_cursor_move_at.elapsed().as_millis();
 
-                // Pet center in screen coords relative to cursor: detect quick cursor pokes nearby.
-                let pet_center_x = cur_x + 75.0;
-                let pet_center_y = cur_y + 85.0;
-                let pet_to_cursor = (pos.x - pet_center_x).hypot(pos.y - pet_center_y);
                 if pet_to_cursor < 34.0
                     && cursor_speed > 10.0
                     && elapsed_ms.saturating_sub(last_startle_ms) >= 900
                 {
                     last_startle_ms = elapsed_ms;
                     startle_until_ms = elapsed_ms + 420;
-                    let away_x = if pet_center_x >= pos.x { 52.0 } else { -52.0 };
-                    let away_y = if pet_center_y >= pos.y { 28.0 } else { -18.0 };
-                    off_x = away_x;
-                    off_y = away_y;
+                    off_x = if pet_center_x >= pos.x { 54.0 } else { -54.0 };
+                    off_y = if pet_center_y >= pos.y { 28.0 } else { -18.0 };
                 }
 
-                // Stationary curious exploration cycle around the cursor.
-                let base_target_x = pos.x + off_x - 75.0;
-                let base_target_y = pos.y + off_y - 85.0;
-                let base_dist = (base_target_x - cur_x).hypot(base_target_y);
+                let base_target_x = pos.x + off_x - hw;
+                let base_target_y = pos.y + off_y - hh;
+                let base_dist = (base_target_x - cur_x).hypot(base_target_y - cur_y);
+                let settled = vx.abs() < 0.05
+                    && vy.abs() < 0.05
+                    && (pet_center_x - (pos.x + off_x)).hypot(pet_center_y - (pos.y + off_y)) < 1.2;
 
                 let mood: &'static str = if elapsed_ms < startle_until_ms {
                     "startle"
-                } else if cursor_speed > 20.0 || base_dist > 125.0 {
-                    next_curious_at_ms = elapsed_ms + 900;
+                } else if cursor_speed > 7.0 {
                     "sprint"
-                } else if idle_ms < 450 || base_dist > 28.0 || (vx.hypot(vy) > 1.4 && idle_ms < 750) {
-                    if idle_ms < 450 {
-                        next_curious_at_ms = elapsed_ms + 900;
-                    }
+                } else if idle_ms < 140 || base_dist > 34.0 {
                     "chase"
                 } else {
-                    if elapsed_ms >= next_curious_at_ms {
-                        curious_step = curious_step.wrapping_add(1);
-                        let span_ms = 1350 + ((elapsed_ms % 850) as u128);
-                        next_curious_at_ms = elapsed_ms + span_ms;
-                        if curious_step % 3 == 2 {
-                            // Sniff / inspect a slightly new spot near the stationary cursor.
-                            let h1 = ((curious_step.wrapping_mul(1103515245).wrapping_add(12345)) >> 16) & 0xff;
-                            let h2 = ((curious_step.wrapping_mul(214013).wrapping_add(2531011)) >> 16) & 0xff;
-                            let sign_x = if h1 & 1 == 0 { 1.0 } else { -1.0 };
-                            let sign_y = if h2 & 1 == 0 { 1.0 } else { -1.0 };
-                            off_x = sign_x * (36.0 + ((h1 % 23) as f64));
-                            off_y = sign_y * (14.0 + ((h2 % 19) as f64));
-                        } else if curious_step % 3 == 1 {
-                            look_flip_at_ms = elapsed_ms + 720;
-                        }
-                    }
-                    match curious_step % 3 {
-                        0 => "curious",
-                        1 => "look",
-                        _ => "sniff",
+                    let cycle = (elapsed_ms / 3600) % 3;
+                    let phase = elapsed_ms % 3600;
+                    match cycle {
+                        0 => if phase > 2300 && phase < 2900 { "curious" } else if phase > 2900 { "look" } else { "sniff" },
+                        1 => if phase > 2400 { "look" } else { "sniff" },
+                        _ => if phase > 1000 && phase < 1700 { "curious" } else if phase >= 1700 { "look" } else { "sniff" },
                     }
                 };
 
-                let target_x = pos.x + off_x - 75.0;
-                let target_y = pos.y + off_y - 85.0;
-                let dx = target_x - cur_x;
-                let dy = target_y - cur_y;
-                let stiffness = if mood == "sprint" {
-                    0.17
-                } else if mood == "startle" {
-                    0.20
-                } else if mood == "sniff" {
-                    0.09
-                } else {
-                    0.13
-                };
+                let dx = base_target_x - cur_x;
+                let dy = base_target_y - cur_y;
+                let stiffness = if mood == "sprint" { 0.17 } else if mood == "startle" { 0.20 } else if mood == "sniff" { 0.09 } else { 0.13 };
                 let damping = if mood == "sprint" { 0.68 } else { 0.70 };
                 vx = (vx + dx * stiffness) * damping;
                 vy = (vy + dy * stiffness) * damping;
@@ -3372,11 +3976,10 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
                     let _ = app.emit("kiro-pet-follow-mood", mood);
                 }
 
-                let cur_to_cursor_dx = pos.x - (cur_x + 75.0);
-                let new_facing: i8 = if mood == "curious" || mood == "startle" {
-                    if cur_to_cursor_dx >= 0.0 { 1 } else { -1 }
-                } else if mood == "look" {
+                let cur_to_cursor_dx = pos.x - (cur_x + hw);
+                let new_facing: i8 = if mood == "curious" || mood == "startle" || mood == "look" {
                     if elapsed_ms >= look_flip_at_ms {
+                        look_flip_at_ms = elapsed_ms + 2200;
                         if cur_to_cursor_dx >= 0.0 { -1 } else { 1 }
                     } else if cur_to_cursor_dx >= 0.0 {
                         1
@@ -3395,25 +3998,36 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
                     let _ = app.emit("kiro-pet-follow-facing", new_facing);
                 }
 
-                if let Some(w) = app.get_webview_window("pet") {
-                    let _ = w.set_position(tauri::PhysicalPosition::new(
-                        cur_x.round() as i32,
-                        cur_y.round() as i32,
-                    ));
+                let px = cur_x.round() as i32;
+                let py = cur_y.round() as i32;
+                if px != sent_x || py != sent_y {
+                    sent_x = px;
+                    sent_y = py;
+                    let _ = win.set_position(tauri::PhysicalPosition::new(px, py));
+                    update_pet_win_rect(px, py, init_w as i32, init_h as i32);
+                }
+
+                if settled && cursor_speed < 0.2 && idle_ms > 500 {
+                    frame_ms = 33;
                 }
             }
-            std::thread::sleep(std::time::Duration::from_millis(16));
+            std::thread::sleep(std::time::Duration::from_millis(frame_ms));
         }
-        if let Some(w) = app.get_webview_window("pet") {
-            let _ = w.hide();
-            let _ = w.set_size(tauri::PhysicalSize::new(1, 1));
-            crate::on_demand_windows::suspend_now(&w);
-        }
+        crate::utils::clear_snip_buffer();
+        PET_UI_MODE.store(0, Ordering::SeqCst);
+        PET_FOLLOW_ACTIVE.store(false, Ordering::SeqCst);
+        let win_hide = win.clone();
+        let _ = app.run_on_main_thread(move || {
+            if !PET_FOLLOW_ACTIVE.load(Ordering::SeqCst) {
+                hide_pet_window(&win_hide);
+                crate::on_demand_windows::suspend_now(&win_hide);
+            }
+        });
         let _ = app.emit("kiro-pet-follow-mood", "idle");
         let _ = app.emit("kiro-pet-follow-state", false);
-        PET_FOLLOW_ACTIVE.store(false, Ordering::Relaxed);
-        PET_FOLLOW_CANCEL.store(false, Ordering::Relaxed);
+        PET_FOLLOW_CANCEL.store(false, Ordering::SeqCst);
         RUNNING.store(false, Ordering::SeqCst);
+        crate::memory_saver::trim_soon();
     });
 }
 
@@ -3956,6 +4570,8 @@ pub fn clear_volume_mixer_rect() {
 pub fn restore_taskbar_and_exit(handle: &AppHandle) {
     // Put back anything the FPS boost changed for this game session.
     crate::fps_boost::shutdown(handle);
+    clear_keep_awake();
+    crate::desktop_widgets::destroy_all_windows(handle);
     SHUTTING_DOWN.store(true, Ordering::Relaxed);
     NATIVE_TASKBAR_HIDDEN.store(false, Ordering::SeqCst);
     for (_, w) in handle.webview_windows() {
@@ -3996,6 +4612,101 @@ pub fn set_manual_perf(handle: AppHandle, enabled: bool) {
 #[tauri::command]
 pub async fn quit_kiro(handle: AppHandle) {
     restore_taskbar_and_exit(&handle);
+}
+
+static KEEP_AWAKE_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+#[cfg(kiro_windows)]
+fn keep_awake_tx() -> &'static std::sync::mpsc::Sender<bool> {
+    static TX: std::sync::OnceLock<std::sync::mpsc::Sender<bool>> = std::sync::OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<bool>();
+        std::thread::Builder::new()
+            .name("kiro-caffeine".into())
+            .spawn(move || {
+                use windows::Win32::System::Power::{
+                    SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
+                };
+                while let Ok(enabled) = rx.recv() {
+                    let flags = if enabled {
+                        ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED
+                    } else {
+                        ES_CONTINUOUS
+                    };
+                    unsafe {
+                        let _ = SetThreadExecutionState(flags);
+                    }
+                }
+            })
+            .expect("spawn kiro-caffeine thread");
+        tx
+    })
+}
+
+pub fn clear_keep_awake() {
+    if KEEP_AWAKE_ACTIVE.swap(false, Ordering::Relaxed) {
+        #[cfg(kiro_windows)]
+        {
+            let _ = keep_awake_tx().send(false);
+        }
+    }
+}
+
+#[tauri::command]
+pub fn set_keep_awake(enabled: bool) -> bool {
+    KEEP_AWAKE_ACTIVE.store(enabled, Ordering::Relaxed);
+    #[cfg(kiro_windows)]
+    {
+        let _ = keep_awake_tx().send(enabled);
+    }
+    enabled
+}
+
+#[tauri::command]
+pub fn get_keep_awake() -> bool {
+    KEEP_AWAKE_ACTIVE.load(Ordering::Relaxed)
+}
+
+#[cfg(kiro_windows)]
+#[tauri::command]
+pub async fn system_power_action(_app: AppHandle, action: String) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    match action.as_str() {
+        "lock" => {
+            unsafe { windows::Win32::System::Shutdown::LockWorkStation() }
+                .map_err(|e| format!("LockWorkStation failed: {e}"))?;
+            Ok(())
+        }
+        "sleep" => {
+            let ok = unsafe { windows::Win32::System::Power::SetSuspendState(false, false, false) };
+            if ok {
+                Ok(())
+            } else {
+                Err("SetSuspendState returned false".into())
+            }
+        }
+        "restart" => {
+            clear_keep_awake();
+            set_taskbar_visibility(true, true);
+            std::process::Command::new("shutdown")
+                .args(["/r", "/t", "0"])
+                .creation_flags(0x0800_0000)
+                .spawn()
+                .map_err(|e| format!("Restart failed: {e}"))?;
+            Ok(())
+        }
+        "shutdown" => {
+            clear_keep_awake();
+            set_taskbar_visibility(true, true);
+            std::process::Command::new("shutdown")
+                .args(["/s", "/t", "0"])
+                .creation_flags(0x0800_0000)
+                .spawn()
+                .map_err(|e| format!("Shutdown failed: {e}"))?;
+            Ok(())
+        }
+        other => Err(format!("Unknown power action: {other}")),
+    }
 }
 
 #[cfg(kiro_windows)]
@@ -4192,6 +4903,8 @@ pub async fn restart_kiro(handle: AppHandle) {
 /// Relaunches the process. Also used for webview crashes, reloading pages can't fix those.
 pub fn relaunch_kiro(handle: &AppHandle) {
     SHUTTING_DOWN.store(true, Ordering::Relaxed);
+    clear_keep_awake();
+    crate::desktop_widgets::destroy_all_windows(handle);
     if let Some(w) = handle.get_webview_window("main") { if let Ok(hwnd) = w.hwnd() { unregister_appbar_native(hwnd); } }
     if let Some(w) = handle.get_webview_window("dock") { if let Ok(hwnd) = w.hwnd() { unregister_appbar_native(hwnd); } }
     if let Some(w) = handle.get_webview_window("settings") { let _ = w.destroy(); }
@@ -5334,13 +6047,28 @@ fn perch_watcher(app: AppHandle) {
             let (px, py) = perch_position(&app, &rect);
             if let Some(win) = pet_window(&app) {
                 let p_scale = win.scale_factor().unwrap_or(1.0);
-                let _ = win.set_size(tauri::PhysicalSize::new(
-                    (150.0 * p_scale).round() as u32,
-                    (170.0 * p_scale).round() as u32,
-                ));
-                let _ = win.set_position(tauri::PhysicalPosition::new(px, py));
-                crate::on_demand_windows::resume_now(&win);
-                let _ = win.show();
+                let pw = (150.0 * p_scale).round() as u32;
+                let ph = (170.0 * p_scale).round() as u32;
+                let _ = app.run_on_main_thread(move || {
+                    let _ = win.set_size(tauri::PhysicalSize::new(pw, ph));
+                    let _ = win.set_position(tauri::PhysicalPosition::new(px, py));
+                    crate::on_demand_windows::resume_now(&win);
+                    let _ = win.show();
+                    unsafe {
+                        use windows::Win32::Foundation::RECT;
+                        let _ = win.with_webview(move |wv| {
+                            let ctrl = wv.controller();
+                            let _ = ctrl.SetIsVisible(true);
+                            let _ = ctrl.SetBounds(RECT {
+                                left: 0,
+                                top: 0,
+                                right: pw as i32,
+                                bottom: ph as i32,
+                            });
+                            let _ = ctrl.NotifyParentWindowPositionChanged();
+                        });
+                    }
+                });
             }
             let _ = app.emit("kiro-pet-perch", "perched");
             perched_hwnd = key;

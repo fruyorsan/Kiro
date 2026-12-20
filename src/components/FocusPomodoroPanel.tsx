@@ -1,8 +1,13 @@
 import type { ReactNode } from "react";
-import { ChevronLeft, Minus, Pause, Play, Plus, RotateCcw, SkipForward } from "lucide-react";
+import { ChevronLeft, Minus, Pause, Play, Plus, RotateCcw, SkipForward, X } from "lucide-react";
 import { useT } from "../i18n";
 import { WaterTracker } from "./WaterTracker";
-import type { PomodoroPhase, PomodoroPreset, PomodoroState } from "../hooks/usePomodoro";
+import {
+  SESSIONS_BEFORE_LONG_BREAK,
+  type PomodoroPhase,
+  type PomodoroPreset,
+  type PomodoroState,
+} from "../hooks/usePomodoro";
 
 export type WellbeingTab = "pomodoro" | "breath" | "water";
 
@@ -15,7 +20,6 @@ interface HubIconProps {
 
 export function WellbeingHubIcon({ active, running, phase, progress }: HubIconProps) {
   if (!active) {
-    // Minimalist Pomodoro + Breathing glyph: clean timer crown + calm inner hands.
     return (
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M10 2.5h4" />
@@ -31,7 +35,8 @@ export function WellbeingHubIcon({ active, running, phase, progress }: HubIconPr
   const c = 2 * Math.PI * r;
   const clamped = Math.max(0.03, Math.min(1, progress));
   const dashOffset = c * (1 - clamped);
-  const strokeColor = phase === "focus" ? "#ff6b4a" : "#2dd4bf";
+  const strokeColor =
+    phase === "focus" ? "#ff6b4a" : phase === "longBreak" ? "#818cf8" : "#2dd4bf";
 
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true" className="pomo-btn-svg">
@@ -92,6 +97,13 @@ export function WellbeingHubPanel({
     ? t("cc.pomo.resume")
     : t("cc.pomo.start");
 
+  const phaseLabel =
+    pomo.phase === "focus"
+      ? t("cc.pomo.phaseFocus")
+      : pomo.phase === "longBreak"
+      ? t("cc.pomo.phaseLongBreak")
+      : t("cc.pomo.phaseBreak");
+
   return (
     <div className={`cc-focus-panel is-${pomo.phase}`} onClick={(e) => e.stopPropagation()}>
       <div className="cc-focus-header">
@@ -130,8 +142,11 @@ export function WellbeingHubPanel({
         </div>
 
         {tab === "pomodoro" && pomo.completedSessions > 0 && (
-          <span className="cc-focus-sessions" title={t("cc.pomo.sessions", { count: pomo.completedSessions })}>
-            {t("cc.pomo.sessionsShort", { count: pomo.completedSessions })}
+          <span
+            className="cc-focus-sessions"
+            title={t("cc.pomo.sessions", { count: pomo.completedSessions })}
+          >
+            {pomo.completedSessions} · {pomo.completedFocusMinutes}m
           </span>
         )}
       </div>
@@ -139,10 +154,24 @@ export function WellbeingHubPanel({
       {tab === "pomodoro" ? (
         <div className="cc-pomo-card">
           <div className="cc-pomo-top">
-            <span className={`cc-pomo-phase-pill is-${pomo.phase}`}>
-              <span className={`cc-pomo-phase-dot${pomo.running ? " pulsing" : ""}`} />
-              {pomo.phase === "focus" ? t("cc.pomo.phaseFocus") : t("cc.pomo.phaseBreak")}
-            </span>
+            <div className="cc-pomo-phase-group">
+              <span className={`cc-pomo-phase-pill is-${pomo.phase}`}>
+                <span className={`cc-pomo-phase-dot${pomo.running ? " pulsing" : ""}`} />
+                {phaseLabel}
+              </span>
+              <span
+                className="cc-pomo-cycles"
+                title={t("cc.pomo.cycleHint", { count: pomo.cycleIndex, total: SESSIONS_BEFORE_LONG_BREAK })}
+                aria-hidden="true"
+              >
+                {Array.from({ length: SESSIONS_BEFORE_LONG_BREAK }, (_, i) => (
+                  <span
+                    key={i}
+                    className={`cc-pomo-cycle-dot${i < pomo.cycleIndex ? " done" : ""}${i === pomo.cycleIndex && pomo.phase === "focus" && pomo.running ? " live" : ""}`}
+                  />
+                ))}
+              </span>
+            </div>
             <div className="cc-pomo-presets">
               {PRESET_LABELS.map((item) => (
                 <button
@@ -157,26 +186,57 @@ export function WellbeingHubPanel({
             </div>
           </div>
 
+          <div className="cc-pomo-task-row">
+            <input
+              type="text"
+              className="cc-pomo-task-input"
+              value={pomo.task}
+              onChange={(e) => pomo.setTask(e.target.value)}
+              placeholder={t("cc.pomo.taskPlaceholder")}
+              maxLength={80}
+            />
+            {pomo.task && (
+              <button
+                type="button"
+                className="cc-pomo-task-clear"
+                onClick={() => pomo.setTask("")}
+                aria-label={t("ai.close")}
+              >
+                <X size={11} />
+              </button>
+            )}
+          </div>
+
           {pomo.preset === "custom" && (
             <div className="cc-pomo-custom-row">
               <div className="cc-pomo-stepper">
                 <span className="cc-pomo-stepper-label">{t("cc.pomo.focusMin")}</span>
-                <button type="button" className="cc-pomo-step-btn" onClick={() => pomo.setCustomFocusMin(pomo.customFocusMin - 5)} aria-label="-5">
-                  <Minus size={11} />
+                <button type="button" className="cc-pomo-step-btn" onClick={() => pomo.setCustomFocusMin(pomo.customFocusMin - 1)} aria-label="-1">
+                  <Minus size={10} />
                 </button>
                 <span className="cc-pomo-step-val">{pomo.customFocusMin}m</span>
-                <button type="button" className="cc-pomo-step-btn" onClick={() => pomo.setCustomFocusMin(pomo.customFocusMin + 5)} aria-label="+5">
-                  <Plus size={11} />
+                <button type="button" className="cc-pomo-step-btn" onClick={() => pomo.setCustomFocusMin(pomo.customFocusMin + 1)} aria-label="+1">
+                  <Plus size={10} />
                 </button>
               </div>
               <div className="cc-pomo-stepper">
                 <span className="cc-pomo-stepper-label">{t("cc.pomo.breakMin")}</span>
                 <button type="button" className="cc-pomo-step-btn" onClick={() => pomo.setCustomBreakMin(pomo.customBreakMin - 1)} aria-label="-1">
-                  <Minus size={11} />
+                  <Minus size={10} />
                 </button>
                 <span className="cc-pomo-step-val">{pomo.customBreakMin}m</span>
                 <button type="button" className="cc-pomo-step-btn" onClick={() => pomo.setCustomBreakMin(pomo.customBreakMin + 1)} aria-label="+1">
-                  <Plus size={11} />
+                  <Plus size={10} />
+                </button>
+              </div>
+              <div className="cc-pomo-stepper">
+                <span className="cc-pomo-stepper-label">{t("cc.pomo.longMin")}</span>
+                <button type="button" className="cc-pomo-step-btn" onClick={() => pomo.setCustomLongBreakMin(pomo.customLongBreakMin - 5)} aria-label="-5">
+                  <Minus size={10} />
+                </button>
+                <span className="cc-pomo-step-val">{pomo.customLongBreakMin}m</span>
+                <button type="button" className="cc-pomo-step-btn" onClick={() => pomo.setCustomLongBreakMin(pomo.customLongBreakMin + 5)} aria-label="+5">
+                  <Plus size={10} />
                 </button>
               </div>
             </div>
@@ -185,6 +245,16 @@ export function WellbeingHubPanel({
           <div className="cc-pomo-timer-row">
             <span className="cc-pomo-clock">{formatTime(pomo.remainingSec)}</span>
             <div className="cc-pomo-controls">
+              {pomo.hasStarted && (
+                <button
+                  type="button"
+                  className="cc-pomo-extend-btn"
+                  onClick={() => pomo.extendCurrent(5)}
+                  title={t("cc.pomo.alert.plus5")}
+                >
+                  +5m
+                </button>
+              )}
               <button type="button" className="cc-pomo-primary-btn" onClick={pomo.startOrPause}>
                 {pomo.running ? <Pause size={12} /> : <Play size={12} />}
                 <span>{primaryLabel}</span>
@@ -213,14 +283,24 @@ export function WellbeingHubPanel({
             <div className={`cc-pomo-bar-fill is-${pomo.phase}`} style={{ width: `${progressPct}%` }} />
           </div>
 
-          <button
-            type="button"
-            className={`cc-focus-auto-row ${pomo.autoDnd ? "active" : ""}`}
-            onClick={() => pomo.setAutoDnd(!pomo.autoDnd)}
-          >
-            <span className="cc-focus-auto-check" aria-hidden="true">{pomo.autoDnd ? "✓" : ""}</span>
-            <span className="cc-focus-auto-label">{t("cc.pomo.autoDnd")}</span>
-          </button>
+          <div className="cc-pomo-toggles">
+            <button
+              type="button"
+              className={`cc-focus-auto-row ${pomo.autoDnd ? "active" : ""}`}
+              onClick={() => pomo.setAutoDnd(!pomo.autoDnd)}
+            >
+              <span className="cc-focus-auto-check" aria-hidden="true">{pomo.autoDnd ? "✓" : ""}</span>
+              <span className="cc-focus-auto-label">{t("cc.pomo.autoDndShort")}</span>
+            </button>
+            <button
+              type="button"
+              className={`cc-focus-auto-row ${pomo.autoStartNext ? "active" : ""}`}
+              onClick={() => pomo.setAutoStartNext(!pomo.autoStartNext)}
+            >
+              <span className="cc-focus-auto-check" aria-hidden="true">{pomo.autoStartNext ? "✓" : ""}</span>
+              <span className="cc-focus-auto-label">{t("cc.pomo.autoStart")}</span>
+            </button>
+          </div>
         </div>
       ) : tab === "water" ? (
         <WaterTracker />

@@ -1,4 +1,4 @@
-import { Palette, Droplet, Contrast, Droplets, Sun, Square, Maximize2, Layers, SwatchBook, Highlighter, ImagePlus, Snowflake, Zap, Sparkles, Lock, Music } from "lucide-react";
+import { Palette, Droplet, Contrast, Droplets, Sun, Square, Maximize2, Layers, SwatchBook, Highlighter, ImagePlus, Snowflake, Zap, Sparkles, Lock, Music, Eye, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
@@ -32,6 +32,13 @@ import {
   type PetSyncPayload,
 } from "../petBehaviour";
 import { THEME_PRESETS, hexToHsl, hslToHex, type ThemePreset } from "../theme";
+import {
+  NotchMascotEyes,
+  MASCOT_EYE_VARIANTS,
+  NOTCH_EYE_COLOR_PRESETS,
+  DEFAULT_NOTCH_EYE_COLOR,
+  type MascotEyeVariant,
+} from "../components/NotchMascotEyes";
 import { prepareKiroLogo, resetKiroLogo, setKiroLogoSrc, useKiroLogo } from "../kiroLogo";
 import { isPremiumTheme } from "../store/catalog";
 import { ensurePacksSynced, entitlementHasAudioReactive, entitlementHasTheme, retryPacksNow, useEntitlements } from "../store/entitlements";
@@ -72,6 +79,10 @@ interface AppearanceTabProps {
   toggleAudioReactive: () => void;
   launchThemePreview: boolean;
   toggleLaunchThemePreview: () => void;
+  notchEyesEnabled: boolean;
+  toggleNotchEyes: () => void;
+  notchEyeColor: string;
+  handleNotchEyeColorChange: (color: string) => void;
 }
 
 export function AppearanceTab({
@@ -103,6 +114,10 @@ export function AppearanceTab({
   toggleAudioReactive,
   launchThemePreview,
   toggleLaunchThemePreview,
+  notchEyesEnabled,
+  toggleNotchEyes,
+  notchEyeColor,
+  handleNotchEyeColorChange,
 }: AppearanceTabProps) {
   const t = useT();
   const kiroLogo = useKiroLogo();
@@ -165,6 +180,14 @@ export function AppearanceTab({
   const [petPerch, setPetPerch] = useState(() => localStorage.getItem(PET_PERCH_SETTING) !== "false");
   const [petHappiness, setPetHappiness] = useState(() => readHappiness());
   const [petFriendship, setPetFriendship] = useState(() => readFriendship());
+  const [eyePreviewIdx, setEyePreviewIdx] = useState(0);
+  const [eyePreviewKey, setEyePreviewKey] = useState(0);
+  const eyePreviewVariant: MascotEyeVariant = MASCOT_EYE_VARIANTS[eyePreviewIdx % MASCOT_EYE_VARIANTS.length];
+  const triggerEyePreview = () => {
+    setEyePreviewIdx((i) => (i + 1) % MASCOT_EYE_VARIANTS.length);
+    setEyePreviewKey((k) => k + 1);
+    void emit("kiro-preview-notch-eyes");
+  };
 
   // Happiness decays with time, so a bar read once on mount looks frozen while
   // the panel is open. Re-read it every half minute: the pet visibly drifts.
@@ -255,59 +278,8 @@ export function AppearanceTab({
     { value: "off", label: t("appearance.season.off"), tone: "off" },
   ] as const;
 
-  const activeSeasonOption =
-    seasonOptions.find((opt) => opt.value === seasonTheme) ?? seasonOptions[0];
-  const isLightPreview = themeMode === "light";
-  const previewSurfaceBg =
-    themeMode === "custom"
-      ? themeColor
-      : isLightPreview
-      ? `rgba(244, 245, 250, ${Math.max(0.55, themeOpacity).toFixed(2)})`
-      : `rgba(18, 19, 24, ${Math.max(0.55, themeOpacity).toFixed(2)})`;
-  const previewAccent =
-    themeAccent === "custom" ? themeAccentColor : isLightPreview ? "#2563eb" : "#7c9cff";
-
   return (
     <>
-      <div className={`appearance-live-preview ${isLightPreview ? "is-light" : "is-dark"} style-${themeStyle}`}>
-        <div className="live-preview-stage">
-          <div
-            className={`live-mini-notch season-badge-${activeSeasonOption.value}`}
-            style={{
-              background: previewSurfaceBg,
-              borderColor: `${previewAccent}44`,
-            }}
-          >
-            <span className="mini-notch-dot" style={{ background: previewAccent }} />
-            <span className="mini-notch-time">12:15</span>
-            <span className="mini-notch-chip" style={{ color: previewAccent }}>18°C</span>
-          </div>
-
-          <div
-            className={`live-mini-dock season-badge-${activeSeasonOption.value}`}
-            style={{
-              background: previewSurfaceBg,
-              borderColor: `${previewAccent}33`,
-            }}
-          >
-            <span className="mini-dock-pill" style={{ background: previewAccent }} />
-            <span className="mini-dock-pill" />
-            <span className="mini-dock-pill" />
-            <span className="mini-dock-pill" />
-          </div>
-        </div>
-
-        <div className="live-preview-meta">
-          <span className="live-preview-tag">{t("appearance.preview.label")}</span>
-          <div className="live-preview-badges">
-            <span className="preview-chip">{themeStyle}</span>
-            <span className="preview-chip accent" style={{ borderColor: `${previewAccent}55` }}>
-              {activeSeasonOption.label}
-            </span>
-          </div>
-        </div>
-      </div>
-
       <SettingSection id="appearance-theme" title={t("appearance.theme.group")} defaultOpen>
         {!legacyMode && (
           <>
@@ -886,6 +858,83 @@ export function AppearanceTab({
             <div className="setting-divider" />
           </div>
         )}
+
+        <SettingRow
+          icon={Eye}
+          label={t("appearance.mascotEyes")}
+          desc={t("appearance.mascotEyes.desc")}
+          stacked
+        >
+          <div className="mascot-eyes-picker-card">
+            <div className="mascot-eyes-picker-top">
+              <button
+                type="button"
+                className={`mascot-eyes-notch-preview${notchEyesEnabled ? "" : " is-off"}`}
+                onClick={triggerEyePreview}
+                title={t("appearance.mascotEyes.previewHint")}
+              >
+                <NotchMascotEyes
+                  key={eyePreviewKey}
+                  variant={eyePreviewVariant}
+                  color={notchEyeColor}
+                  width={68}
+                  height={22}
+                  forceDarkSurface
+                />
+                <span className="mascot-eyes-preview-hint">{t("appearance.mascotEyes.previewHint")}</span>
+              </button>
+              <label className="toggle-switch" title={t("appearance.mascotEyes")}>
+                <input
+                  type="checkbox"
+                  checked={notchEyesEnabled}
+                  onChange={toggleNotchEyes}
+                />
+                <span className="slider"></span>
+              </label>
+            </div>
+            <div className={`mascot-eyes-picker-controls${notchEyesEnabled ? "" : " is-off"}`}>
+              <div className="mascot-eyes-swatches" role="radiogroup" aria-label={t("appearance.mascotEyes")}>
+                {NOTCH_EYE_COLOR_PRESETS.map((preset) => {
+                  const active = notchEyeColor.toLowerCase() === preset.hex.toLowerCase();
+                  const label = t(preset.labelKey);
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      className={`mascot-eyes-swatch${active ? " active" : ""}`}
+                      style={{ background: preset.hex }}
+                      onClick={() => handleNotchEyeColorChange(preset.hex)}
+                      title={label}
+                      aria-label={label}
+                    />
+                  );
+                })}
+                <label className="mascot-eyes-custom-btn" title={t("appearance.mascotEyes.custom")}>
+                  <input
+                    type="color"
+                    value={notchEyeColor}
+                    onChange={(e) => handleNotchEyeColorChange(e.target.value)}
+                  />
+                  <span className="mascot-eyes-custom-dot" style={{ background: notchEyeColor }} />
+                  <span>{notchEyeColor.toUpperCase()}</span>
+                </label>
+              </div>
+              {notchEyeColor.toLowerCase() !== DEFAULT_NOTCH_EYE_COLOR && (
+                <button
+                  type="button"
+                  className="mascot-eyes-reset-btn"
+                  onClick={() => handleNotchEyeColorChange(DEFAULT_NOTCH_EYE_COLOR)}
+                  title={t("appearance.mascotEyes.reset")}
+                >
+                  <RotateCcw size={12} />
+                  <span>{t("appearance.mascotEyes.reset")}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </SettingRow>
 
         <SettingRow icon={SwatchBook} label={t("appearance.presets")} desc={t("appearance.presets.desc")}>
           <div className="preset-swatches">

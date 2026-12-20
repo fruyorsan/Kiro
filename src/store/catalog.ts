@@ -45,8 +45,8 @@ export const PREMIUM_THEMES: SeasonEffect[] = [
   "minecraft",
   "christmas",
   "arcane",
-  // New shelf entries: the Polar products are not live yet, so the store shows
-  // them as "soon" until their ids and checkout links are filled in.
+  // Every theme below has a live Polar product, licence benefit and checkout
+  // link, and all of them are included in the Lifetime bundle.
   "mosaic",
   "onyx",
   "blush",

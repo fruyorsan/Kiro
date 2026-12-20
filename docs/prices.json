@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-17",
+  "updated": "2026-12-20",
   "note": "Shelf prices for the app's Store tab. Edit this file and push to main; installed copies pick it up within a day, no release needed. Polar is still what charges the card - change the price there first, then here.",
   "products": {
     "41675fac-8c8a-47d0-9418-847a9153d28a": {
@@ -63,6 +63,16 @@
       "doner": "≈ 1 döner 🥙"
     },
     "60a65570-5285-43e9-9627-a63390b4536f": {
+      "price": "₺99",
+      "usd": "~$2.99",
+      "doner": "≈ 1 döner 🥙"
+    },
+    "458ba383-db23-4855-b39c-22cabc3edebc": {
+      "price": "₺99",
+      "usd": "~$2.99",
+      "doner": "≈ 1 döner 🥙"
+    },
+    "0f22f08c-e99d-4e4d-afd5-6d5f0a381148": {
       "price": "₺99",
       "usd": "~$2.99",
       "doner": "≈ 1 döner 🥙"

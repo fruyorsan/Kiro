@@ -9,7 +9,7 @@ import { Dropdown } from "./Dropdown";
 import type { MonitorInfo, MonitorMode } from "./types";
 import { usePerMonitor } from "./usePerMonitor";
 import { useT } from "../i18n";
-import { useKiroLogo } from "../kiroLogo";
+import { useKiroLogo, prepareKiroLogo } from "../kiroLogo";
 import type { DockMenuShortcut } from "./useSettings";
 import { HideDelay } from "./HideDelay";
 import { PreviewDelay } from "./PreviewDelay";
@@ -249,6 +249,8 @@ export function DockTab({
   const multiMonitor = dockMonitorMode === "all" && monitors.length > 1;
   const showPerMonitor = multiMonitor && perMonitor.enabled;
   const [drives, setDrives] = useState<DriveInfo[]>([]);
+  const [startIconBusy, setStartIconBusy] = useState(false);
+  const [startIconError, setStartIconError] = useState("");
 
   const pickMenuShortcut = async () => {
     try {
@@ -269,15 +271,24 @@ export function DockTab({
     invoke<DriveInfo[]>("get_drives").then(setDrives).catch(() => {});
   }, []);
 
-  const handleStartIconUpload = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleStartIconUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      handleStartIconChange(`custom:${reader.result as string}`);
-    };
-    reader.readAsDataURL(file);
+    // Reset the input first so picking the same file twice still fires.
     e.target.value = "";
+    if (!file) return;
+    setStartIconError("");
+    setStartIconBusy(true);
+    try {
+      // Same backend path as the Kiro logo: validated, centre-cropped to a
+      // square and scaled to 256x256, so a wide or tall photo keeps its
+      // proportions instead of stretching inside the start button.
+      const dataUri = await prepareKiroLogo(file);
+      handleStartIconChange(`custom:${dataUri}`);
+    } catch {
+      setStartIconError(t("dock.startIcon.error"));
+    } finally {
+      setStartIconBusy(false);
+    }
   };
 
   return (
@@ -665,15 +676,15 @@ export function DockTab({
                   </div>
                 ))}
                 <div
-                  onClick={() => document.getElementById("start-icon-file-input")?.click()}
-                  style={startIconTileStyle(startIcon.startsWith("custom:"))}
+                  onClick={() => { if (!startIconBusy) document.getElementById("start-icon-file-input")?.click(); }}
+                  style={{ ...startIconTileStyle(startIcon.startsWith("custom:")), opacity: startIconBusy ? 0.6 : 1 }}
                   title={t("dock.startIcon.custom")}
                 >
                   {startIcon.startsWith("custom:") ? (
                     <img
-                      src={startIcon.replace("custom:", "")}
+                      src={startIcon.slice("custom:".length)}
                       alt={t("dock.startIcon.customAlt")}
-                      style={{ width: "100%", height: "100%", objectFit: "contain", borderRadius: "8px" }}
+                      style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: "8px" }}
                       draggable={false}
                     />
                   ) : (
@@ -686,10 +697,13 @@ export function DockTab({
                   </div>
                 )}
               </div>
+              {startIconError && (
+                <span style={{ paddingLeft: "34px", fontSize: "12px", color: "var(--kiro-danger, #ff453a)" }}>{startIconError}</span>
+              )}
               <input
                 id="start-icon-file-input"
                 type="file"
-                accept=".png,.ico,.jpg,.jpeg,.svg,.bmp"
+                accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,.png,.jpg,.jpeg,.webp,.gif,.bmp"
                 style={{ display: "none" }}
                 onChange={handleStartIconUpload}
               />

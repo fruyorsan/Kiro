@@ -1,6 +1,6 @@
 [package]
 name = "kiro"
-version = "1.20.31"
+version = "1.20.32"
 description = ""
 authors = ["fruyorsan"]
 edition = "2021"
@@ -78,6 +78,7 @@ windows = { version = "0.61", features = [
   "Win32_System_Ole",
   "Win32_System_Memory",
   "Win32_System_Power",
+  "Win32_System_Shutdown",
   "Win32_System_SystemServices",
   "Storage_Streams",
   "Win32_System_Console",

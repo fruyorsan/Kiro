@@ -931,6 +931,340 @@ fn capture_hwnd_to_base64_inner(hwnd: HWND, max_width: u32, max_height: u32, all
 }
 
 #[cfg(kiro_windows)]
+struct CapturedMonitor {
+    width: u32,
+    height: u32,
+    rgb: Vec<u8>,
+}
+
+#[cfg(kiro_windows)]
+static SNIP_BUFFER: std::sync::Mutex<Option<CapturedMonitor>> = std::sync::Mutex::new(None);
+
+#[cfg(kiro_windows)]
+pub fn clear_snip_buffer() {
+    if let Ok(mut guard) = SNIP_BUFFER.lock() {
+        *guard = None;
+    }
+}
+
+#[cfg(not(kiro_windows))]
+pub fn clear_snip_buffer() {}
+
+#[cfg(kiro_windows)]
+fn capture_monitor_rgb(cursor_x: i32, cursor_y: i32) -> Option<(i32, i32, u32, u32, Vec<u8>)> {
+    unsafe {
+        use windows::Win32::Foundation::POINT;
+        use windows::Win32::Graphics::Gdi::{
+            BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
+            GetDIBits, GetMonitorInfoW, MonitorFromPoint, ReleaseDC, SelectObject, BITMAPINFO,
+            BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+            SRCCOPY,
+        };
+
+        let hmon = MonitorFromPoint(POINT { x: cursor_x, y: cursor_y }, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(hmon, &mut mi).as_bool() {
+            return None;
+        }
+        let mx = mi.rcMonitor.left;
+        let my = mi.rcMonitor.top;
+        let width = mi.rcMonitor.right - mi.rcMonitor.left;
+        let height = mi.rcMonitor.bottom - mi.rcMonitor.top;
+        if width <= 0 || height <= 0 || width > 12000 || height > 12000 {
+            return None;
+        }
+
+        let hdc_screen = GetDC(None);
+        let hdc_mem = CreateCompatibleDC(Some(hdc_screen));
+        let hbm_mem = CreateCompatibleBitmap(hdc_screen, width, height);
+        let h_old = SelectObject(hdc_mem, hbm_mem.into());
+        let mut bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                biSizeImage: 0,
+                biXPelsPerMeter: 0,
+                biYPelsPerMeter: 0,
+                biClrUsed: 0,
+                biClrImportant: 0,
+            },
+            bmiColors: [windows::Win32::Graphics::Gdi::RGBQUAD::default(); 1],
+        };
+        let mut pixels = vec![0u8; (width as usize) * (height as usize) * 4];
+        let blt = BitBlt(hdc_mem, 0, 0, width, height, Some(hdc_screen), mx, my, SRCCOPY).is_ok();
+        let read = blt
+            && GetDIBits(
+                hdc_mem,
+                hbm_mem,
+                0,
+                height as u32,
+                Some(pixels.as_mut_ptr() as *mut _),
+                &mut bmi,
+                DIB_RGB_COLORS,
+            ) != 0;
+        SelectObject(hdc_mem, h_old);
+        let _ = DeleteObject(hbm_mem.into());
+        let _ = DeleteDC(hdc_mem);
+        ReleaseDC(None, hdc_screen);
+        if !read {
+            return None;
+        }
+
+        let mut rgb = Vec::with_capacity((width as usize) * (height as usize) * 3);
+        for chunk in pixels.chunks_exact(4) {
+            rgb.push(chunk[2]);
+            rgb.push(chunk[1]);
+            rgb.push(chunk[0]);
+        }
+        Some((mx, my, width as u32, height as u32, rgb))
+    }
+}
+
+#[cfg(kiro_windows)]
+fn encode_rgb_jpeg_data_url(
+    rgb: Vec<u8>,
+    width: u32,
+    height: u32,
+    max_width: u32,
+    quality: u8,
+) -> Option<String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let img = image::RgbImage::from_raw(width, height, rgb)?;
+        let dyn_img = image::DynamicImage::ImageRgb8(img);
+        let dyn_img = if dyn_img.width() > max_width {
+            let target_h = ((dyn_img.height() as f32 * (max_width as f32 / dyn_img.width() as f32))
+                .round() as u32)
+                .max(1);
+            dyn_img.resize_exact(max_width, target_h, image::imageops::FilterType::Triangle)
+        } else {
+            dyn_img
+        };
+        let mut buf = Vec::with_capacity(180_000);
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, quality);
+        encoder.encode_image(&dyn_img).ok()?;
+        use base64::Engine;
+        Some(format!(
+            "data:image/jpeg;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(buf)
+        ))
+    }))
+    .ok()
+    .flatten()
+}
+
+#[cfg(kiro_windows)]
+/// Active monitor screenshot as a compact JPEG data URL for the pet's
+/// "scan screen & ask" action.
+pub fn capture_screen_to_data_url(cursor_x: i32, cursor_y: i32, max_width: u32) -> Option<String> {
+    let (_mx, _my, width, height, rgb) = capture_monitor_rgb(cursor_x, cursor_y)?;
+    encode_rgb_jpeg_data_url(rgb, width, height, max_width.clamp(320, 2048), 82)
+}
+
+#[cfg(not(kiro_windows))]
+pub fn capture_screen_to_data_url(_cursor_x: i32, _cursor_y: i32, _max_width: u32) -> Option<String> {
+    None
+}
+
+#[cfg(kiro_windows)]
+/// Captures the monitor containing `(cursor_x, cursor_y)`, stores its full-res
+/// RGB buffer for crisp cropping, and returns `(preview_data_url, mon_x, mon_y, mon_w, mon_h)`.
+pub fn capture_active_monitor_for_snip(
+    cursor_x: i32,
+    cursor_y: i32,
+) -> Option<(String, i32, i32, u32, u32)> {
+    let (mx, my, width, height, rgb) = capture_monitor_rgb(cursor_x, cursor_y)?;
+    let preview_rgb = rgb.clone();
+    let preview = encode_rgb_jpeg_data_url(preview_rgb, width, height, 1600, 78)?;
+    if let Ok(mut guard) = SNIP_BUFFER.lock() {
+        *guard = Some(CapturedMonitor { width, height, rgb });
+    }
+    Some((preview, mx, my, width, height))
+}
+
+#[cfg(not(kiro_windows))]
+pub fn capture_active_monitor_for_snip(
+    _cursor_x: i32,
+    _cursor_y: i32,
+) -> Option<(String, i32, i32, u32, u32)> {
+    None
+}
+
+#[cfg(kiro_windows)]
+/// Takes and frees `SNIP_BUFFER`, crops the normalized rectangle, and returns a JPEG data URL.
+pub fn crop_snip_buffer(nx: f64, ny: f64, nw: f64, nh: f64, max_width: u32) -> Option<String> {
+    let captured = SNIP_BUFFER.lock().ok()?.take()?;
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let img = image::RgbImage::from_raw(captured.width, captured.height, captured.rgb)?;
+        let x0 = ((nx.clamp(0.0, 1.0) * captured.width as f64).floor() as u32)
+            .min(captured.width.saturating_sub(1));
+        let y0 = ((ny.clamp(0.0, 1.0) * captured.height as f64).floor() as u32)
+            .min(captured.height.saturating_sub(1));
+        let cw = ((nw.clamp(0.0, 1.0) * captured.width as f64).ceil() as u32)
+            .max(1)
+            .min(captured.width - x0);
+        let ch = ((nh.clamp(0.0, 1.0) * captured.height as f64).ceil() as u32)
+            .max(1)
+            .min(captured.height - y0);
+        let cropped = image::imageops::crop_imm(&img, x0, y0, cw, ch).to_image();
+        let dyn_img = image::DynamicImage::ImageRgb8(cropped);
+        let cap = max_width.clamp(320, 2048);
+        let dyn_img = if dyn_img.width() > cap {
+            let target_h = ((dyn_img.height() as f32 * (cap as f32 / dyn_img.width() as f32))
+                .round() as u32)
+                .max(1);
+            dyn_img.resize_exact(cap, target_h, image::imageops::FilterType::Triangle)
+        } else {
+            dyn_img
+        };
+        let mut buf = Vec::with_capacity(140_000);
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 86);
+        encoder.encode_image(&dyn_img).ok()?;
+        use base64::Engine;
+        Some(format!(
+            "data:image/jpeg;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(buf)
+        ))
+    }))
+    .ok()
+    .flatten()
+}
+
+#[cfg(not(kiro_windows))]
+pub fn crop_snip_buffer(_nx: f64, _ny: f64, _nw: f64, _nh: f64, _max_width: u32) -> Option<String> {
+    None
+}
+
+#[cfg(kiro_windows)]
+/// Reads currently selected text from the focused window.
+/// Primary path uses UI Automation `TextPattern::GetSelection` (zero clipboard side effects).
+/// Fallback path synthesizes Ctrl+C with clipboard save/restore and history suppression.
+pub fn capture_selected_text_windows() -> Option<String> {
+    unsafe {
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+            COINIT_MULTITHREADED,
+        };
+        use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
+        use windows::Win32::UI::Accessibility::{
+            CUIAutomation, IUIAutomation, IUIAutomationTextPattern, UIA_TextPatternId,
+        };
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+            KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN,
+        };
+
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let uia_text = (|| -> Option<String> {
+            let uia: IUIAutomation =
+                CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+            let el = uia.GetFocusedElement().ok()?;
+            let pat: IUIAutomationTextPattern = el.GetCurrentPatternAs(UIA_TextPatternId).ok()?;
+            let ranges = pat.GetSelection().ok()?;
+            let count = ranges.Length().ok()?;
+            if count <= 0 {
+                return None;
+            }
+            let mut out = String::new();
+            for i in 0..count.min(4) {
+                if let Ok(r) = ranges.GetElement(i) {
+                    if let Ok(bstr) = r.GetText(4096) {
+                        let s = bstr.to_string();
+                        if !s.is_empty() {
+                            if !out.is_empty() {
+                                out.push('\n');
+                            }
+                            out.push_str(&s);
+                        }
+                    }
+                }
+            }
+            let trimmed = out.trim();
+            if trimmed.chars().count() >= 2 && trimmed.chars().count() <= 4000 {
+                Some(trimmed.to_string())
+            } else {
+                None
+            }
+        })();
+        CoUninitialize();
+
+        if uia_text.is_some() {
+            return uia_text;
+        }
+
+        // Bail if Alt/Win keys are held to avoid triggering OS shortcuts.
+        let down = |vk: VIRTUAL_KEY| (GetAsyncKeyState(vk.0 as i32) as u16 & 0x8000) != 0;
+        if down(VK_MENU) || down(VK_LWIN) || down(VK_RWIN) {
+            return None;
+        }
+
+        let prev_clip = crate::clipboard::read_clipboard_unicode();
+        let seq_before = GetClipboardSequenceNumber();
+        crate::clipboard::suppress_for_ms(800);
+
+        let key_input = |vk: u16, up: bool| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(vk),
+                    wScan: 0,
+                    dwFlags: if up {
+                        KEYEVENTF_KEYUP
+                    } else {
+                        Default::default()
+                    },
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        let inputs = [
+            key_input(VK_CONTROL.0, false),
+            key_input(b'C' as u16, false),
+            key_input(b'C' as u16, true),
+            key_input(VK_CONTROL.0, true),
+        ];
+        SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+
+        let mut captured: Option<String> = None;
+        for _ in 0..8 {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+            if GetClipboardSequenceNumber() != seq_before {
+                captured = crate::clipboard::read_clipboard_unicode();
+                break;
+            }
+        }
+
+        // Restore previous clipboard content quietly if something changed.
+        if let Some(ref prev) = prev_clip {
+            if captured.is_some() {
+                crate::clipboard::suppress_for_ms(500);
+                let _ = crate::clipboard::write_clipboard_unicode(prev);
+            }
+        }
+
+        let text = captured?;
+        let trimmed = text.trim();
+        if trimmed.chars().count() >= 2 && trimmed.chars().count() <= 4000 {
+            Some(trimmed.to_string())
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(not(kiro_windows))]
+pub fn capture_selected_text_windows() -> Option<String> {
+    None
+}
+
+#[cfg(kiro_windows)]
 /// Icon file a shortcut declares for itself (Firefox web apps, customized shortcuts).
 /// Only real image files, icon references into exes/DLLs are ignored.
 pub fn get_shortcut_icon_location(path: &str) -> Option<String> {

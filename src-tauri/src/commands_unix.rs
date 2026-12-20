@@ -177,8 +177,26 @@ pub fn open_airplane_mode_settings() {}
 
 #[tauri::command]
 pub fn restore_taskbar_and_exit(handle: &AppHandle) {
+    crate::commands::clear_keep_awake();
+    crate::desktop_widgets::destroy_all_windows(handle);
     SHUTTING_DOWN.store(true, Ordering::Relaxed);
     handle.exit(0);
+}
+
+#[tauri::command]
+pub async fn system_power_action(_app: AppHandle, action: String) -> Result<(), String> {
+    let (prog, args): (&str, &[&str]) = match action.as_str() {
+        "lock" => ("loginctl", &["lock-session"]),
+        "sleep" => ("systemctl", &["suspend"]),
+        "restart" => ("systemctl", &["reboot"]),
+        "shutdown" => ("systemctl", &["poweroff"]),
+        other => return Err(format!("Unknown power action: {other}")),
+    };
+    Command::new(prog)
+        .args(args)
+        .spawn()
+        .map_err(|e| format!("{prog} failed: {e}"))?;
+    Ok(())
 }
 
 #[tauri::command]

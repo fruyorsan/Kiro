@@ -50,6 +50,7 @@ export default defineConfig(async () => ({
         notepad: "notepad.html",
         dock: "dock.html",
         pet: "pet.html",
+        widget: "widget.html",
       },
     },
   },

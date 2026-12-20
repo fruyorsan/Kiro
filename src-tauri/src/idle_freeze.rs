@@ -22,7 +22,7 @@
 //! wakes everything immediately (same signals the memory saver already uses).
 //! Setting `kiro-idle-freeze` to `false` turns the whole thing off.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager};
@@ -30,9 +30,13 @@ use tauri::{AppHandle, Manager};
 /// Setting key that allows the user to turn the behaviour off.
 pub const SETTING: &str = "kiro-idle-freeze";
 
-/// How long the user has to be away before animations are frozen. Matches the
-/// memory saver's settle window so both workers agree on what "idle" means.
-const ENTER_IDLE_MS: i64 = 20_000;
+/// How long the user has to be away before animations/loops are frozen.
+/// Two minutes avoids tripping during normal reading or video breaks.
+const ENTER_IDLE_MS: i64 = 120_000;
+
+/// Minimum interval between forced V8 idle GCs so short breaks never stall renderers.
+const GC_COOLDOWN_MS: i64 = 600_000;
+static LAST_GC_MS: AtomicI64 = AtomicI64::new(0);
 
 /// Poll interval. 500 ms keeps wake-up under half a second after the first
 /// mouse movement, which is faster than a hover can travel to the notch/dock.
@@ -103,6 +107,8 @@ const IDLE_JS: &str = r#"(function () {
       if (state.frozen) window.__kiroIdleFreeze(false);
     };
     window.addEventListener("pointerdown", wake, true);
+    window.addEventListener("pointerenter", wake, true);
+    window.addEventListener("mousemove", wake, { capture: true, passive: true });
     window.addEventListener("keydown", wake, true);
     window.addEventListener("wheel", wake, { capture: true, passive: true });
     window.addEventListener("focus", wake);
@@ -138,13 +144,19 @@ const IDLE_JS: &str = r#"(function () {
     if (!document.documentElement) return;
     hookWake();
     var i;
-    if (on) {
+    if on {
       hookRaf();
       state.frozen = true;
-    } else if (state.rafHooked) {
+    } else if (state.rafHooked && state.frozen) {
       state.frozen = false;
       var queued = state.rafQueue.splice(0);
-      for (i = 0; i < queued.length; i++) state.rafOrig(queued[i].cb);
+      var seen = new Set();
+      for (i = 0; i < queued.length; i++) {
+        if (!seen.has(queued[i].cb)) {
+          seen.add(queued[i].cb);
+          state.rafOrig(queued[i].cb);
+        }
+      }
     }
   };
   if (document.documentElement) window.__kiroIdleFreeze(__STATE__);
@@ -206,34 +218,57 @@ fn set_active(app: &AppHandle, on: bool) {
         return;
     }
 
-    let script = IDLE_JS.replace("__STATE__", if on { "true" } else { "false" });
-    for win in app.webview_windows().values() {
-        // Hidden on-demand panels (settings, calendar...) are already suspended
-        // by `on_demand_windows`; evaluating into them would only wake them up.
-        // Visible panels freeze with the always-on surfaces so leaving Settings
-        // open on screen no longer keeps the theme burning CPU.
-        let always_on = ALWAYS_ON.contains(&win.label());
-        if !always_on && !win.is_visible().unwrap_or(false) {
-            continue;
-        }
-        let _ = win.eval(&script);
-        set_memory_level(win, on);
-        if on {
-            collect_garbage(win);
-        }
-    }
-
     if on {
-        // Trim as soon as the freeze engages instead of waiting for the
-        // memory saver's next one-second tick.
-        crate::memory_saver::trim_soon();
+        let now = crate::utils::get_now_ms();
+        let should_gc = now.saturating_sub(LAST_GC_MS.load(Ordering::Relaxed)) >= GC_COOLDOWN_MS;
+        if should_gc {
+            LAST_GC_MS.store(now, Ordering::Relaxed);
+        }
+        let script = IDLE_JS.replace("__STATE__", "true");
+        for win in app.webview_windows().values() {
+            let label = win.label();
+            let always_on = ALWAYS_ON.contains(&label);
+            let is_widget = label.starts_with("widget-");
+            if !always_on && !win.is_visible().unwrap_or(false) {
+                continue;
+            }
+            let _ = win.eval(&script);
+            // Keep always-on notch/dock and visible desktop widgets warm so
+            // hovering or returning never stalls on flushed WebView2 caches or
+            // forced DevTools GC pauses.
+            if !always_on && !is_widget {
+                set_memory_level(win, true);
+                if should_gc {
+                    collect_garbage(win);
+                }
+            }
+        }
         crate::diagnostics::log("idle freeze: on");
     } else {
-        // Back from idle: raise memory priority before the resumed animations
-        // need the pages again (same path as a hover wake-up).
+        let script = IDLE_JS.replace("__STATE__", "false");
+        for win in app.webview_windows().values() {
+            let label = win.label();
+            let always_on = ALWAYS_ON.contains(&label);
+            let is_widget = label.starts_with("widget-");
+            if !always_on && !win.is_visible().unwrap_or(false) {
+                continue;
+            }
+            let _ = win.eval(&script);
+            if !always_on && !is_widget {
+                set_memory_level(win, false);
+            }
+        }
         crate::memory_saver::mark_interaction();
         crate::diagnostics::log("idle freeze: off");
     }
+}
+
+pub fn wake_now(app: &AppHandle) {
+    if !ACTIVE.load(Ordering::Relaxed) {
+        return;
+    }
+    let ah = app.clone();
+    std::thread::spawn(move || set_active(&ah, false));
 }
 
 pub fn init(app: &AppHandle) {

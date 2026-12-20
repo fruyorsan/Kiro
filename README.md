@@ -76,10 +76,10 @@ out of the way the moment a game goes fullscreen.
 
 | What you get | How it works |
 | --- | --- |
-| **A notch that does things** | Music with synced lyrics, a Control Center you arrange yourself, status, a calendar and a file shelf in one spring-animated island. |
+| **A notch that does things** | Music with animated synced lyrics, artist marquee and a pin button, a Control Center you arrange yourself, Keep Awake, power controls, status, a calendar and a file shelf in one spring-animated island. |
 | **A dock that replaces your taskbar** | Mirrors your real taskbar, same pinned apps and order, with real icons and names, and a dot on apps that want your attention. |
 | **Themes and seasons** | Solid, Frosted Glass, Liquid Glass or Material You; Snow &amp; Ice, Rain Ivy, Autumn or Blossom on every edge; nine colour presets, your own accent and your own mascot picture. |
-| **Ask AI from the notch** | Seven providers — Claude, ChatGPT, Gemini, OpenRouter, Groq, DeepSeek, Mistral — with up to four screenshots attached. The panel shows elapsed time and can be stopped at any moment. |
+| **Ask AI from the notch &amp; pet** | Seven providers — Claude, ChatGPT, Gemini, OpenRouter, Groq, DeepSeek, Mistral — from the notch or the cursor-following pet (with screen region snip and up to four screenshots attached). The panel shows elapsed time and can be stopped at any moment. |
 | **A calendar that knows your day** | Day, week, month and agenda views, plus real events from Google, iCloud, Outlook, Proton, Nextcloud or any ICS/CalDAV feed. |
 | **Native where it counts** | The tray opens the real Windows flyout, and Quit ends an app like Task Manager's End task. |
 | **Out of your way** | Fixed, Smart or Peek modes, and both stay hidden over fullscreen games. |
@@ -273,7 +273,7 @@ Read the full design in [docs/fps-boost.md](docs/fps-boost.md).
 &nbsp;&nbsp;&nbsp;
 <img src="docs/screenshots/music-christmas.webp" width="400" alt="Music player in Christmas theme with reindeer pet" />
 <br />
-<sub><b>Music &amp; Synced Lyrics</b> — adaptive album glow, synced lyrics, playback controls, volume slider, live visualizer and seasonal companions.</sub>
+<sub><b>Music &amp; Synced Lyrics</b> — adaptive album glow, smoothly scrolling karaoke lyrics synced live without lag, artist marquee, compact pin toggle, playback controls, volume slider, live visualizer and seasonal companions.</sub>
 
 <br />
 <br />

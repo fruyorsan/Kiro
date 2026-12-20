@@ -1,3 +1,4 @@
+import { Suspense, lazy } from "react";
 import { motion, AnimatePresence, useAnimation } from "framer-motion";
 import { useEffect, useState, useCallback, useRef, useMemo, memo } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
@@ -32,11 +33,18 @@ import { NotchShelf, useShelf } from "./components/NotchShelf";
 import { parseCcLayout, parsePanelOrder, resolveCcLayout, type CcKind } from "./panelOrder";
 import { NotchProgressBorder } from "./components/NotchProgressBorder";
 import { WellbeingHubIcon, WellbeingHubPanel, type WellbeingTab } from "./components/FocusPomodoroPanel";
+import { BreathPanel } from "./components/BreathPanel";
+import { bumpWaterIntake } from "./components/WaterTracker";
 import { usePomodoro, type PomodoroPhase } from "./hooks/usePomodoro";
 import { PET_PLAY_EVENT } from "./petBehaviour";
 import { SurfaceShape } from "./components/SurfaceShape";
-import { SeasonLayer } from "./components/SeasonLayer";
 import { startLaunchPreview } from "./season";
+// Loaded on demand so the ~105 KB season/pack renderer never sits in front of
+// the first paint of the notch. React starts the import on the first render
+// and swaps the layer in as soon as the chunk is evaluated.
+const SeasonLayer = lazy(() =>
+  import("./components/SeasonLayer").then((m) => ({ default: m.SeasonLayer })),
+);
 import { AiMarkdown } from "./aiMarkdown";
 import { AI_MAX_IMAGES, fileToAiImage, imageFilesFrom, imageFilesFromDataTransfer, type AiImage } from "./aiImage";
 import { playAgentSound } from "./agentSounds";
@@ -53,6 +61,7 @@ import {
   zoneOffsetLabel,
 } from "./dualClock";
 import {
+  ChevronLeft,
   ChevronRight,
   Cpu,
   MemoryStick,
@@ -61,13 +70,35 @@ import {
   Timer,
   Disc3,
   AlignLeft,
+  Pin,
   Bell,
   Landmark,
   Sunrise,
   Sun,
   Sunset,
   MoonStar,
+  Clock,
+  CloudSun,
+  StickyNote,
+  Droplet,
+  Lock,
+  Moon,
+  RotateCw,
+  Power,
+  Coffee,
+  RefreshCw,
+  LogOut,
+  Music,
+  CalendarDays,
 } from "lucide-react";
+import {
+  NotchMascotEyes,
+  MASCOT_EYE_VARIANTS,
+  NOTCH_EYE_COLOR_KEY,
+  normalizeNotchEyeColor,
+  type MascotEyeVariant,
+} from "./components/NotchMascotEyes";
+import { DESKTOP_WIDGETS, type DesktopWidgetId, type DesktopWidgetsState } from "./desktopWidgets";
 import { usePrayerTimes } from "./hooks/usePrayerTimes";
 import { PRAYER_KEYS } from "./prayerTimes";
 import { setVisibleInterval, setRegionInterval } from "./hooks/visibleInterval";
@@ -257,51 +288,6 @@ const playTimerChime = () => {
     osc.stop(start + at + 1.5);
     harmonic.stop(start + at + 1.5);
   });
-};
-
-type BreathPhaseKey = "inhale" | "hold" | "exhale" | "rest";
-type BreathPresetKey = "calm" | "box" | "relax";
-
-const BREATH_PRESETS: Record<BreathPresetKey, Array<{ key: BreathPhaseKey; secs: number }>> = {
-  calm: [
-    { key: "inhale", secs: 4 },
-    { key: "hold", secs: 4 },
-    { key: "exhale", secs: 4 },
-  ],
-  box: [
-    { key: "inhale", secs: 4 },
-    { key: "hold", secs: 4 },
-    { key: "exhale", secs: 4 },
-    { key: "rest", secs: 4 },
-  ],
-  relax: [
-    { key: "inhale", secs: 4 },
-    { key: "hold", secs: 7 },
-    { key: "exhale", secs: 8 },
-  ],
-};
-
-const playBreathCue = (phase: BreathPhaseKey) => {
-  const ctx = getTimerChimeCtx();
-  if (!ctx) return;
-  const start = ctx.currentTime + 0.01;
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  const freqMap: Record<BreathPhaseKey, number> = {
-    inhale: 528,
-    hold: 440,
-    exhale: 330,
-    rest: 293.66,
-  };
-  osc.type = "sine";
-  osc.frequency.setValueAtTime(freqMap[phase], start);
-  gain.gain.setValueAtTime(0.0001, start);
-  gain.gain.exponentialRampToValueAtTime(0.04, start + 0.04);
-  gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.55);
-  osc.connect(gain);
-  gain.connect(ctx.destination);
-  osc.start(start);
-  osc.stop(start + 0.6);
 };
 
 // Simple SVG icons
@@ -516,7 +502,7 @@ interface MediaInfo {
 const MARQUEE_SPEED = 30; // px/s — constant for all titles
 const MARQUEE_MIN_DURATION = 5; // floor so short titles don't flicker
 
-const TitleMarquee = ({ title }: { title: string }) => {
+const TitleMarquee = ({ title, className = 'premium-title' }: { title: string; className?: string }) => {
   const textRef = useRef<HTMLSpanElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [isOverflowing, setIsOverflowing] = useState(false);
@@ -528,7 +514,7 @@ const TitleMarquee = ({ title }: { title: string }) => {
       if (textRef.current && containerRef.current) {
         const textWidth = textRef.current.scrollWidth;
         const containerWidth = containerRef.current.clientWidth;
-        const overflow = textWidth > containerWidth;
+        const overflow = textWidth > containerWidth + 1;
         setIsOverflowing(overflow);
         if (overflow) {
           const distance = textWidth - containerWidth;
@@ -544,10 +530,10 @@ const TitleMarquee = ({ title }: { title: string }) => {
   }, [title]);
 
   return (
-    <div ref={containerRef} className="premium-title-wrap" style={{ width: '100%', overflow: 'hidden' }}>
+    <div ref={containerRef} className={`premium-title-wrap${isOverflowing ? ' is-overflowing' : ''}`} style={{ width: '100%', overflow: 'hidden' }}>
       <span
         ref={textRef}
-        className={`premium-title ${isOverflowing ? 'marquee' : ''}`}
+        className={`${className} ${isOverflowing ? 'marquee' : ''}`}
         style={{
           '--scroll-distance': isOverflowing ? `-${scrollDistance}px` : undefined,
           '--scroll-duration': `${scrollDuration}s`,
@@ -759,15 +745,7 @@ function App() {
       /* ignore */
     }
   }, []);
-  const [breathPreset, setBreathPreset] = useState<BreathPresetKey>(() => {
-    const saved = localStorage.getItem("kiro-breath-preset");
-    return saved === "box" || saved === "relax" ? saved : "calm";
-  });
-  const [breathElapsedMs, setBreathElapsedMs] = useState(0);
-  const [breathPaused, setBreathPaused] = useState(false);
-  const [breathSound, setBreathSound] = useState(false);
   const [breathPinned, setBreathPinned] = useState(false);
-  const lastBreathPhaseRef = useRef<BreathPhaseKey | null>(null);
   const showConnections = !settingsLegacyMode && ccView !== 'main';
   const [lanStatus, setLanStatus] = useState<{ present: boolean; connected: boolean; name: string } | null>(null);
   const showLan = !settingsLegacyMode && !!lanStatus?.connected && !(wifiStatus?.enabled && wifiStatus.connected);
@@ -917,11 +895,12 @@ function App() {
   // The bottom-right layout is a floating pill, not an edge strip: it stays
   // visible and only gets out of the way for a fullscreen app (or a window
   // actually covering that corner, handled by the smart-mode overlap check).
-  const [pomoAlert, setPomoAlert] = useState<{ finishedPhase: PomodoroPhase; nextMin: number } | null>(null);
+  const [pomoAlert, setPomoAlert] = useState<{ finishedPhase: PomodoroPhase; nextPhase: PomodoroPhase; nextMin: number } | null>(null);
+  const [waterReminder, setWaterReminder] = useState(false);
   const notchIdleHidden = notchBottomRight
-    ? (notchMode === 'smart' && isOverlapped && interactionState === 'none' && !pomoAlert)
-    : ((notchMode === 'smart' && isOverlapped && interactionState === 'none' && !pomoAlert) ||
-       (notchMode === 'peek' && interactionState === 'none' && !eventPeek && !pomoAlert));
+    ? (notchMode === 'smart' && isOverlapped && interactionState === 'none' && !pomoAlert && !waterReminder)
+    : ((notchMode === 'smart' && isOverlapped && interactionState === 'none' && !pomoAlert && !waterReminder) ||
+       (notchMode === 'peek' && interactionState === 'none' && !eventPeek && !pomoAlert && !waterReminder));
   // The bottom-right layout is a floating pill: it sits over the corner where
   // fullscreen video players put their controls, so it gets out of the way
   // whenever an app owns the whole screen, whatever the notch mode.
@@ -1602,6 +1581,23 @@ function App() {
   }, []);
   const [ccLayout, setCcLayout] = useState(() => parseCcLayout(localStorage.getItem("kiro-cc-layout")));
   const ccResolved = resolveCcLayout(ccLayout);
+  // Control center pager: 0 is the tiles/actions/sliders page, 1 is the
+  // system/widgets page. Kept as a plain index so more pages can be appended.
+  const CC_PAGE_COUNT = 2;
+  const [ccPage, setCcPage] = useState(0);
+  const [desktopWidgets, setDesktopWidgets] = useState<DesktopWidgetsState>({ enabled: [], positions: {} });
+  const [powerConfirm, setPowerConfirm] = useState<null | "sleep" | "restart" | "shutdown">(null);
+  const [powerHint, setPowerHint] = useState<string | null>(null);
+  const [keepAwake, setKeepAwake] = useState(false);
+  const [keepAwakeUntil, setKeepAwakeUntil] = useState<number | null>(null);
+  const [keepAwakeStage, setKeepAwakeStage] = useState<0 | 1 | 2 | 3 | 4>(0);
+  const [notchEyesEnabled, setNotchEyesEnabled] = useState(
+    () => localStorage.getItem("kiro-notch-eyes") !== "false"
+  );
+  const [notchEyeColor, setNotchEyeColor] = useState(
+    () => normalizeNotchEyeColor(localStorage.getItem(NOTCH_EYE_COLOR_KEY))
+  );
+  const [mascotEyesPeek, setMascotEyesPeek] = useState<{ id: number; variant: MascotEyeVariant } | null>(null);
   const ccStyle = (kind: CcKind, id: string) => {
     const index = ccResolved[kind].indexOf(id);
     if (index < 0) return { display: 'none' as const };
@@ -1629,6 +1625,7 @@ function App() {
   const [lyricsOpen, setLyricsOpen] = useState(
     () => localStorage.getItem("kiro-media-lyrics") === "true"
   );
+  const [musicPinned, setMusicPinned] = useState(false);
   const [notchNotifsEnabled, setNotchNotifsEnabled] = useState(
     () => localStorage.getItem("kiro-notch-notifications") !== "false"
   );
@@ -1661,6 +1658,11 @@ function App() {
       invoke("save_setting", { key: "kiro-media-lyrics", value: String(next) }).catch(() => {});
       return next;
     });
+  }, []);
+
+  const toggleMusicPinned = useCallback((e: React.MouseEvent) => {
+    e.stopPropagation();
+    setMusicPinned((cur) => !cur);
   }, []);
 
   // Album-art color grading: extract the palette once per artwork URL and cache
@@ -1780,6 +1782,8 @@ function App() {
       setLyricsOpen(readBoolSetting("kiro-media-lyrics", false));
       setNotchNotifsEnabled(readBoolSetting("kiro-notch-notifications", true));
       setNotchNotifPrivate(readBoolSetting("kiro-notch-notifications-private", false));
+      setNotchEyesEnabled(readBoolSetting("kiro-notch-eyes", true));
+      setNotchEyeColor(normalizeNotchEyeColor(getVal(NOTCH_EYE_COLOR_KEY)));
       setSettingsCornersEnabled(readBoolSetting("kiro-corners-enabled", false));
       setNotchBottomRight(getVal("kiro-notch-position", "top") === "bottom-right");
       setAiProvider(getVal("kiro-ai-provider", "claude") || "claude");
@@ -1974,6 +1978,8 @@ function App() {
       "kiro-media-lyrics": (v) => setLyricsOpen(v === true || v === "true"),
       "kiro-notch-notifications": (v) => setNotchNotifsEnabled(v !== false && v !== "false"),
       "kiro-notch-notifications-private": (v) => setNotchNotifPrivate(v === true || v === "true"),
+      "kiro-notch-eyes": (v) => setNotchEyesEnabled(v !== false && v !== "false"),
+      [NOTCH_EYE_COLOR_KEY]: (v) => setNotchEyeColor(normalizeNotchEyeColor(v == null ? null : String(v))),
       "kiro-corners-enabled": setSettingsCornersEnabled,
       "kiro-scale": setScale,
       "kiro-low-battery-threshold": setLowBatteryThreshold,
@@ -2127,55 +2133,44 @@ function App() {
 
   useEffect(() => {
     if (ccView !== 'main' && (!isHovered || kiroMode !== 'command-center')) setCcView('main');
+    if (ccPage !== 0 && (!isHovered || kiroMode !== 'command-center')) setCcPage(0);
     if (wellbeingOpen && ((!isHovered && !(wellbeingTab === "breath" && breathPinned)) || kiroMode !== 'command-center')) {
       setWellbeingOpen(false);
       setBreathPinned(false);
     }
-  }, [ccView, wellbeingOpen, wellbeingTab, breathPinned, isHovered, kiroMode]);
+  }, [ccView, ccPage, wellbeingOpen, wellbeingTab, breathPinned, isHovered, kiroMode]);
 
+  // Lightweight 60s hydration reminder check (runs only on primary notch window).
   useEffect(() => {
-    if (!breathActive) {
-      setBreathElapsedMs(0);
-      setBreathPaused(false);
-      lastBreathPhaseRef.current = null;
-      return;
-    }
-    if (breathPaused) return;
-    const id = window.setInterval(() => setBreathElapsedMs((ms) => ms + 100), 100);
-    return () => window.clearInterval(id);
-  }, [breathActive, breathPaused]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem("kiro-breath-preset", breathPreset);
-    } catch {
-      /* storage unavailable */
-    }
-  }, [breathPreset]);
-
-  useEffect(() => {
-    if (!breathActive || breathPaused || !breathSound) {
-      lastBreathPhaseRef.current = null;
-      return;
-    }
-    const phases = BREATH_PRESETS[breathPreset];
-    const totalMs = phases.reduce((acc, p) => acc + p.secs * 1000, 0);
-    const posMs = breathElapsedMs % totalMs;
-    let cursor = 0;
-    let activePhase: BreathPhaseKey = phases[0].key;
-    for (const step of phases) {
-      const dur = step.secs * 1000;
-      if (posMs < cursor + dur) {
-        activePhase = step.key;
-        break;
+    if (windowLabel !== "main") return;
+    const id = window.setInterval(() => {
+      try {
+        const mins = parseInt(localStorage.getItem("kiro-water-reminder-min") ?? "0", 10);
+        if (!Number.isFinite(mins) || mins <= 0) return;
+        if (dndActive) return;
+        const lastAt = parseInt(localStorage.getItem("kiro-water-last-at") ?? "0", 10);
+        if (!Number.isFinite(lastAt) || lastAt <= 0) {
+          localStorage.setItem("kiro-water-last-at", String(Date.now()));
+          return;
+        }
+        if (Date.now() - lastAt >= mins * 60_000) {
+          localStorage.setItem("kiro-water-last-at", String(Date.now()));
+          setWaterReminder(true);
+          if (settingsTimerSoundEnabled) playTimerChime();
+          if (notchMode === "peek") triggerEventPeek(8000);
+        }
+      } catch {
+        /* ignore */
       }
-      cursor += dur;
-    }
-    if (lastBreathPhaseRef.current !== activePhase) {
-      lastBreathPhaseRef.current = activePhase;
-      playBreathCue(activePhase);
-    }
-  }, [breathActive, breathPaused, breathSound, breathPreset, breathElapsedMs]);
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, [windowLabel, dndActive, settingsTimerSoundEnabled, notchMode, triggerEventPeek]);
+
+  useEffect(() => {
+    if (!waterReminder || isHovered) return;
+    const tId = window.setTimeout(() => setWaterReminder(false), 12_000);
+    return () => window.clearTimeout(tId);
+  }, [waterReminder, isHovered]);
   const caldav = useCaldav();
 
   // Window height is now kept constant to prevent rendering layout lag and sharp corners
@@ -2198,13 +2193,97 @@ function App() {
     });
   };
 
-  // Scrolling must never change the notch panel. It was used as a mode
-  // carousel, but the wheel is routinely spun over the hover widgets (Wi-Fi,
-  // battery, ...) and every few notches jumped to the calendar or the music
-  // panel, which read as the app doing something on its own. The wheel now
-  // only does what it looks like it does: scroll the content under the
-  // pointer (and the sliders keep their own handlers).
-  const handleWheel = (_e: React.WheelEvent) => {};
+  // Horizontal swipe / trackpad scroll moves through the notch panels. The
+  // control center contributes two stops (its two pages), so swiping from page
+  // 1 lands on page 2 and swiping on from there reaches the next panel (music,
+  // calendar, ...). The compact "status" pill and the drop "shelf" are not
+  // swipe stops: status collapses the notch mid-gesture (which drops hover and
+  // reset the cycle before the calendar could be reached), and the shelf only
+  // makes sense while it holds dropped files. Vertical wheel is left alone:
+  // over the hover widgets it used to jump panels on every scroll.
+  const notchSwipeStops = () => {
+    const stops: { mode: typeof kiroMode; page?: number }[] = [];
+    for (const m of availableNotchModes()) {
+      if (m === 'status' || m === 'shelf') continue;
+      if (m === 'command-center') stops.push({ mode: m, page: 0 }, { mode: m, page: 1 });
+      else stops.push({ mode: m });
+    }
+    return stops;
+  };
+
+  const shiftNotchStop = (dir: 1 | -1): boolean => {
+    if (!isHovered || isTimerFinished) return false;
+    if (kiroMode === 'tour' || kiroMode === 'whats-new' || kiroMode === 'agent' || kiroMode === 'shelf') return false;
+    if (aiOpen || wellbeingOpen || pomoAlert || waterReminder || showConnections) return false;
+    const stops = notchSwipeStops();
+    if (stops.length < 2) return false;
+    const current = stops.findIndex(
+      (s) => s.mode === kiroMode && (s.mode !== 'command-center' || (s.page ?? 0) === ccPage),
+    );
+    if (current < 0) return false;
+    const next = stops[(current + dir + stops.length) % stops.length];
+    rememberClockPanel(false);
+    manualMusicRef.current = next.mode === 'music';
+    if (next.mode !== 'music') setMusicPinned(false);
+    if (next.mode === 'command-center') {
+      setCcPage(next.page ?? 0);
+      setCcView('main');
+    }
+    setKiroMode(next.mode);
+    return true;
+  };
+
+  const goCcPage = (dir: 1 | -1) => {
+    setCcView('main');
+    setCcPage((p) => (p + dir + CC_PAGE_COUNT) % CC_PAGE_COUNT);
+  };
+
+  const swipeStartRef = useRef<{ x: number; y: number; t: number; pointerId: number } | null>(null);
+  const swipeSuppressClickUntilRef = useRef(0);
+  const lastHorizontalWheelRef = useRef(0);
+  const handleKiroPointerDown = (e: React.PointerEvent) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (!isHovered) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('input, textarea, select, [role="slider"], [data-no-swipe]')) return;
+    swipeStartRef.current = { x: e.clientX, y: e.clientY, t: Date.now(), pointerId: e.pointerId };
+  };
+  const handleKiroPointerUp = (e: React.PointerEvent) => {
+    const start = swipeStartRef.current;
+    if (!start || start.pointerId !== e.pointerId) return;
+    swipeStartRef.current = null;
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    if (Date.now() - start.t > 900) return;
+    if (Math.abs(dx) < 44 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+    if (shiftNotchStop(dx < 0 ? 1 : -1)) {
+      // The pointerup that ended the swipe is followed by a click; it must not
+      // also activate whatever tile or button sat under the finger.
+      swipeSuppressClickUntilRef.current = Date.now() + 300;
+    }
+  };
+  const handleKiroPointerCancel = () => {
+    swipeStartRef.current = null;
+  };
+  const handleKiroClickCapture = (e: React.MouseEvent) => {
+    if (Date.now() < swipeSuppressClickUntilRef.current) {
+      e.stopPropagation();
+      e.preventDefault();
+      swipeSuppressClickUntilRef.current = 0;
+    }
+  };
+
+  const handleWheel = (e: React.WheelEvent) => {
+    if (!isHovered) return;
+    const absX = Math.abs(e.deltaX);
+    const absY = Math.abs(e.deltaY);
+    if (absX < 24 || absX <= absY * 1.2) return;
+    const now = performance.now();
+    if (now - lastHorizontalWheelRef.current < 420) return;
+    if (shiftNotchStop(e.deltaX > 0 ? 1 : -1)) {
+      lastHorizontalWheelRef.current = now;
+    }
+  };
 
 
 
@@ -2260,9 +2339,9 @@ function App() {
   const pomo = usePomodoro({
     dndActive,
     setDnd: applyDnd,
-    onPhaseComplete: useCallback((finishedPhase: PomodoroPhase, nextDurationSec: number) => {
+    onPhaseComplete: useCallback((finishedPhase: PomodoroPhase, nextPhase: PomodoroPhase, nextDurationSec: number) => {
       if (settingsTimerSoundEnabled) playTimerChime();
-      setPomoAlert({ finishedPhase, nextMin: Math.max(1, Math.round(nextDurationSec / 60)) });
+      setPomoAlert({ finishedPhase, nextPhase, nextMin: Math.max(1, Math.round(nextDurationSec / 60)) });
       if (notchMode === 'peek') triggerEventPeek(8000);
       if (localStorage.getItem("kiro-pet-enabled") !== "false") {
         if (finishedPhase === "focus") {
@@ -2366,13 +2445,13 @@ function App() {
   // Skip if user manually scrolled to music mode
   useEffect(() => {
     let timer: any;
-    if (!isPlaying && kiroMode === 'music' && !manualMusicRef.current) {
+    if (!isPlaying && kiroMode === 'music' && !manualMusicRef.current && !musicPinned) {
       timer = setTimeout(() => {
         setKiroMode('status');
       }, 5000);
     }
     return () => clearTimeout(timer);
-  }, [isPlaying, kiroMode]);
+  }, [isPlaying, kiroMode, musicPinned]);
 
   useEffect(() => {
     if (!settingsMusicModeEnabled && kiroMode === 'music') {
@@ -2972,6 +3051,7 @@ function App() {
     const allModes = availableNotchModes();
     if (kiroMode === 'agent') { if (allModes[0]) setKiroMode(allModes[0]); return; }
     if (allModes.includes('command-center')) {
+      setMusicPinned(false);
       setKiroMode('command-center');
       return;
     }
@@ -2980,6 +3060,7 @@ function App() {
     if (index === -1 || modes.length < 2) return;
     const next = modes[(index + 1) % modes.length];
     manualMusicRef.current = next === 'music';
+    if (next !== 'music') setMusicPinned(false);
     setKiroMode(next);
   };
 
@@ -3287,11 +3368,194 @@ function App() {
   const aiVisible = aiOpen && isExpanded && isHovered && !isHidden && kiroMode === 'command-center';
   const wellbeingVisible = wellbeingOpen && isExpanded && (isHovered || (wellbeingTab === "breath" && breathPinned)) && !isHidden && kiroMode === 'command-center';
   const pomoAlertVisible = !!pomoAlert && isExpanded && !isHidden && !aiVisible && !wellbeingVisible && kiroMode !== 'tour' && kiroMode !== 'whats-new' && kiroMode !== 'shelf' && kiroMode !== 'calendar';
+  const waterReminderVisible = waterReminder && !pomoAlertVisible && isExpanded && !isHidden && !aiVisible && !wellbeingVisible && kiroMode !== 'tour' && kiroMode !== 'whats-new' && kiroMode !== 'shelf' && kiroMode !== 'calendar';
+
+  // Sync desktop widgets state & Keep Awake state from backend.
+  useEffect(() => {
+    invoke<DesktopWidgetsState>("desktop_widgets_list")
+      .then((s) => { if (s) setDesktopWidgets(s); })
+      .catch(() => {});
+    invoke<boolean>("get_keep_awake")
+      .then((on) => {
+        setKeepAwake(!!on);
+        setKeepAwakeStage(on ? 1 : 0);
+      })
+      .catch(() => {});
+    const unlisten = listen<DesktopWidgetsState>("desktop-widgets-changed", (e) => {
+      if (e.payload) setDesktopWidgets(e.payload);
+    });
+    return () => { unlisten.then((f) => f()); };
+  }, []);
+
+  // Auto-clear power confirmation when leaving page 2 or after 4s.
+  useEffect(() => {
+    if (!powerConfirm) return;
+    if (!isHovered || kiroMode !== "command-center" || ccPage !== 1) {
+      setPowerConfirm(null);
+      return;
+    }
+    const id = window.setTimeout(() => setPowerConfirm(null), 4000);
+    return () => window.clearTimeout(id);
+  }, [powerConfirm, isHovered, kiroMode, ccPage]);
+
+  // Keep Awake (Caffeine) optional auto-off timer.
+  useEffect(() => {
+    if (!keepAwake || !keepAwakeUntil) return;
+    const ms = keepAwakeUntil - Date.now();
+    if (ms <= 0) {
+      setKeepAwake(false);
+      setKeepAwakeUntil(null);
+      setKeepAwakeStage(0);
+      invoke("set_keep_awake", { enabled: false }).catch(() => {});
+      return;
+    }
+    const id = window.setTimeout(() => {
+      setKeepAwake(false);
+      setKeepAwakeUntil(null);
+      setKeepAwakeStage(0);
+      invoke("set_keep_awake", { enabled: false }).catch(() => {});
+    }, ms);
+    return () => window.clearTimeout(id);
+  }, [keepAwake, keepAwakeUntil]);
+
+  const toggleKeepAwake = useCallback(() => {
+    const next = !keepAwake;
+    setKeepAwake(next);
+    setKeepAwakeUntil(null);
+    setKeepAwakeStage(next ? 1 : 0);
+    invoke("set_keep_awake", { enabled: next }).catch(() => {});
+  }, [keepAwake]);
+
+  const cycleKeepAwakeTimer = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const nextStage = ((keepAwakeStage + 1) % 5) as 0 | 1 | 2 | 3 | 4;
+    setKeepAwakeStage(nextStage);
+    if (nextStage === 0) {
+      setKeepAwake(false);
+      setKeepAwakeUntil(null);
+      invoke("set_keep_awake", { enabled: false }).catch(() => {});
+      return;
+    }
+    const mins = nextStage === 1 ? 0 : nextStage === 2 ? 30 : nextStage === 3 ? 60 : 120;
+    setKeepAwake(true);
+    setKeepAwakeUntil(mins > 0 ? Date.now() + mins * 60_000 : null);
+    invoke("set_keep_awake", { enabled: true }).catch(() => {});
+  }, [keepAwakeStage]);
+
+  const keepAwakeBadgeLabel = keepAwakeStage === 2 ? "30d" : keepAwakeStage === 3 ? "1s" : keepAwakeStage === 4 ? "2s" : keepAwake ? "∞" : "";
+
+  const canShowMascotEyes =
+    isNotchWindow &&
+    notchEyesEnabled &&
+    !lowFx &&
+    !isHovered &&
+    !isHidden &&
+    !startupGreeting &&
+    !activeNotif &&
+    !showPowerPulse &&
+    !showLowBatteryPulse &&
+    !showUpdatePulse &&
+    !pomoAlertVisible &&
+    !waterReminderVisible &&
+    !isCompactTimerVisible &&
+    !isTimerFinished &&
+    !isMusicMode;
+
+  const canShowMascotEyesRef = useRef(canShowMascotEyes);
+  canShowMascotEyesRef.current = canShowMascotEyes;
+  const mascotEyeSeqRef = useRef(0);
+
+  // Immediately clear mascot eyes if user hovers or a priority alert takes over.
+  useEffect(() => {
+    if (!canShowMascotEyes && mascotEyesPeek) {
+      setMascotEyesPeek(null);
+    }
+  }, [canShowMascotEyes, mascotEyesPeek]);
+
+  // Periodically peek Kiro's animated mascot eyes inside the collapsed notch pill.
+  useEffect(() => {
+    if (!isNotchWindow || !notchEyesEnabled || lowFx) return;
+    let nextTimer: number | undefined;
+    let hideTimer: number | undefined;
+    let alive = true;
+
+    const triggerPeek = () => {
+      if (!alive) return;
+      if (canShowMascotEyesRef.current) {
+        const idx = mascotEyeSeqRef.current % MASCOT_EYE_VARIANTS.length;
+        const variant = MASCOT_EYE_VARIANTS[idx];
+        mascotEyeSeqRef.current += 1;
+        setMascotEyesPeek({ id: Date.now(), variant });
+        window.clearTimeout(hideTimer);
+        hideTimer = window.setTimeout(() => {
+          if (alive) setMascotEyesPeek(null);
+        }, 3600);
+      }
+      // Next peek randomly between 2 and 3.5 minutes.
+      const delay = 120_000 + Math.floor(Math.random() * 90_000);
+      nextTimer = window.setTimeout(triggerPeek, delay);
+    };
+
+    // First peek shortly after startup greeting settles so it feels alive.
+    nextTimer = window.setTimeout(triggerPeek, 11_000);
+
+    const previewPromise = listen("kiro-preview-notch-eyes", () => {
+      if (!alive || !canShowMascotEyesRef.current) return;
+      const idx = mascotEyeSeqRef.current % MASCOT_EYE_VARIANTS.length;
+      const variant = MASCOT_EYE_VARIANTS[idx];
+      mascotEyeSeqRef.current += 1;
+      setMascotEyesPeek({ id: Date.now(), variant });
+      window.clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(() => {
+        if (alive) setMascotEyesPeek(null);
+      }, 3600);
+    });
+
+    return () => {
+      alive = false;
+      window.clearTimeout(nextTimer);
+      window.clearTimeout(hideTimer);
+      previewPromise.then((f) => f());
+    };
+  }, [isNotchWindow, notchEyesEnabled, lowFx]);
+
+  const toggleDesktopWidget = useCallback((id: DesktopWidgetId) => {
+    invoke<DesktopWidgetsState>("desktop_widget_toggle", { id })
+      .then((s) => { if (s) setDesktopWidgets(s); })
+      .catch(() => {});
+  }, []);
+
+  const resetDesktopWidgetPos = useCallback((id: DesktopWidgetId) => {
+    invoke<DesktopWidgetsState>("desktop_widget_reset_pos", { id })
+      .then((s) => { if (s) setDesktopWidgets(s); })
+      .catch(() => {});
+  }, []);
+
+  const closeAllDesktopWidgets = useCallback(() => {
+    invoke<DesktopWidgetsState>("desktop_widgets_close_all")
+      .then((s) => { if (s) setDesktopWidgets(s); })
+      .catch(() => {});
+  }, []);
+
+  const renderDesktopWidgetIcon = (id: DesktopWidgetId) => {
+    switch (id) {
+      case "clock": return <Clock size={14} strokeWidth={1.85} />;
+      case "weather": return <CloudSun size={14} strokeWidth={1.85} />;
+      case "system": return <Cpu size={14} strokeWidth={1.85} />;
+      case "media": return <Music size={14} strokeWidth={1.85} />;
+      case "note": return <StickyNote size={14} strokeWidth={1.85} />;
+      case "water": return <Droplet size={14} strokeWidth={1.85} />;
+      case "calendar": return <CalendarDays size={14} strokeWidth={1.85} />;
+      case "pomodoro": return <Timer size={14} strokeWidth={1.85} />;
+      case "prayer": return <Landmark size={14} strokeWidth={1.85} />;
+    }
+  };
 
   const getDynamicWidth = () => {
     if (aiVisible) return 470;
     if (wellbeingVisible) return 420;
-    if (pomoAlertVisible) return 396;
+    if (pomoAlertVisible || waterReminderVisible) return 396;
     if (kiroMode === 'tour') return 380;
     if (kiroMode === 'whats-new') return 420;
     if (kiroMode === 'agent') return 340;
@@ -3338,11 +3602,11 @@ function App() {
     // notch window is 420 px tall, so 320 still fits.
     if (aiVisible) return aiAnswer || aiError ? 320 : 250;
     if (wellbeingVisible) {
-      if (wellbeingTab === "breath") return 280;
-      if (wellbeingTab === "water") return 264;
-      return 264;
+      if (wellbeingTab === "breath") return 316;
+      if (wellbeingTab === "water") return 284;
+      return 304;
     }
-    if (pomoAlertVisible) return 86;
+    if (pomoAlertVisible || waterReminderVisible) return 86;
     if (kiroMode === 'tour') return 210;
     if (kiroMode === 'whats-new') return 272;
     if (kiroMode === 'agent') return agentActivity?.ask ? 184 : agentActivity?.detail ? 160 : 130;
@@ -3362,7 +3626,7 @@ function App() {
       const tilesH = tileRows ? tileRows * 42 + (tileRows - 1) * 10 + 14 : 0;
       const buttonsH = ccResolved.buttons.length ? 44 : 0;
       const slidersH = ccResolved.sliders.length ? ccResolved.sliders.length * 22 + (ccResolved.sliders.length - 1) * 12 + 14 : 0;
-      return 46 + tilesH + buttonsH + slidersH;
+      return Math.max(220, 46 + tilesH + buttonsH + slidersH);
     }
     if (kiroMode === 'status') return 36;
     if (isMusicMode && isHovered) {
@@ -3432,6 +3696,14 @@ function App() {
     setKiroMode(mediaInfo.has_media && isPlaying && settingsMusicCompactNotch ? 'music' : 'status');
   }, [aiOpen, kiroMode, mediaInfo.has_media, isPlaying, settingsMusicCompactNotch]);
 
+  useEffect(() => {
+    if (!musicPinned || isMusicMode) return;
+    setMusicPinned(false);
+    if (isNotchHoveredRef.current) return;
+    setIsHovered(false);
+    setKiroMode(mediaInfo.has_media && isPlaying && settingsMusicCompactNotch ? 'music' : 'status');
+  }, [musicPinned, isMusicMode, mediaInfo.has_media, isPlaying, settingsMusicCompactNotch]);
+
 
 
 
@@ -3460,10 +3732,14 @@ function App() {
       <div style={{ zoom: scale, width: '100%', display: 'flex', justifyContent: notchBottomRight ? 'flex-end' : 'center', alignItems: notchBottomRight ? 'flex-end' : 'flex-start', height: '100%', paddingRight: notchBottomRight ? '12px' : 0, paddingBottom: notchBottomRight ? '10px' : 0, boxSizing: 'border-box' }}>
         <motion.div
           ref={kiroRef}
-          className={`kiro ${isHovered ? 'expanded' : ''} ${isImpacted && !notchBottomRight ? 'is-impacted' : ''} ${isPanelOpen ? 'panel-open' : ''} ${aiVisible ? 'ai-open' : ''}`}
+          className={`kiro ${isHovered ? 'expanded' : ''} ${isImpacted && !notchBottomRight ? 'is-impacted' : ''} ${isPanelOpen ? 'panel-open' : ''} ${aiVisible ? 'ai-open' : ''} ${pomoAlertVisible || waterReminderVisible ? 'transition-open' : ''}`}
           onMouseEnter={() => setIsNotchHovered(true)}
         onMouseLeave={() => setIsNotchHovered(false)}
         onWheel={handleWheel}
+        onPointerDown={handleKiroPointerDown}
+        onPointerUp={handleKiroPointerUp}
+        onPointerCancel={handleKiroPointerCancel}
+        onClickCapture={handleKiroClickCapture}
         initial={{ y: 250, width: 30.6, height: 44.2, borderTopLeftRadius: 18, borderTopRightRadius: 18, borderBottomLeftRadius: 18, borderBottomRightRadius: 18, scaleX: 1, scaleY: 1, opacity: 0 }}
         animate={{
           y: !isReady ? 250 : (isHidden ? (notchBottomRight ? 100 : -100) : 0),
@@ -3485,6 +3761,7 @@ function App() {
         }}
         onClick={(e) => {
           e.stopPropagation();
+          if (isMusicMode && musicPinned) return;
           // Clicking the bar opens the quick settings panel (Wi-Fi,
           // Bluetooth, volume, brightness). Controls inside stop the event
           // themselves so they keep working. Moving away closes it again.
@@ -3499,7 +3776,7 @@ function App() {
           clearTimeout(shelfCollapseTimer.current);
           expandedSinceRef.current = 0;
           setIsHovered(true);
-          if (aiOpen || (breathActive && breathPinned) || pomoAlert) return;
+          if (aiOpen || (breathActive && breathPinned) || (isMusicMode && musicPinned) || pomoAlert) return;
           // An update card that has not been dismissed yet owns the first
           // reveal: it is the reason the user is looking at the notch.
           if (whatsNewOpen && kiroMode !== 'whats-new') {
@@ -3536,7 +3813,7 @@ function App() {
           if (e && pointerOnSnowman(e)) return;
           // Keep the notch open while the AI conversation is on screen so the
           // user can type and read without the panel collapsing under them.
-          if (aiOpen || (breathActive && breathPinned)) return;
+          if (aiOpen || (breathActive && breathPinned) || (isMusicMode && musicPinned)) return;
           if (pomoAlert) {
             setIsHovered(false);
             return;
@@ -3578,6 +3855,7 @@ function App() {
         }}
       >
         {widgetTip && isHovered && <div className="widget-tip">{widgetTip}</div>}
+        <Suspense fallback={null}>
         <SeasonLayer
           density={14}
           pile={13}
@@ -3585,6 +3863,7 @@ function App() {
           radius={isCalendarMode ? 28 : 18}
           edge={notchBottomRight ? "top" : "bottom"}
         />
+        </Suspense>
 
 
 
@@ -3624,7 +3903,54 @@ function App() {
             >
               {/* Faster Waiting Transition Area */}
               <AnimatePresence mode="wait">
-                {pomoAlertVisible && pomoAlert ? (
+                {waterReminderVisible ? (
+                  <motion.div
+                    key="water-reminder-view"
+                    className="pomo-transition-card is-water"
+                    initial={{ opacity: 0, y: -6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.18 }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="pomo-transition-top">
+                      <span className="pomo-transition-badge">
+                        <span className="pomo-notch-dot pulsing is-water" />
+                        <span>{t("cc.water.remindTitle")}</span>
+                      </span>
+                      <button
+                        type="button"
+                        className="pomo-transition-dismiss"
+                        onClick={() => setWaterReminder(false)}
+                        aria-label={t("ai.close")}
+                      >
+                        ×
+                      </button>
+                    </div>
+                    <div className="pomo-transition-bottom">
+                      <span className="pomo-transition-tip">{t("cc.water.remindTip")}</span>
+                      <div className="pomo-transition-actions">
+                        <button
+                          type="button"
+                          className="pomo-transition-btn"
+                          onClick={() => setWaterReminder(false)}
+                        >
+                          {t("cc.water.remindLater")}
+                        </button>
+                        <button
+                          type="button"
+                          className="pomo-transition-btn primary is-water"
+                          onClick={() => {
+                            bumpWaterIntake();
+                            setWaterReminder(false);
+                          }}
+                        >
+                          {t("cc.water.remindDone")}
+                        </button>
+                      </div>
+                    </div>
+                  </motion.div>
+                ) : pomoAlertVisible && pomoAlert ? (
                   <motion.div
                     key="pomo-alert-view"
                     className={`pomo-transition-card is-${pomoAlert.finishedPhase}`}
@@ -3636,10 +3962,12 @@ function App() {
                   >
                     <div className="pomo-transition-top">
                       <span className="pomo-transition-badge">
-                        <span className={`pomo-notch-dot pulsing is-${pomoAlert.finishedPhase === "focus" ? "break" : "focus"}`} />
+                        <span className={`pomo-notch-dot pulsing is-${pomoAlert.nextPhase}`} />
                         <span>
                           {pomoAlert.finishedPhase === "focus"
-                            ? t("cc.pomo.alert.focusDone", { min: pomoAlert.nextMin })
+                            ? pomoAlert.nextPhase === "longBreak"
+                              ? t("cc.pomo.alert.longBreakDone", { min: pomoAlert.nextMin })
+                              : t("cc.pomo.alert.focusDone", { min: pomoAlert.nextMin })
                             : t("cc.pomo.alert.breakDone", { min: pomoAlert.nextMin })}
                         </span>
                       </span>
@@ -3720,6 +4048,8 @@ function App() {
                         onCycleSkin={cycleMediaSkin}
                         lyricsOpen={lyricsOpen}
                         onToggleLyrics={toggleLyricsOpen}
+                        musicPinned={musicPinned}
+                        onTogglePin={toggleMusicPinned}
                         onLayoutChange={(layout) => {
                           setMediaLayout(layout);
                           localStorage.setItem("kiro-media-layout", layout);
@@ -3757,7 +4087,7 @@ function App() {
                         <div className="track-header-row">
                           <div className="track-info-middle">
                             <TitleMarquee title={mediaInfo.title} />
-                            <span className="premium-artist">{mediaInfo.artist}</span>
+                            <TitleMarquee title={mediaInfo.artist} className="premium-artist" />
                           </div>
                           <div className="header-visualizer-wrap">
                             <button
@@ -3775,6 +4105,15 @@ function App() {
                               aria-label={t("music.lyricsToggle")}
                             >
                               <AlignLeft size={14} strokeWidth={1.85} />
+                            </button>
+                            <button
+                              className={`music-calendar-btn music-pin-btn${musicPinned ? ' is-on' : ''}`}
+                              onClick={toggleMusicPinned}
+                              title={musicPinned ? t("music.unpin") : t("music.pin")}
+                              aria-label={musicPinned ? t("music.unpin") : t("music.pin")}
+                              aria-pressed={musicPinned}
+                            >
+                              <Pin size={12} strokeWidth={2} />
                             </button>
                             <MediaSourceButton sessions={mediaSessions} />
                             <button className="music-calendar-btn" onClick={cycleNotchMode} title={t("music.nextPanel")} aria-label={t("music.nextPanel")}>
@@ -3972,6 +4311,17 @@ function App() {
                               </span>
                             </motion.div>
                           )
+                        ) : mascotEyesPeek && !isHovered ? (
+                          <motion.div
+                            key={`mascot-eyes-${mascotEyesPeek.id}`}
+                            className="mascot-eyes-pill-row"
+                            initial={{ opacity: 0, scale: 0.72 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            exit={{ opacity: 0, scale: 0.72 }}
+                            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                          >
+                            <NotchMascotEyes variant={mascotEyesPeek.variant} color={notchEyeColor} />
+                          </motion.div>
                         ) : (
                           <motion.div
                             key="standard-view"
@@ -4035,6 +4385,12 @@ function App() {
                                     />
                                   </svg>
                                   <span className="focus-moon-halo" aria-hidden="true" />
+                                </span>
+                              )}
+                              {keepAwake && (
+                                <span className="awake-badge" title={t("cc.caffeine.onLong")} aria-label={t("cc.caffeine.onLong")}>
+                                  <Coffee size={11.5} strokeWidth={2.3} />
+                                  <span className="awake-badge-halo" aria-hidden="true" />
                                 </span>
                               )}
                               <div
@@ -4206,9 +4562,9 @@ function App() {
 
               {/* Command Center Panel */}
               <AnimatePresence>
-                {kiroMode === 'command-center' && !pomoAlertVisible && (
+                {kiroMode === 'command-center' && !pomoAlertVisible && !waterReminderVisible && (
                   <motion.div
-                    className="command-center-content-minimal"
+                    className={`command-center-content-minimal${!showConnections && !aiVisible && !wellbeingVisible ? ' has-pager' : ''}`}
                     onClick={e => e.stopPropagation()}
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
@@ -4487,151 +4843,16 @@ function App() {
                           setBreathPinned(false);
                         }}
                         formatTime={formatTimerTime}
-                        breathContent={(() => {
-                      const phases = BREATH_PRESETS[breathPreset];
-                      const totalMs = phases.reduce((acc, p) => acc + p.secs * 1000, 0);
-                      const posMs = breathElapsedMs % totalMs;
-                      let cursor = 0;
-                      let phaseIdx = 0;
-                      let phasePosMs = 0;
-                      for (let i = 0; i < phases.length; i++) {
-                        const dur = phases[i].secs * 1000;
-                        if (posMs < cursor + dur) {
-                          phaseIdx = i;
-                          phasePosMs = posMs - cursor;
-                          break;
+                        breathContent={
+                          <BreathPanel
+                            pinned={breathPinned}
+                            onTogglePin={() => setBreathPinned((v) => !v)}
+                            onClose={() => {
+                              setWellbeingOpen(false);
+                              setBreathPinned(false);
+                            }}
+                          />
                         }
-                        cursor += dur;
-                      }
-                      const currentStep = phases[phaseIdx];
-                      const stepDurMs = currentStep.secs * 1000;
-                      const stepProg = Math.min(1, Math.max(0, phasePosMs / stepDurMs));
-                      const left = Math.max(1, Math.ceil((stepDurMs - phasePosMs) / 1000));
-                      const cycles = Math.floor(breathElapsedMs / totalMs);
-                      const totalSecs = Math.floor(breathElapsedMs / 1000);
-                      const mm = String(Math.floor(totalSecs / 60)).padStart(2, "0");
-                      const ss = String(totalSecs % 60).padStart(2, "0");
-                      const ringR = 34;
-                      const ringC = 2 * Math.PI * ringR;
-                      const dashOffset = ringC * (1 - stepProg);
-                      const orbScale =
-                        currentStep.key === "inhale"
-                          ? 0.84 + 0.28 * stepProg
-                          : currentStep.key === "hold"
-                          ? 1.12
-                          : currentStep.key === "exhale"
-                          ? 1.12 - 0.28 * stepProg
-                          : 0.84;
-
-                      return (
-                        <div className={`cc-breath-card is-${currentStep.key}`} onClick={(e) => e.stopPropagation()}>
-                          <div className="cc-breath-header">
-                            <span className="cc-breath-title">{t("cc.breathTitle")}</span>
-                            <div className="cc-breath-presets">
-                              {(["calm", "box", "relax"] as BreathPresetKey[]).map((key) => (
-                                <button
-                                  key={key}
-                                  type="button"
-                                  className={`cc-breath-preset-btn ${breathPreset === key ? "active" : ""}`}
-                                  onClick={() => {
-                                    setBreathPreset(key);
-                                    setBreathElapsedMs(0);
-                                    lastBreathPhaseRef.current = null;
-                                  }}
-                                >
-                                  {t(`cc.breath.preset.${key}`)}
-                                </button>
-                              ))}
-                            </div>
-                            <div className="cc-breath-actions">
-                              <button
-                                type="button"
-                                className={`cc-breath-icon-btn ${breathPinned ? "active" : ""}`}
-                                title={breathPinned ? t("cc.breath.unpin") : t("cc.breath.pin")}
-                                onClick={() => setBreathPinned((v) => !v)}
-                              >
-                                {breathPinned ? t("cc.breath.unpin") : t("cc.breath.pin")}
-                              </button>
-                              <button
-                                type="button"
-                                className={`cc-breath-icon-btn ${breathSound ? "active" : ""}`}
-                                title={t("cc.breath.sound")}
-                                onClick={() => setBreathSound((v) => !v)}
-                              >
-                                {breathSound ? "♪" : "♪̸"}
-                              </button>
-                            </div>
-                          </div>
-
-                          <div className="cc-breath-body">
-                            <div className="cc-breath-ring-wrap">
-                              <div
-                                className={`cc-breath-aura is-${currentStep.key}`}
-                                style={{ transform: `scale(${(orbScale * 1.08).toFixed(3)})` }}
-                              />
-                              <svg className="cc-breath-ring-svg" viewBox="0 0 80 80" aria-hidden="true">
-                                <circle className="cc-breath-ring-track" cx="40" cy="40" r={ringR} />
-                                <circle
-                                  className={`cc-breath-ring-prog is-${currentStep.key}`}
-                                  cx="40"
-                                  cy="40"
-                                  r={ringR}
-                                  strokeDasharray={ringC}
-                                  strokeDashoffset={dashOffset}
-                                />
-                              </svg>
-                              <div
-                                className={`cc-breath-orb is-${currentStep.key}`}
-                                style={{ transform: `scale(${orbScale.toFixed(3)})` }}
-                              >
-                                <span className="cc-breath-count">{left}</span>
-                              </div>
-                            </div>
-
-                            <div className="cc-breath-meta">
-                              <span className="cc-breath-phase">{t(`cc.breath.${currentStep.key}`)}</span>
-                              <div className="cc-breath-steps">
-                                {phases.map((st, idx) => (
-                                  <span
-                                    key={`${st.key}-${idx}`}
-                                    className={`cc-breath-step-pill ${idx === phaseIdx ? "active" : idx < phaseIdx ? "done" : ""}`}
-                                  >
-                                    {st.secs}s
-                                  </span>
-                                ))}
-                              </div>
-                              <span className="cc-breath-cycles">
-                                {t("cc.breathCycles", { count: cycles })} · {mm}:{ss}
-                              </span>
-                              <span className="cc-breath-tip">
-                                {cycles >= 2 ? t("cc.breath.great") : t("cc.breath.tip")}
-                              </span>
-                            </div>
-                          </div>
-
-                          <div className="cc-breath-footer">
-                            <button
-                              type="button"
-                              className="cc-breath-ctrl-btn"
-                              onClick={() => setBreathPaused((p) => !p)}
-                            >
-                              {breathPaused ? t("cc.breath.resume") : t("cc.breath.pause")}
-                            </button>
-                            <button
-                              type="button"
-                              className="cc-breath-ctrl-btn"
-                              onClick={() => {
-                                setBreathElapsedMs(0);
-                                setBreathPaused(false);
-                                lastBreathPhaseRef.current = null;
-                              }}
-                            >
-                              {t("cc.breath.reset")}
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })()}
                       />
                     )}
 
@@ -4644,6 +4865,8 @@ function App() {
                     )}
 
                     <div style={{ display: showConnections || aiVisible || wellbeingVisible ? 'none' : 'contents' }}>
+                    {ccPage === 0 ? (
+                    <div className="cc-page cc-page-main">
                     {/* Pills Grid */}
                     <div className="cc-pills-grid" style={ccResolved.tiles.length ? undefined : { display: 'none' }}>
                       {/* Wi-Fi Pill */}
@@ -4799,14 +5022,6 @@ function App() {
                       >
                         <SettingsIcon />
                       </button>
-                      <button
-                        className="cc-circular-btn"
-                        style={ccStyle("buttons", "restart")}
-                        {...tip(t("general.restart"))}
-                        onClick={(e) => { e.stopPropagation(); invoke("restart_kiro"); }}
-                      >
-                        <ReloadIcon />
-                      </button>
                     </div>
 
                     {/* Classic Sliders Area */}
@@ -4863,6 +5078,210 @@ function App() {
                       </div>
                     </div>
                     </div>
+                    ) : (
+                    <div className="cc-page cc-page-system">
+                      <div className="cc-widget-header">
+                        <div className="cc-widget-header-left">
+                          <span className="cc-widget-title">{powerHint ?? t("cc.widgets.title")}</span>
+                          {!powerHint && desktopWidgets.enabled.length > 0 && (
+                            <span className="cc-widget-badge">
+                              {t("cc.widgets.activeCount", { n: desktopWidgets.enabled.length })}
+                            </span>
+                          )}
+                        </div>
+                        {!powerHint && desktopWidgets.enabled.length > 0 && (
+                          <button
+                            type="button"
+                            className="cc-widget-clear-btn"
+                            onClick={(e) => { e.stopPropagation(); closeAllDesktopWidgets(); }}
+                          >
+                            {t("cc.widgets.closeAll")}
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="cc-widget-grid">
+                        {DESKTOP_WIDGETS.map((w) => {
+                          const active = desktopWidgets.enabled.includes(w.id);
+                          return (
+                            <button
+                              key={w.id}
+                              type="button"
+                              className={`cc-widget-tile${active ? " is-active" : ""}`}
+                              title={active ? `${t("cc.widgets.onScreen")} · ${t("cc.widgets.resetHint")}` : t(w.titleKey)}
+                              onClick={(e) => { e.stopPropagation(); toggleDesktopWidget(w.id); }}
+                              onContextMenu={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                if (active) resetDesktopWidgetPos(w.id);
+                              }}
+                            >
+                              {active && <span className="cc-widget-tile-dot" aria-hidden="true" />}
+                              {renderDesktopWidgetIcon(w.id)}
+                              <span className="cc-widget-tile-label">{t(w.titleKey)}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="cc-power-strip" onMouseLeave={() => setPowerHint(null)}>
+                        {powerConfirm ? (
+                          <div className="cc-power-confirm">
+                            <span className="cc-power-confirm-text">
+                              {powerConfirm === "sleep"
+                                ? t("cc.power.confirmSleep")
+                                : powerConfirm === "restart"
+                                  ? t("cc.power.confirmRestart")
+                                  : t("cc.power.confirmShutdown")}
+                            </span>
+                            <div className="cc-power-confirm-actions">
+                              <button
+                                type="button"
+                                className="cc-pwr-confirm-btn"
+                                onClick={(e) => { e.stopPropagation(); setPowerConfirm(null); }}
+                              >
+                                {t("cc.power.confirmCancel")}
+                              </button>
+                              <button
+                                type="button"
+                                className={`cc-pwr-confirm-btn is-yes${powerConfirm === "sleep" ? " is-sleep" : ""}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const action = powerConfirm;
+                                  setPowerConfirm(null);
+                                  invoke("system_power_action", { action }).catch(() => {});
+                                }}
+                              >
+                                {t("cc.power.confirmYes")}
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="cc-power-group">
+                              <button
+                                type="button"
+                                className="cc-pwr-btn"
+                                aria-label={t("cc.power.lock")}
+                                title={t("cc.power.lock")}
+                                onMouseEnter={() => setPowerHint(t("cc.power.lock"))}
+                                onClick={(e) => { e.stopPropagation(); invoke("system_power_action", { action: "lock" }).catch(() => {}); }}
+                              >
+                                <Lock size={13} strokeWidth={2} />
+                              </button>
+                              <button
+                                type="button"
+                                className="cc-pwr-btn"
+                                aria-label={t("cc.power.sleep")}
+                                title={t("cc.power.sleep")}
+                                onMouseEnter={() => setPowerHint(t("cc.power.sleep"))}
+                                onClick={(e) => { e.stopPropagation(); setPowerConfirm("sleep"); }}
+                              >
+                                <Moon size={13} strokeWidth={2} />
+                              </button>
+                              <button
+                                type="button"
+                                className="cc-pwr-btn"
+                                aria-label={t("cc.power.pcRestart")}
+                                title={t("cc.power.pcRestart")}
+                                onMouseEnter={() => setPowerHint(t("cc.power.pcRestart"))}
+                                onClick={(e) => { e.stopPropagation(); setPowerConfirm("restart"); }}
+                              >
+                                <RotateCw size={13} strokeWidth={2} />
+                              </button>
+                              <button
+                                type="button"
+                                className="cc-pwr-btn is-danger"
+                                aria-label={t("cc.power.pcShutdown")}
+                                title={t("cc.power.pcShutdown")}
+                                onMouseEnter={() => setPowerHint(t("cc.power.pcShutdown"))}
+                                onClick={(e) => { e.stopPropagation(); setPowerConfirm("shutdown"); }}
+                              >
+                                <Power size={13} strokeWidth={2} />
+                              </button>
+                            </div>
+
+                            <span className="cc-power-sep" aria-hidden="true" />
+
+                            <button
+                              type="button"
+                              className={`cc-pwr-btn${keepAwake ? " is-awake" : ""}`}
+                              aria-label={t("cc.caffeine.title")}
+                              title={t("cc.caffeine.tip")}
+                              onMouseEnter={() => setPowerHint(keepAwake ? t("cc.caffeine.onLong") : t("cc.caffeine.tip"))}
+                              onClick={(e) => { e.stopPropagation(); toggleKeepAwake(); }}
+                              onContextMenu={cycleKeepAwakeTimer}
+                            >
+                              <Coffee size={13} strokeWidth={2} />
+                              {keepAwake && <span className="cc-pwr-label">{keepAwakeBadgeLabel}</span>}
+                            </button>
+
+                            <span className="cc-power-sep" aria-hidden="true" />
+
+                            <div className="cc-power-group">
+                              <button
+                                type="button"
+                                className="cc-pwr-btn"
+                                aria-label={t("cc.power.kiroRestart")}
+                                title={t("cc.power.kiroRestart")}
+                                onMouseEnter={() => setPowerHint(t("cc.power.kiroRestart"))}
+                                onClick={(e) => { e.stopPropagation(); invoke("restart_kiro"); }}
+                              >
+                                <RefreshCw size={12.5} strokeWidth={2} />
+                                <span className="cc-pwr-label">Kiro</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="cc-pwr-btn is-danger"
+                                aria-label={t("cc.power.kiroQuit")}
+                                title={t("cc.power.kiroQuit")}
+                                onMouseEnter={() => setPowerHint(t("cc.power.kiroQuit"))}
+                                onClick={(e) => { e.stopPropagation(); invoke("quit_kiro"); }}
+                              >
+                                <LogOut size={13} strokeWidth={2} />
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    )}
+                    </div>
+                    {!showConnections && !aiVisible && !wellbeingVisible && (
+                      <>
+                        <button
+                          type="button"
+                          className="cc-pager-arrow is-left"
+                          aria-label={t("cc.prevPage")}
+                          title={t("cc.prevPage")}
+                          onClick={(e) => { e.stopPropagation(); goCcPage(-1); }}
+                        >
+                          <ChevronLeft size={14} strokeWidth={2.2} />
+                        </button>
+                        <button
+                          type="button"
+                          className="cc-pager-arrow is-right"
+                          aria-label={t("cc.nextPage")}
+                          title={t("cc.nextPage")}
+                          onClick={(e) => { e.stopPropagation(); goCcPage(1); }}
+                        >
+                          <ChevronRight size={14} strokeWidth={2.2} />
+                        </button>
+                        <div className="cc-pager-dots" role="tablist" aria-label={t("cc.pages")}>
+                          {Array.from({ length: CC_PAGE_COUNT }, (_, index) => (
+                            <button
+                              key={index}
+                              type="button"
+                              role="tab"
+                              aria-selected={ccPage === index}
+                              aria-label={t("cc.pageLabel", { n: index + 1 })}
+                              className={`cc-pager-dot${ccPage === index ? ' active' : ''}`}
+                              onClick={(e) => { e.stopPropagation(); setCcView('main'); setCcPage(index); }}
+                            />
+                          ))}
+                        </div>
+                      </>
+                    )}
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -5197,14 +5616,6 @@ function BellIcon() {
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
       <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9z" />
       <path d="M13.73 21a2 2 0 0 1-3.46 0" />
-    </svg>
-  );
-}
-
-function ReloadIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" />
     </svg>
   );
 }
