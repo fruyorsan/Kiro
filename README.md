@@ -122,8 +122,8 @@ and brightness sliders. Screen corners and a UI &amp; font scale round it out.
 they shatter into shards and slowly grow back. **Rain Ivy** grows stems,
 dew and wet leaves. **Autumn** hangs leaves and berries. **Blossom** adds petals
 and closed buds. Free alongside them: **Aurora**, **Gilded**, **Black
-Eclipse** and **Solar Halo**; the store adds **Venom**, **Blood**, **Black
-Tentacles**, **Great Wave**, **Marble Ivy**, **RDR Frontier**, **Minecraft
+**Eclipse** and **Solar Halo**; the store adds **Toxic Vine**, **Blood**, **Black
+Tentacles**, **Great Wave**, **Marble Ivy**, **Wild Frontier**, **Pixel
 Lantern**, **Christmas**, **Wizarding**, **Mosaic**, **Onyx**, **Blush**, **Lotus**, **Autumn Deluxe (Maple)** and **Blossom Deluxe (Sakura)**. Each theme brings its own pet. **Automatic** follows the
 calendar month, or pin one effect, or turn the layer off. The effect is about
 twenty composited spans per window — no canvas, no timers, no per-frame React
@@ -142,13 +142,13 @@ Autumn, Blossom, Gilded, Black Eclipse, Solar Halo). The store adds fifteen more
 delivered as signed external `.kiropack` bundles — sold individually or as one
 lifetime bundle:
 
-- **Venom** — toxic green, spider pet
+- **Toxic Vine** — toxic green, spider pet
 - **Blood** — deep crimson, raven pet
 - **Black Tentacles** — dark violet, octopus pet
 - **Great Wave** — Hokusai ocean crest, crab pet
 - **Marble Ivy** — warm veined marble &amp; gold leaves, cat pet
-- **RDR Frontier** — Wild West sunset ridge, rolling tumbleweeds, Mustang horse pet
-- **Minecraft Lantern** — pixel vines &amp; warm glowing lanterns, bee pet
+- **Wild Frontier** — Wild West sunset ridge, rolling tumbleweeds, Mustang horse pet
+- **Pixel Lantern** — pixel vines &amp; warm glowing lanterns, bee pet
 - **Christmas** — pine garland, holly berries, fairy lights &amp; gingerbread/reindeer charms
 - **Wizarding** — midnight indigo, brass stars, glowing parchment &amp; owl/cat charms
 - **Mosaic** — bright white card feed, rounded photo tiles, heart reactions &amp; chat bubbles, photo-card buddy pet
@@ -239,8 +239,8 @@ Read the full design in [docs/fps-boost.md](docs/fps-boost.md).
 <div align="center">
 
 <img src="docs/screenshots/eyes-snow.webp" height="104" alt="Mascot eyes inside the idle notch with the Snow &amp; Ice theme" />
-<img src="docs/screenshots/eyes-minecraft.webp" height="104" alt="Winking mascot eyes with blush inside the notch with Minecraft Lantern theme" />
-<img src="docs/screenshots/eyes-venom.webp" height="104" alt="Mascot eyes inside the idle notch with the Venom theme" />
+<img src="docs/screenshots/eyes-minecraft.webp" height="104" alt="Winking mascot eyes with blush inside the notch with Pixel Lantern theme" />
+<img src="docs/screenshots/eyes-venom.webp" height="104" alt="Mascot eyes inside the idle notch with the Toxic Vine theme" />
 <img src="docs/screenshots/greeting-autumn.webp" height="104" alt="Startup greeting inside the notch with the Autumn Deluxe (Maple) garland" />
 <br />
 <sub><b>Notch mascot eyes &amp; Startup greeting</b> — animated eyes peek inside the idle notch across themes (with a colour picker in Settings › Appearance), plus a time-of-day greeting on launch.</sub>
@@ -329,16 +329,16 @@ Read the full design in [docs/fps-boost.md](docs/fps-boost.md).
 <br />
 <br />
 
-<img src="docs/screenshots/season-minecraft.webp" alt="The Kiro dock with the Minecraft lantern seasonal effect over a running game" />
+<img src="docs/screenshots/season-minecraft.webp" alt="The Kiro dock with the Pixel Lantern seasonal effect over a running game" />
 <br />
-<sub><b>Minecraft Lantern</b> — pixel lanterns on the dock rim, each with a warm glow.</sub>
+<sub><b>Pixel Lantern</b> — pixel lanterns on the dock rim, each with a warm glow.</sub>
 
 <br />
 <br />
 
-<img src="docs/screenshots/season-rdr.webp" alt="The Kiro dock with the RDR Frontier seasonal effect" />
+<img src="docs/screenshots/season-rdr.webp" alt="The Kiro dock with the Wild Frontier seasonal effect" />
 <br />
-<sub><b>RDR Frontier</b> — tumbleweeds and desert dust rolling along the dock edge.</sub>
+<sub><b>Wild Frontier</b> — tumbleweeds and desert dust rolling along the dock edge.</sub>
 
 <br />
 <br />
@@ -520,27 +520,20 @@ bun run tauri dev
 
 `bun run tauri build` makes a release build. Before a pull request, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## What's new in 1.20.31
+## What's new in 1.20.33
 
-- **Desktop widgets.** Compact Clock, Weather, System, Media, Note, Water,
-  Calendar, Pomodoro and Prayer Times cards that sit on your desktop above the
-  wallpaper, with drag, lock, pin-on-top and theme matching.
-- **Notch mascot eyes.** Animated squircle eyes peek inside the idle notch, now
-  with Pearl White default, a live preview pill and a colour picker right in
-  **Settings › Appearance**.
-- **Autumn Deluxe (Maple) &amp; Blossom Deluxe (Sakura).** New seasonal garlands
-  and companions alongside the existing theme library, plus a startup greeting
-  animation and a live UI font switcher.
-- **Water tracker, Focus &amp; offline prayer times.** Daily water intake with
-  in-notch reminders, guided breathing and local Diyanet prayer time
-  calculations without any network or API key.
-- **External `.kiropack` theme &amp; pet delivery.** Premium themes and pets sync
-  as signed `.kiropack` packs once a Polar licence key is activated in
-  **Settings → Store**, while Kiro's core and all eight built-in seasonal
-  themes remain free and open source.
-- **Natural cursor-following pets &amp; AI ask.** Triple-click a pet on the dock
-  or notch to invite it beside your cursor, right-click to select a screen
-  region and ask any of the seven AI providers.
+- **Top-notch Screen Corners fix.** Enabling Screen Corners with the top notch
+  now expands the notch window to full monitor width so the rounded corner masks
+  sit cleanly at the monitor corners instead of floating next to the notch.
+- **Reliable `.kiropack` downloads.** Cross-window sync locking, device
+  condition forwarding, automatic retries on transient errors, and missing-pet
+  recovery make premium themes and pets sync reliably across every window.
+- **Local fonts &amp; Lucide icons.** Inter, Plus Jakarta Sans and Playfair
+  Display are now bundled locally (zero external font CDN requests) and the
+  media controls use Lucide icons.
+- **Desktop widgets &amp; mascot eyes.** Compact Clock, Weather, System, Media,
+  Note, Water, Calendar, Pomodoro and Prayer Times cards plus customizable
+  animated notch mascot eyes and startup greeting.
 
 ## Roadmap
 

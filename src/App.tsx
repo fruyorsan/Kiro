@@ -1617,6 +1617,15 @@ function App() {
   const [settingsCompactGlowEnabled, setSettingsCompactGlowEnabled] = useState(() => localStorage.getItem("kiro-media-compact-glow-enabled") !== "false");
   const [settingsArtworkTheme, setSettingsArtworkTheme] = useState(() => localStorage.getItem("kiro-media-artwork-theme") === "true");
   const [settingsCornersEnabled, setSettingsCornersEnabled] = useState(() => localStorage.getItem("kiro-corners-enabled") === "true");
+  const [windowFullWidth, setWindowFullWidth] = useState(
+    () => typeof window !== "undefined" && window.innerWidth >= window.screen.width - 16
+  );
+  useEffect(() => {
+    const check = () => setWindowFullWidth(window.innerWidth >= window.screen.width - 16);
+    check();
+    window.addEventListener("resize", check);
+    return () => window.removeEventListener("resize", check);
+  }, []);
   const [mediaLayout, setMediaLayout] = useState<'classic' | 'compact'>(() => (localStorage.getItem("kiro-media-layout") as 'classic' | 'compact') || 'classic');
   const [compactVolumeExpanded, setCompactVolumeExpanded] = useState(false);
   const [mediaSkin, setMediaSkin] = useState<MediaSkin>(
@@ -3711,7 +3720,7 @@ function App() {
     <div className={`screen${notchBottomRight ? ' notch-bottom-right' : ''}`} style={{ overflow: 'hidden' }}>
       {/* Screen Corners (Top) */}
       <AnimatePresence>
-        {isVisible && settingsCornersEnabled && !notchBottomRight && (
+        {isVisible && settingsCornersEnabled && !notchBottomRight && windowFullWidth && (
           <>
             <motion.div
               className="screen-corner top-left"

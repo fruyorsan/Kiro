@@ -142,7 +142,7 @@ export function AppearanceTab({
     setSeasonTheme(value);
     invoke("save_setting", { key: SEASON_SETTING, value }).catch(() => {});
     if (isPremiumTheme(value) && entitlementHasTheme(entitlements, value) && !hasLoadedPack(value)) {
-      void ensurePacksSynced({ ids: [value] });
+      void ensurePacksSynced({ ids: [value], immediate: true });
     }
   };
   const selectedLocked =
@@ -154,10 +154,17 @@ export function AppearanceTab({
     isPremiumTheme(seasonTheme) &&
     !selectedLocked &&
     !hasLoadedPack(seasonTheme);
+  const petsPackMissing =
+    arePacksLoaded() &&
+    entitlements.pets &&
+    !hasLoadedPack("pets");
   const [packRetrying, setPackRetrying] = useState(false);
   useEffect(() => {
-    if (packMissing) void ensurePacksSynced({ ids: [seasonTheme] });
-  }, [packMissing, seasonTheme]);
+    const missing: string[] = [];
+    if (packMissing) missing.push(seasonTheme);
+    if (petsPackMissing) missing.push("pets");
+    if (missing.length > 0) void ensurePacksSynced({ ids: missing });
+  }, [packMissing, petsPackMissing, seasonTheme]);
   const handleRetryPack = async () => {
     setPackRetrying(true);
     try {
@@ -573,7 +580,7 @@ export function AppearanceTab({
                 );
               })}
             </div>
-            {packMissing && (
+            {(packMissing || petsPackMissing) && (
               <div className="season-locked-note" title={getPackSyncError() ?? undefined}>
                 <Sparkles size={13} strokeWidth={2} />
                 <span>{t("appearance.season.packMissing")}</span>

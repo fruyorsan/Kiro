@@ -562,6 +562,11 @@ pub async fn init_notch_window(app: &AppHandle, main_win: tauri::WebviewWindow, 
                 m_pos.y + m_size.height as i32 - target_height as i32,
             ));
             let _ = main_win.set_size(tauri::PhysicalSize::new(target_width, target_height));
+        } else if crate::services::notch_corners_enabled(app) {
+            // Rounded screen corners live at left:0 / right:0 of the notch window,
+            // so the window must span the full monitor width while corners are on.
+            let _ = main_win.set_position(tauri::PhysicalPosition::new(m_pos.x, m_pos.y));
+            let _ = main_win.set_size(tauri::PhysicalSize::new(m_size.width, target_height));
         } else {
             let target_width = ((760.0 * kiro_scale * scale).round() as u32).min(m_size.width);
             let target_x = m_pos.x + (m_size.width as i32 - target_width as i32) / 2;
@@ -5130,6 +5135,15 @@ pub fn save_setting_sync(app: AppHandle, key: String, value: serde_json::Value) 
         re_register_appbars(&app, &settings);
     }
 
+    if key == "kiro-corners-enabled" {
+        let app_clone = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let notch_mode = crate::utils::get_setting_str(&app_clone, "kiro-notch-mode")
+                .unwrap_or_else(|| "fixed".to_string());
+            change_notch_mode(app_clone, notch_mode).await;
+        });
+    }
+
     if key == "kiro-agent-api" {
         let on = matches!(settings[&key].as_str(), Some("true")) || settings[&key].as_bool() == Some(true);
         std::thread::spawn(move || crate::agent_api::set_hooks(on));
@@ -7046,7 +7060,7 @@ fn device_label() -> String {
 /// Stable, non-reversible hash of this machine and user. Polar stores it as an
 /// activation condition and checks it on every later validation, so a licence
 /// record copied to another machine (or to another user profile) is rejected.
-fn device_conditions() -> serde_json::Value {
+pub(crate) fn device_conditions() -> serde_json::Value {
     let user = std::env::var("USERNAME")
         .or_else(|_| std::env::var("USER"))
         .unwrap_or_default();

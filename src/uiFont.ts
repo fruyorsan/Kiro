@@ -1,39 +1,28 @@
 import { listen } from "@tauri-apps/api/event";
+import "@fontsource/plus-jakarta-sans/400.css";
+import "@fontsource/plus-jakarta-sans/400-italic.css";
+import "@fontsource/plus-jakarta-sans/500.css";
+import "@fontsource/plus-jakarta-sans/600.css";
+import "@fontsource/plus-jakarta-sans/700.css";
+import "@fontsource/playfair-display/500-italic.css";
+import "@fontsource/playfair-display/600-italic.css";
 
 /**
  * Interface font.
  *
- * "modern" (default) tries Anthropic Sans if installed, then loads Plus Jakarta
- * Sans (full Turkish/latin-ext support, clean humanist feel) from Google Fonts.
+ * "modern" (default) tries Anthropic Sans if installed, then uses bundled
+ * Plus Jakarta Sans (full Turkish/latin-ext support, clean humanist feel).
  * "classic" removes every override so the original Inter-based look returns.
+ * All webfont files are bundled locally — no external font CDN is contacted.
  */
 export type UiFont = "modern" | "classic";
 
 export const UI_FONT_KEY = "kiro-ui-font";
 
-const GOOGLE_FONT_HREF =
-  "https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Playfair+Display:ital,wght@1,500;1,600&display=swap";
-
 const MODERN_STACK =
   '"Anthropic Sans", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", sans-serif';
 
 let styleEl: HTMLStyleElement | null = null;
-let linkEl: HTMLLinkElement | null = null;
-
-function ensureGoogleFont() {
-  if (linkEl || document.getElementById("kiro-google-fonts")) return;
-  linkEl = document.createElement("link");
-  linkEl.id = "kiro-google-fonts";
-  // Swap-in after load: a render-blocking cross-origin stylesheet here held
-  // back the first paint of every window (and looked like a startup freeze on
-  // a cold cache). The system stack in MODERN_STACK paints immediately, the
-  // webfont takes over as soon as it arrives, and no layout shifts.
-  linkEl.rel = "stylesheet";
-  linkEl.media = "print";
-  linkEl.href = GOOGLE_FONT_HREF;
-  linkEl.addEventListener("load", () => { linkEl!.media = "all"; });
-  document.head.appendChild(linkEl);
-}
 
 export function readUiFont(): UiFont {
   try {
@@ -44,7 +33,6 @@ export function readUiFont(): UiFont {
 }
 
 export function applyUiFont(font: UiFont = readUiFont()) {
-  ensureGoogleFont();
   if (!styleEl) {
     styleEl = document.createElement("style");
     styleEl.id = "kiro-ui-font";

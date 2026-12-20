@@ -13,7 +13,12 @@ pub const PACK_FORMAT_V1: &str = "kiropack-v1";
 
 static PACK_CACHE: OnceLock<RwLock<Option<HashMap<String, String>>>> = OnceLock::new();
 static PACK_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static PACK_SYNC_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+fn pack_sync_lock() -> &'static tokio::sync::Mutex<()> {
+    PACK_SYNC_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
 
 fn pack_cache() -> &'static RwLock<Option<HashMap<String, String>>> {
     PACK_CACHE.get_or_init(|| RwLock::new(None))
@@ -259,6 +264,7 @@ pub async fn pack_sync_from_server(
     activation_id: String,
     pack_ids: Vec<String>,
 ) -> Result<Vec<String>, String> {
+    let _sync_guard = pack_sync_lock().lock().await;
     let base_url = normalize_server_url(&server_url)?;
     let trimmed_key = key.trim().to_string();
     let trimmed_act = activation_id.trim().to_string();
@@ -271,10 +277,24 @@ pub async fn pack_sync_from_server(
         .await
         .map_err(|e| format!("pack_dir_task: {e}"))??;
     let client = http_client()?;
+    let payload = serde_json::json!({
+        "key": trimmed_key,
+        "activation_id": trimmed_act,
+        "conditions": crate::commands::device_conditions(),
+    });
 
     let mut seen = HashSet::new();
     let mut synced: Vec<(String, String)> = Vec::new();
+    let mut failed: Vec<String> = Vec::new();
     let mut last_err: Option<String> = None;
+
+    let app_for_cache = app.clone();
+    let already_installed: HashSet<String> =
+        tauri::async_runtime::spawn_blocking(move || {
+            ensure_cache_populated(&app_for_cache).into_keys().collect()
+        })
+        .await
+        .unwrap_or_default();
 
     for raw_id in pack_ids {
         let Ok(clean_id) = validate_pack_id(&raw_id) else {
@@ -283,32 +303,52 @@ pub async fn pack_sync_from_server(
         if !seen.insert(clean_id.to_string()) {
             continue;
         }
-        let url = format!("{base_url}/v1/pack/{clean_id}");
-        let res = client
-            .post(&url)
-            .json(&serde_json::json!({
-                "key": trimmed_key,
-                "activation_id": trimmed_act,
-            }))
-            .send()
-            .await;
-
-        let mut resp = match res {
-            Ok(r) => r,
-            Err(e) => {
-                last_err = Some(format!("pack_network_error: {e}"));
-                continue;
-            }
-        };
-
-        if !resp.status().is_success() {
-            last_err = Some(format!("pack_http_{}", resp.status().as_u16()));
+        if already_installed.contains(clean_id) {
             continue;
         }
+        let url = format!("{base_url}/v1/pack/{clean_id}");
+
+        let mut resp_opt: Option<reqwest::Response> = None;
+        let mut pack_err: Option<String> = None;
+        for attempt in 0..2 {
+            if attempt > 0 {
+                tokio::time::sleep(Duration::from_millis(700)).await;
+            }
+            match client.post(&url).json(&payload).send().await {
+                Ok(r) if r.status().is_success() => {
+                    resp_opt = Some(r);
+                    pack_err = None;
+                    break;
+                }
+                Ok(r) => {
+                    let code = r.status().as_u16();
+                    let err_msg = format!("pack_http_{code}");
+                    pack_err = Some(err_msg);
+                    if code == 429 || code >= 500 {
+                        continue;
+                    }
+                    break;
+                }
+                Err(e) => {
+                    pack_err = Some(format!("pack_network_error: {e}"));
+                }
+            }
+        }
+
+        let Some(mut resp) = resp_opt else {
+            let reason = pack_err.unwrap_or_else(|| "pack_unknown_error".to_string());
+            crate::diagnostics::log(&format!("pack_sync: {clean_id} failed ({reason})"));
+            failed.push(clean_id.to_string());
+            last_err = Some(reason);
+            continue;
+        };
 
         if let Some(len) = resp.content_length() {
             if len as usize > MAX_PACK_BYTES {
-                last_err = Some("pack_too_large".to_string());
+                let reason = "pack_too_large".to_string();
+                crate::diagnostics::log(&format!("pack_sync: {clean_id} failed ({reason})"));
+                failed.push(clean_id.to_string());
+                last_err = Some(reason);
                 continue;
             }
         }
@@ -318,26 +358,34 @@ pub async fn pack_sync_from_server(
         while let Some(chunk) = match resp.chunk().await {
             Ok(c) => c,
             Err(e) => {
-                last_err = Some(format!("pack_body_error: {e}"));
+                let reason = format!("pack_body_error: {e}");
+                crate::diagnostics::log(&format!("pack_sync: {clean_id} failed ({reason})"));
+                last_err = Some(reason);
                 too_large = true;
                 None
             }
         } {
             if buf.len() + chunk.len() > MAX_PACK_BYTES {
-                last_err = Some("pack_too_large".to_string());
+                let reason = "pack_too_large".to_string();
+                crate::diagnostics::log(&format!("pack_sync: {clean_id} failed ({reason})"));
+                last_err = Some(reason);
                 too_large = true;
                 break;
             }
             buf.extend_from_slice(&chunk);
         }
         if too_large {
+            failed.push(clean_id.to_string());
             continue;
         }
 
         let text = match String::from_utf8(buf) {
             Ok(t) => t,
             Err(e) => {
-                last_err = Some(format!("pack_utf8_error: {e}"));
+                let reason = format!("pack_utf8_error: {e}");
+                crate::diagnostics::log(&format!("pack_sync: {clean_id} failed ({reason})"));
+                failed.push(clean_id.to_string());
+                last_err = Some(reason);
                 continue;
             }
         };
@@ -345,6 +393,8 @@ pub async fn pack_sync_from_server(
         let validated = match validate_pack_json(&text, clean_id) {
             Ok(v) => v,
             Err(e) => {
+                crate::diagnostics::log(&format!("pack_sync: {clean_id} failed ({e})"));
+                failed.push(clean_id.to_string());
                 last_err = Some(e);
                 continue;
             }
@@ -359,8 +409,17 @@ pub async fn pack_sync_from_server(
         .await
         {
             Ok(Ok(())) => synced.push((clean_id.to_string(), validated)),
-            Ok(Err(e)) => last_err = Some(e),
-            Err(e) => last_err = Some(format!("pack_write_task: {e}")),
+            Ok(Err(e)) => {
+                crate::diagnostics::log(&format!("pack_sync: {clean_id} failed ({e})"));
+                failed.push(clean_id.to_string());
+                last_err = Some(e);
+            }
+            Err(e) => {
+                let reason = format!("pack_write_task: {e}");
+                crate::diagnostics::log(&format!("pack_sync: {clean_id} failed ({reason})"));
+                failed.push(clean_id.to_string());
+                last_err = Some(reason);
+            }
         }
     }
 
@@ -373,11 +432,14 @@ pub async fn pack_sync_from_server(
         }
         let installed = pack_list_installed(app.clone());
         let _ = app.emit("packs-updated", &installed);
-        return Ok(installed);
     }
 
-    if let Some(err) = last_err {
-        Err(err)
+    if !failed.is_empty() {
+        Err(format!(
+            "packs_failed:{}:{}",
+            failed.join(","),
+            last_err.unwrap_or_default()
+        ))
     } else {
         Ok(pack_list_installed(app))
     }

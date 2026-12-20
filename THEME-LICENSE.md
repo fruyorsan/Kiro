@@ -12,9 +12,9 @@ why the app can stay GPL while packs are sold.
 ## What this licence does not cover
 
 Everything that ships **inside** the GPLv3 build stays under the GPLv3. That
-includes the themes and pets built into Kiro up to and including 1.10.10 — Venom,
-Blood, Black Tentacles and the pet set. This licence does not reach back and take
-anything away from them, and it never will.
+includes the themes and pets built into Kiro up to and including 1.10.10 — Toxic
+Vine (formerly Venom), Blood, Black Tentacles and the pet set. This licence does
+not reach back and take anything away from them, and it never will.
 
 It applies to packs released from here on, which are delivered as separate files
 rather than compiled into the app.
@@ -51,15 +51,21 @@ it round.**
 Packs are sold through [Polar](https://polar.sh), which acts as the merchant of
 record. The key is emailed when the payment clears and is pasted in
 **Settings → Store**. Activation contacts Polar once and stores the verified record
-in the system keychain; it sends a licence key, a hashed device identifier and the
-app version, nothing else. Details in [PRIVACY.md](PRIVACY.md).
+in the system keychain (with a local fallback file if the keychain is unavailable);
+it sends your licence key, Polar's public organisation id, a hashed device label
+(`Desktop-<hash> · <os>`), and a non-reversible hashed device identifier — no
+plaintext hostname, username, email or name. Downloading entitled `.kiropack` files
+sends your licence key and Polar activation id to the Kiro pack server
+(`kiro-packs-worker.furknn-jpg.workers.dev`) solely for validation against Polar.
+Details in [PRIVACY.md](PRIVACY.md).
 
 ## Refunds
 
-Write within 14 days and you get one back, no questions, as long as the pack was
-not activated on more than one machine. Beyond that, if a pack stops working in a
-Kiro update and is not fixed, ask — that is a refund too. The full terms are in
-[TERMS.md](TERMS.md).
+In addition to statutory consumer rights, we offer a voluntary 14-day goodwill
+refund guarantee: write within 14 days of purchase and you get a full refund as
+long as the pack was not activated on more than one machine. Beyond that, if a
+pack stops working in a Kiro update and is not fixed, ask — that is a refund too.
+The full terms are in [TERMS.md](TERMS.md).
 
 ## The Kiro name
 

@@ -138,7 +138,7 @@ jobs:
           # project uses them for code signing, so this footer stays on every
           # release. It says the setup is not live yet on purpose: until the first
           # signed build ships, a plain "code-signed" claim would be false.
-          SIGNING=$(printf "\n\n---\n\n<sub>Kiro uses the [SignPath Foundation](https://signpath.org/) for free code signing of its Windows installers. Signing is being set up; until the first signed build ships, Windows shows an unknown-publisher warning.</sub>")
+          SIGNING=$(printf "\n\n---\n\n<sub>Windows installers are currently unsigned, so SmartScreen shows an unknown-publisher warning on first run. Every release is built from this repository by GitHub Actions.</sub>")
 
           HEAD_BODY=$(git log -1 --pretty=format:"%b" --no-merges)
           if [ "$COMMIT_COUNT" -eq 1 ] || printf "%s" "$HEAD_BODY" | grep -qE "^(### |What's New:?$|Improvements:?$|Changed:?$|Bug Fixes:?$)"; then

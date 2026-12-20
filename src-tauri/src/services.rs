@@ -2664,6 +2664,10 @@ pub fn notch_bottom_right(app: &AppHandle) -> bool {
     crate::utils::get_setting_str(app, "kiro-notch-position").as_deref() == Some("bottom-right")
 }
 
+pub fn notch_corners_enabled(app: &AppHandle) -> bool {
+    crate::utils::get_setting_str(app, "kiro-corners-enabled").as_deref() == Some("true")
+}
+
 /// Keeps the mouse-hook flag in step with the stored position, so the notch is
 /// clickable in its new corner right after it moves instead of after the next
 /// cache refresh.
@@ -4613,6 +4617,8 @@ pub fn register_appbar(window: tauri::WebviewWindow) {
                     m_pos.y + m_size.height as i32 - h,
                     w,
                 )
+            } else if notch_corners_enabled(window.app_handle()) {
+                (m_pos.x, m_pos.y, m_size.width as i32)
             } else {
                 let w = ((760.0 * kiro_scale) * scale).round() as i32;
                 let w = w.min(m_size.width as i32);

@@ -1,10 +1,12 @@
 # Terms of sale
 
-These terms cover the paid add-ons sold for Kiro: the premium themes (Venom,
-Blood, Octopus), the **Kiro Pets** pack and the **Kiro Themes Lifetime** bundle.
-The app itself is free software under the GPLv3 — see [LICENSE](LICENSE).
+These terms cover the paid add-ons sold for Kiro: the 15 individual premium
+themes (Toxic Vine, Blood, Black Tentacles, Great Wave, Marble Ivy, Wild Frontier,
+Pixel Lantern, Christmas, Wizarding, Mosaic, Onyx, Blush, Lotus, Autumn Deluxe
+and Blossom Deluxe), the **Kiro Pets** pack and the **Kiro Themes Lifetime**
+bundle. The app itself is free software under the GPLv3 — see [LICENSE](LICENSE).
 
-Last updated: 2 December 2026.
+Last updated: 20 December 2026.
 
 ## Who you are buying from
 
@@ -24,9 +26,9 @@ bought in every Kiro window on that device:
 
 | Product | What the key turns on |
 | --- | --- |
-| Venom / Blood / Octopus | That one premium theme, with its pet |
+| Individual theme (Toxic Vine, Blood, Black Tentacles, Great Wave, Marble Ivy, Wild Frontier, Pixel Lantern, Christmas, Wizarding, Mosaic, Onyx, Blush, Lotus, Autumn Deluxe or Blossom Deluxe) | That one premium theme, with its theme-bundled pet |
 | Kiro Pets | Every pet, on both the dock and the notch, including pets added later |
-| Kiro Themes Lifetime | Every premium theme **and** every pet, including later releases, plus the Kiro Boost+ toggle |
+| Kiro Themes Lifetime | Every premium theme **and** every pet, including later releases, plus **Kiro Boost+** and **Audio-Reactive Aura & Pet** |
 
 A key is a one-time purchase. There is no subscription, nothing renews, and no
 account is created.
@@ -63,10 +65,16 @@ once the key has been issued, the statutory 14-day right of withdrawal for
 distance contracts no longer applies (Turkish Distance Contracts Regulation,
 art. 15/1-ğ; EU Consumer Rights Directive, art. 16(m)).
 
-This does not affect your mandatory consumer rights. If a key does not work, is
-not delivered, or the product is not what was described, contact the address
-above and you will get a working key or a full refund. Refund requests are also
-handled through Polar, which is the merchant of record.
+In addition to your mandatory consumer rights, we offer a **voluntary 14-day
+goodwill refund guarantee**: email the address above within 14 days of purchase
+and you will receive a full refund as long as the key/pack has not been activated
+on more than one machine.
+
+This does not affect your mandatory consumer rights. If a key or pack does not
+work, is not delivered, stops working after a Kiro update without a fix, or the
+product is not what was described, contact the address above and you will get a
+working key or a full refund. Refund requests are handled through email or
+directly via Polar, which is the merchant of record.
 
 ## Support and updates
 

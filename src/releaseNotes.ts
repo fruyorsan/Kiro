@@ -12,6 +12,20 @@
  * old behaviour (the published release body), so this file is never required.
  */
 export const RELEASE_NOTES: Record<string, Record<string, string[]>> = {
+  "1.20.33": {
+    en: [
+      "Fixed top Screen Corners floating next to the notch: enabling Screen Corners now expands the top notch window to full monitor width cleanly.",
+      "Fixed premium theme and pet pack downloads: added cross-window sync locking, device condition validation, automatic retry and missing-pet recovery.",
+      "Self-hosted UI fonts locally (Inter, Plus Jakarta Sans, Playfair Display) and replaced media icons with Lucide for zero external font requests.",
+      "Updated theme names, privacy disclosures, terms of sale and website copy for clarity and compliance.",
+    ],
+    tr: [
+      "Üst çentikte Ekran Köşeleri açılınca kenarlarda beliren siyah köşe kayması düzeltildi; pencere artık tam ekran genişliğine oturuyor.",
+      "Premium tema ve pet paketlerinin indirilmesi güçlendirildi: eşzamanlı indirme kilidi, otomatik yeniden deneme ve eksik pet kurtarma eklendi.",
+      "Arayüz yazı tipleri tamamen yerel paketlendi ve medya ikonları yenilendi; artık dış font sunucularına istek atılmıyor.",
+      "Tema adları, gizlilik politikası, satış koşulları ve web sitesi güncel kodla birebir uyumlu hale getirildi.",
+    ],
+  },
   "1.20.32": {
     en: [
       "Desktop widgets & fresh look: pin Clock, Weather, System, Media, Note, Water, Calendar, Focus and Prayer cards, plus animated mascot eyes and launch greeting.",
