@@ -118,7 +118,7 @@ fn write_state(app: &AppHandle, state: &PersistedUpdateState) {
             let _ = std::fs::create_dir_all(parent);
         }
         if let Ok(content) = serde_json::to_string(state) {
-            let _ = std::fs::write(path, content);
+            let _ = crate::utils::write_text_atomic(&path, &content);
         }
     }
 }

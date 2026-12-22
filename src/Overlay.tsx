@@ -892,7 +892,9 @@ function OverlayApp() {
       hidePerfWindowRef.current = setTimeout(() => {
         // The volume/brightness card may have taken the window over meanwhile.
         if (modeRef.current !== 'idle') return;
-        getCurrentWebviewWindow().hide().catch(() => {});
+        // Park through Rust: hides, shrinks to 1x1 and suspends the WebView2 so
+        // the full-monitor compositor layers are released while it is unused.
+        void invoke('hide_overlay').catch(() => {});
       }, 600);
     };
 
@@ -1115,10 +1117,12 @@ function OverlayApp() {
             // A game boost banner is drawn in this same window: hiding it here
             // would swallow the notice the player is supposed to see.
             if (cancelled || perfNoticeRef.current) return;
-            await appWindow.hide();
+            // Park (hide + shrink to 1x1 + suspend) instead of keeping a
+            // hidden full-screen WebView2 alive between volume/brightness HUDs.
+            await invoke('hide_overlay');
           }, 400);
         } else {
-          // Position the window first, then show
+          // Resume/resize a parked window first, then position it and show
           await invoke('sync_overlay_position');
           if (cancelled) return;
           await appWindow.show();

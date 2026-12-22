@@ -4082,6 +4082,9 @@ pub fn set_splash_fullscreen(app: AppHandle, fullscreen: bool) {
 
 #[tauri::command]
 pub fn sync_overlay_position(app: AppHandle) {
+    // Every show path calls this first. Resume a parked (1x1 + suspended)
+    // overlay and restore its monitor size before the page shows it.
+    crate::services::wake_overlay(&app);
     crate::services::sync_overlays(&app);
 }
 

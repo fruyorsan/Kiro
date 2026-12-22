@@ -143,6 +143,9 @@ pub fn place_notch_window(app: &AppHandle, notch: &tauri::WebviewWindow) {
 /// follow the primary monitor when the layout changes.
 pub(crate) fn park_overlay(_win: &tauri::WebviewWindow) {}
 
+/// Mirror the Windows wake path; Unix windows are never shrunk or suspended.
+pub(crate) fn wake_overlay(_app: &AppHandle) {}
+
 pub fn sync_overlays(app: &AppHandle) {
     if OVERLAY_IN_SPLASH.load(Ordering::Relaxed) {
         return;

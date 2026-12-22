@@ -401,6 +401,11 @@ function NoteWidget() {
       unlisten.then((f) => f());
       window.clearTimeout(saveTimer.current);
       window.clearTimeout(flashTimer.current);
+      // A close/disable inside the 400 ms debounce window must not drop the
+      // last edit from settings.json; flush it now instead of cancelling.
+      if (pendingLocalRef.current) {
+        invoke("save_setting", { key: STICKY_NOTE_KEY, value: latestTextRef.current }).catch(() => {});
+      }
     };
   }, []);
 

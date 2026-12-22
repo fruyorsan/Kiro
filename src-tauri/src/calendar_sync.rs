@@ -109,7 +109,7 @@ fn write_store(app: &AppHandle, store: &Store) {
         let _ = std::fs::create_dir_all(parent);
     }
     if let Ok(json) = serde_json::to_string(store) {
-        let _ = std::fs::write(path, json);
+        let _ = crate::utils::write_text_atomic(&path, &json);
     }
 }
 
@@ -217,6 +217,15 @@ async fn sync(app: &AppHandle, background: bool) -> Result<CalendarState, String
     if SYNCING.swap(true, Ordering::SeqCst) {
         return Err("A sync is already running.".to_string());
     }
+    // Reset the flag even if this future is cancelled or unwinds mid-sync;
+    // otherwise every later sync would fail with "already running" forever.
+    struct SyncGuard;
+    impl Drop for SyncGuard {
+        fn drop(&mut self) {
+            SYNCING.store(false, Ordering::SeqCst);
+        }
+    }
+    let sync_guard = SyncGuard;
     LAST_ATTEMPT_MS.store(now_ms(), Ordering::Relaxed);
 
     type FetchOutcome = Result<(Vec<CalInfo>, Vec<CalEvent>), String>;
@@ -267,7 +276,7 @@ async fn sync(app: &AppHandle, background: bool) -> Result<CalendarState, String
         store
     };
 
-    SYNCING.store(false, Ordering::SeqCst);
+    drop(sync_guard);
     let state = state_from(app, &store);
     let _ = app.emit("caldav-updated", &state);
     Ok(state)

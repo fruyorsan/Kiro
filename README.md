@@ -127,9 +127,9 @@ Tentacles**, **Great Wave**, **Marble Ivy**, **Wild Frontier**, **Pixel
 Lantern**, **Christmas**, **Wizarding**, **Mosaic**, **Onyx**, **Blush**, **Lotus**, **Autumn Deluxe (Maple)** and **Blossom Deluxe (Sakura)**. Each theme brings its own pet. **Automatic** follows the
 calendar month, or pin one effect, or turn the layer off. The effect is about
 twenty composited spans per window — no canvas, no timers, no per-frame React
-work — so it costs no measurable memory, and
-it stops during Automatic Performance Mode or when Windows' reduced-motion
-setting is on.
+work — so the layer itself stays light, though installed theme packs add their
+own artwork and animated layers and can use extra memory. It stops during
+Automatic Performance Mode or when Windows' reduced-motion setting is on.
 
 **Your mark.** Drop in your own picture for the Kiro mascot; it is cropped to a
 square and scaled down automatically, then appears on the notch, the dock, the
@@ -476,7 +476,7 @@ Start Kiro again; it restores the taskbar on launch even after a crash. Uninstal
 
 <br />
 
-Every window runs in its own WebView2 process, so each monitor adds a notch and a dock. Set **Show On** to one monitor to cut it down. **Maximum Memory Saving** in Settings › General turns off GPU acceleration for another 140–170 MB.
+On Windows Kiro's windows share one WebView2 renderer process, but each window still has its own page and layers: every monitor adds a notch and a dock, and every desktop widget or the pet adds another page. Set **Show On** to one monitor and keep extra widgets off to cut it down. Settings, Calendar and Notepad close completely when you close them, so they cost nothing while closed. Theme packs and seasonal effects bring their own artwork and animated layers, so a heavier theme can use extra memory compared with the plain look — switching to a lighter theme or turning the seasonal layer off brings that back down. **Maximum Memory Saving** in Settings › General turns off GPU acceleration for another 140–170 MB.
 
 </details>
 

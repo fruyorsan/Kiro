@@ -71,7 +71,7 @@ pub fn update(app: &AppHandle, game_fullscreen: bool) {
 fn enter(app: &AppHandle) {
     crate::services::set_input_hooks_enabled(false);
     if let Some(win) = app.get_webview_window("overlay") {
-        let _ = win.hide();
+        crate::services::park_overlay(&win);
     }
     crate::diagnostics::log("game compat: on (input hooks removed for fullscreen game)");
     let _ = app.emit("game-compat", true);

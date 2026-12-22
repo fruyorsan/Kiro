@@ -633,7 +633,13 @@ pub fn desktop_widget_reset_pos(app: AppHandle, id: String) -> Result<DesktopWid
         (state, fresh)
     };
     if let Some(win) = app.get_webview_window(&label_for(&id)) {
-        let _ = win.set_position(tauri::LogicalPosition::new(placement.x, placement.y));
+        // Placements are stored in physical pixels (matching `Moved` events and
+        // `present_widget`); a logical position would land in the wrong spot
+        // whenever the display scale is not 100%.
+        let _ = win.set_position(tauri::PhysicalPosition::new(
+            placement.x.round() as i32,
+            placement.y.round() as i32,
+        ));
     }
     Ok(state)
 }

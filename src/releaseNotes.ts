@@ -12,6 +12,10 @@
  * old behaviour (the published release body), so this file is never required.
  */
 export const RELEASE_NOTES: Record<string, Record<string, string[]>> = {
+  "1.20.35": {
+    en: ["Bug fixes."],
+    tr: ["Hata düzeltmeleri."],
+  },
   "1.20.33": {
     en: [
       "Fixed top Screen Corners floating next to the notch: enabling Screen Corners now expands the top notch window to full monitor width cleanly.",
