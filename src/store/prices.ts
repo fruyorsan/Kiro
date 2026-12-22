@@ -17,9 +17,15 @@ import {
  * fallback value for the very first launch and offline use; this file overrides
  * it as soon as it has been read once.
  *
+ * A temporary sale (for example a Christmas discount) is just a `sale` block on
+ * the product in the same file: it carries its own `price`, optional `oldPrice`
+ * and a `startsAt` / `endsAt` window. The app checks that window against the
+ * clock every time it applies the file, so the price returns to normal on its
+ * own with no release and no second edit.
+ *
  * To change a price from now on: edit `docs/prices.json`, push to `main`, and
- * every installed copy picks it up within a day (immediately for a fresh
- * store-tab visit after the cache expires). No release required.
+ * installed copies pick it up within half an hour (immediately when the Store
+ * tab is opened after the cache expires). No release required.
  *
  * The file is public and is fetched from GitHub Pages. No user data is sent;
  * it is a plain GET for a static JSON document.
@@ -27,7 +33,9 @@ import {
 export const PRICES_URL = "https://fruyorsan.github.io/Kiro/prices.json";
 
 const CACHE_KEY = "kiro-store-prices-v2";
-const REFRESH_MS = 24 * 60 * 60 * 1000;
+// Short enough that a sale (or its removal) reaches installed copies quickly;
+// the document is a few KB of static JSON on a CDN.
+const REFRESH_MS = 30 * 60 * 1000;
 
 /**
  * A price change that ships in the app must not be undone by a cached or
@@ -35,12 +43,28 @@ const REFRESH_MS = 24 * 60 * 60 * 1000;
  * ignored, so the compiled catalog is what the user sees until the site has
  * been updated. Bump it together with the price change.
  */
-const MIN_FILE_DATE = "2026-12-17";
+const MIN_FILE_DATE = "2026-12-22";
+
+export interface SaleOverride {
+  /** Price shown while the sale window is active. */
+  price?: string;
+  usd?: string;
+  doner?: string;
+  /** Crossed-out "was" price. Defaults to the product's normal price. */
+  oldPrice?: string;
+  /** Checkout link used during the sale, e.g. one carrying ?discount_code=... */
+  checkoutUrl?: string;
+  /** ISO timestamps. Before startsAt or after endsAt the normal price applies. */
+  startsAt?: string;
+  endsAt?: string;
+}
 
 export interface PriceOverride {
   price?: string;
   usd?: string;
   doner?: string;
+  /** Temporary discount with an automatic start/end. */
+  sale?: SaleOverride;
 }
 
 export interface PriceFile {
@@ -82,18 +106,41 @@ function writeCache(file: PriceFile) {
   }
 }
 
-function withPrice(product: StoreProduct, override?: PriceOverride): StoreProduct {
+/** An empty string in the file is a deliberate "hide this"; absent keeps the fallback. */
+function pick(value: string | undefined, fallback: string | undefined): string | undefined {
+  if (value === undefined) return fallback;
+  return value.trim() || undefined;
+}
+
+function withPrice(product: StoreProduct, override?: PriceOverride, now = Date.now()): StoreProduct {
   if (!override) return product;
   const price = override.price?.trim();
-  const usd = override.usd?.trim();
-  const doner = override.doner?.trim();
-  // An empty string in the file is a deliberate "hide this", so only fall back
-  // when the key is absent.
-  return {
+  const base: StoreProduct = {
     ...product,
     price: price ?? product.price,
-    usd: usd === undefined ? product.usd : usd || undefined,
-    doner: doner === undefined ? product.doner : doner || undefined,
+    usd: pick(override.usd, product.usd),
+    doner: pick(override.doner, product.doner),
+    oldPrice: undefined,
+    saleEndsAt: undefined,
+  };
+  const sale = override.sale;
+  if (!sale || typeof sale !== "object") return base;
+  const salePrice = sale.price?.trim();
+  if (!salePrice) return base;
+  const start = sale.startsAt ? Date.parse(sale.startsAt) : NaN;
+  const end = sale.endsAt ? Date.parse(sale.endsAt) : NaN;
+  if (Number.isFinite(start) && now < start) return base;
+  if (Number.isFinite(end) && now > end) return base;
+  return {
+    ...base,
+    price: salePrice,
+    usd: pick(sale.usd, base.usd),
+    doner: pick(sale.doner, base.doner),
+    // The previous shelf price stays visible, crossed out, unless the file
+    // names a different reference price.
+    oldPrice: pick(sale.oldPrice, base.price) ?? base.oldPrice,
+    checkoutUrl: pick(sale.checkoutUrl, base.checkoutUrl) ?? "",
+    saleEndsAt: Number.isFinite(end) ? new Date(end).toISOString() : undefined,
   };
 }
 
@@ -102,13 +149,13 @@ function withPrice(product: StoreProduct, override?: PriceOverride): StoreProduc
  * the file omits keep the compiled value, so a partial file cannot blank a
  * price (which would leave a "buy" button with no number next to it).
  */
-export function applyPriceFile(file: PriceFile | null): StorePrices {
+export function applyPriceFile(file: PriceFile | null, now = Date.now()): StorePrices {
   // Ignore a file that predates this build's prices: a stale site copy (or a
   // cache written by the previous version) would otherwise put the old label
   // back after a price change shipped inside the app.
   if (file?.updated && file.updated < MIN_FILE_DATE) file = null;
   const overrides = file?.products ?? {};
-  const product = (p: StoreProduct) => withPrice(p, overrides[p.id]);
+  const product = (p: StoreProduct) => withPrice(p, overrides[p.id], now);
   return {
     lifetime: product(LIFETIME_PRODUCT),
     pets: product(PETS_PRODUCT),
@@ -120,8 +167,21 @@ function pricesFromCache(): StorePrices {
   return applyPriceFile(readCache()?.file ?? null);
 }
 
+/** Earliest sale end still in the future, so the UI can flip back to normal on time. */
+function nextSaleEnd(prices: StorePrices): number | null {
+  const now = Date.now();
+  let next: number | null = null;
+  for (const product of [prices.lifetime, prices.pets, ...prices.products]) {
+    if (!product.saleEndsAt) continue;
+    const ms = Date.parse(product.saleEndsAt);
+    if (!Number.isFinite(ms) || ms <= now) continue;
+    if (next === null || ms < next) next = ms;
+  }
+  return next;
+}
+
 /**
- * The store's prices, refreshed at most once a day.
+ * The store's prices, refreshed at most every half hour.
  *
  * The first render is synchronous (cached file, or the compiled catalog) so the
  * tab never flashes a stale price before the network replies.
@@ -131,9 +191,6 @@ export function useStorePrices(): StorePrices {
 
   useEffect(() => {
     let cancelled = false;
-    const cached = readCache();
-    if (cached && Date.now() - cached.at < REFRESH_MS) return;
-
     const load = async () => {
       try {
         // `no-store`: GitHub Pages sets a long-ish cache lifetime on assets, and
@@ -150,11 +207,31 @@ export function useStorePrices(): StorePrices {
       }
     };
 
-    void load();
+    const refreshIfStale = () => {
+      const cached = readCache();
+      if (!cached || Date.now() - cached.at >= REFRESH_MS) void load();
+    };
+
+    refreshIfStale();
+    // Settings is rebuilt on each open, but a window kept open across the cache
+    // window should still pick up a new sale when the user comes back to it.
+    const onFocus = () => refreshIfStale();
+    window.addEventListener("focus", onFocus);
     return () => {
       cancelled = true;
+      window.removeEventListener("focus", onFocus);
     };
   }, []);
+
+  // Apply the cached file again the moment the active sale ends: the window is
+  // evaluated against the clock, so no fetch is needed for the rollback.
+  const saleEndsAt = nextSaleEnd(prices);
+  useEffect(() => {
+    if (saleEndsAt === null) return;
+    const delay = Math.min(Math.max(saleEndsAt - Date.now() + 1000, 1000), 2_000_000_000);
+    const id = window.setTimeout(() => setPrices(pricesFromCache()), delay);
+    return () => window.clearTimeout(id);
+  }, [saleEndsAt]);
 
   return prices;
 }

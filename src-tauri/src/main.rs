@@ -198,6 +198,7 @@ fn main() {
             set_season_pointer_wanted,
             show_pet_follow,
             stop_pet_follow,
+            set_pet_roam,
             set_pet_ask_open,
             set_pet_ui_mode,
             capture_screen_for_ai,

@@ -166,7 +166,7 @@ added later at no extra cost. The theme decides which one walks the edge.
 including everything released later, plus **Kiro Boost+** (the forced GPU
 profile, Game DVR off and a higher process priority while you play). Single
 themes are ₺99 each and the pets pack is ₺149. Prices follow your region:
-₺99 / ₺149 / ₺215 in Türkiye, $2.99 / $4.49 / $6.99 everywhere else. Keys are
+₺99 / ₺149 / ₺215 in Türkiye, $2.99 / $4.49 / $5.99 everywhere else. Keys are
 issued by Polar and pasted in Settings → Store.
 
 A key is activated on the machine it is pasted on: Kiro asks Polar for a

@@ -36,6 +36,12 @@ body {
   cursor: pointer;
 }
 
+.pet-body.is-roaming.is-roam-hover .pet-sprite {
+  filter: drop-shadow(0 5px 10px rgba(0, 0, 0, 0.6)) drop-shadow(0 0 8px rgba(255, 255, 255, 0.32));
+  transform: scale(1.06);
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+
 .pet-body.is-following.mood-sprint .pet-sprite {
   animation: pet-sprint-hop 0.28s ease-in-out infinite;
 }
@@ -174,7 +180,7 @@ body {
 }
 
 .pet-flip {
-  transition: transform 0.2s ease-in-out;
+  transition: transform 0.16s ease-out;
   transform-origin: 50% 50%;
 }
 
@@ -352,18 +358,21 @@ body {
 /* ── Pet welcome speech bubble (pure CSS fade, zero timers/RAM) ──────────── */
 .pet-bubble {
   position: absolute;
-  top: 12px;
+  top: 14px;
   left: 50%;
   transform: translateX(-50%);
-  padding: 5px 10px;
+  padding: 4px 8px;
   border-radius: 999px;
   background: rgba(12, 12, 14, 0.94);
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
   color: rgba(255, 255, 255, 0.92);
-  font-size: 10.5px;
+  font-size: 9.8px;
   font-weight: 500;
   white-space: nowrap;
+  max-width: calc(100% - 8px);
+  overflow: hidden;
+  text-overflow: ellipsis;
   pointer-events: none;
   animation: pet-bubble-life 5.2s ease both;
 }
@@ -379,6 +388,16 @@ body {
   border-right: 1px solid rgba(255, 255, 255, 0.12);
   border-bottom: 1px solid rgba(255, 255, 255, 0.12);
   transform: translateX(-50%) rotate(45deg);
+}
+
+.pet-bubble.is-stop-pill {
+  top: 26px;
+  padding: 4px 10px;
+  background: rgba(16, 16, 20, 0.96);
+  border-color: rgba(255, 255, 255, 0.24);
+  font-size: 10.5px;
+  font-weight: 600;
+  animation: pet-pop-in 0.12s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes pet-bubble-life {
@@ -530,6 +549,21 @@ body {
 
 .pet-menu-item.accent .pet-menu-ico {
   background: rgba(17, 17, 19, 0.08);
+  color: #111113;
+}
+
+.pet-menu-item.is-active {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.34);
+}
+
+.pet-menu-item.is-active:hover {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.42);
+}
+
+.pet-menu-item.is-active .pet-menu-ico.is-roam {
+  background: #ffffff;
   color: #111113;
 }
 

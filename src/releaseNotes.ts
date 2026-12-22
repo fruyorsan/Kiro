@@ -12,6 +12,20 @@
  * old behaviour (the published release body), so this file is never required.
  */
 export const RELEASE_NOTES: Record<string, Record<string, string[]>> = {
+  "1.20.36": {
+    en: [
+      "Desktop Roam (beta): right-click your floating pet to let it roam naturally across split/open windows and the desktop with smooth physics, velocity tilt and playful cursor reactions; hover and click it to stop.",
+      "Updated store copy to highlight Desktop Roam (beta) and Christmas sale support.",
+      "Lowered Kiro Themes Lifetime international price label to ~$5.99.",
+      "Added small memory and overlay responsiveness improvements.",
+    ],
+    tr: [
+      "Bilgisayarda Gezdir (beta): pet sağ tık menüsünden açınca bölünmüş ve açık pencereler arasında doğal fizikle, hıza bağlı eğimle ve fare tepkileriyle gezinir; üstüne gelip tıklayınca durur.",
+      "Mağazada Bilgisayarda Gezdir (beta) özelliği ve indirim rozeti güncellendi.",
+      "Kiro Themes Lifetime yurt dışı fiyat etiketi ~$5.99 olarak güncellendi.",
+      "Bellek ve pencere uyanma tepkilerinde küçük iyileştirmeler yapıldı.",
+    ],
+  },
   "1.20.35": {
     en: ["Bug fixes."],
     tr: ["Hata düzeltmeleri."],

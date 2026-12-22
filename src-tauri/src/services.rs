@@ -3311,6 +3311,20 @@ fn dock_edge_hover_allowed(fullscreen_on_dock: bool, at_bottom_edge: bool, dock_
     !fullscreen_on_dock && (at_bottom_edge || dock_hovered)
 }
 
+/// Toggle click-through on a live overlay surface without rebuilding its frame.
+/// `tao::set_ignore_cursor_events` rewrites the window styles and calls
+/// `SetWindowPos(SWP_FRAMECHANGED)` on every flip, which makes WebView2 rebuild
+/// its composition surface - a 15-50 ms synchronous stall on the first hover of
+/// the notch/dock and a visible repaint on each open/close afterwards.
+fn set_window_click_through(win: &tauri::WebviewWindow, ignore: bool) {
+    match win.hwnd() {
+        Ok(hwnd) => set_click_through(hwnd, ignore),
+        Err(_) => {
+            let _ = win.set_ignore_cursor_events(ignore);
+        }
+    }
+}
+
 unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Foundation::POINT) {
     let now = now_ms();
     TOP_EDGE_PENDING.store(false, Ordering::Relaxed);
@@ -3608,7 +3622,7 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                     let new_ignore = if should_ignore { 1 } else { 0 };
                     if prev_ignore != new_ignore {
                         if let Ok(hwnd) = dock_win.hwnd() { re_assert_topmost(hwnd); }
-                        let _ = dock_win.set_ignore_cursor_events(should_ignore);
+                        set_window_click_through(&dock_win, should_ignore);
                         MH_LAST_DOCK_IGNORE.store(new_ignore, Ordering::Relaxed);
                     }
                 } else {
@@ -3616,7 +3630,7 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                         let _ = app_handle.emit_to("dock", "dock-edge-hover", false);
                     }
                     if MH_LAST_DOCK_IGNORE.swap(1, Ordering::Relaxed) != 1 {
-                        let _ = dock_win.set_ignore_cursor_events(true);
+                        set_window_click_through(&dock_win, true);
                     }
                 }
             }
@@ -3777,7 +3791,7 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                         let new_ignore = if final_ignore { 1 } else { 0 };
                         if prev_ignore != new_ignore {
                             if let Ok(hwnd) = main_win.hwnd() { re_assert_topmost(hwnd); }
-                            let _ = main_win.set_ignore_cursor_events(final_ignore);
+                            set_window_click_through(&main_win, final_ignore);
                             MH_LAST_MAIN_IGNORE.store(new_ignore, Ordering::Relaxed);
                         }
                     } else {
@@ -3787,7 +3801,7 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                             MH_LAST_TOP_EDGE_HOVER.store(0, Ordering::Relaxed);
                         }
                         if MH_LAST_MAIN_IGNORE.swap(1, Ordering::Relaxed) != 1 {
-                            let _ = main_win.set_ignore_cursor_events(true);
+                            set_window_click_through(&main_win, true);
                         }
                     }
                 }
@@ -3897,7 +3911,7 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                     let prev = MH_LAST_OV_IGNORE.load(Ordering::Relaxed);
                     if prev != 1 {
                         if let Ok(hwnd) = ov_win.hwnd() { re_assert_topmost(hwnd); }
-                        let _ = ov_win.set_ignore_cursor_events(true);
+                        set_window_click_through(&ov_win, true);
                         MH_LAST_OV_IGNORE.store(1, Ordering::Relaxed);
                     }
                 } else {
@@ -3927,7 +3941,7 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                     let new_val = if should_ignore { 1 } else { 0 };
                     if prev != new_val {
                         if let Ok(hwnd) = ov_win.hwnd() { re_assert_topmost(hwnd); }
-                        let _ = ov_win.set_ignore_cursor_events(should_ignore);
+                        set_window_click_through(&ov_win, should_ignore);
                         MH_LAST_OV_IGNORE.store(new_val, Ordering::Relaxed);
                     }
                 }
@@ -4069,7 +4083,7 @@ fn hit_test_extra_dock_windows(app_handle: &AppHandle, cursor: windows::Win32::F
         let new_ignore = if should_ignore { 1 } else { 0 };
         if prev_ignore != new_ignore {
             re_assert_topmost(hwnd);
-            let _ = dock_win.set_ignore_cursor_events(should_ignore);
+            set_window_click_through(&dock_win, should_ignore);
             crate::state::set_i32(crate::state::dock_extra_last_ignore(), &label, new_ignore);
         }
     }
@@ -4209,7 +4223,7 @@ fn hit_test_extra_notch_windows(app_handle: &AppHandle, cursor: windows::Win32::
         let new_ignore = if final_ignore { 1 } else { 0 };
         if prev_ignore != new_ignore {
             re_assert_topmost(hwnd);
-            let _ = main_win.set_ignore_cursor_events(final_ignore);
+            set_window_click_through(&main_win, final_ignore);
             crate::state::set_i32(crate::state::notch_extra_last_ignore(), &label, new_ignore);
         }
     }

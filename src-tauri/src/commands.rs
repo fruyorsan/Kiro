@@ -221,8 +221,19 @@ pub fn resize_settings_window(app: AppHandle, width: f64, height: f64) {
             w = w.min((logical.width - 16.0).max(480.0));
             h = h.min((logical.height - 48.0).max(360.0));
         }
-        let _ = win.set_size(tauri::LogicalSize::new(w, h));
-        let _ = win.center();
+        // The window is built at the same 860x660 (logical) size and centred.
+        // Re-issuing set_size + center on mount when nothing changed resizes and
+        // moves a live WebView2 window right after its first paint, which shows
+        // up as an open-time hitch. Only resize when the clamped target differs.
+        let same_size = win
+            .inner_size()
+            .ok()
+            .map(|s| s.to_logical::<f64>(win.scale_factor().unwrap_or(1.0)))
+            .is_some_and(|s| (s.width - w).abs() < 1.0 && (s.height - h).abs() < 1.0);
+        if !same_size {
+            let _ = win.set_size(tauri::LogicalSize::new(w, h));
+            let _ = win.center();
+        }
     }
 }
 
@@ -3223,7 +3234,10 @@ pub fn hide_overlay(app: AppHandle) {
             let _ = win.hide();
         }
     }
-    crate::memory_saver::trim_soon();
+    // No trim_soon() here: this runs every time a volume/brightness OSD
+    // dismisses itself, and queueing a forced reclaim on every key press only
+    // churned process priorities. The reclaim worker already trims once the
+    // machine is genuinely idle.
 }
 
 /// Double-clicking a pet sends it out as a little assistant that rides beside
@@ -3249,6 +3263,10 @@ pub fn set_season_pointer_wanted(enabled: bool) {
 /// 0 = follow, 1 = selection pill, 2 = context menu, 3 = ask compact, 4 = ask expanded, 5 = snip.
 pub static PET_UI_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
+#[cfg(kiro_windows)]
+pub static PET_ROAM_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(kiro_windows)]
+static PET_ROAM_HOVERING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 #[cfg(kiro_windows)]
 static PET_FOLLOW_CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 #[cfg(kiro_windows)]
@@ -3380,7 +3398,7 @@ fn apply_pet_window_bounds(
 
     let (lw, lh) = match mode_code {
         1 => (360.0, 108.0),
-        2 => (264.0, 290.0),
+        2 => (264.0, 344.0),
         3 => (400.0, 260.0),
         4 => (430.0, 440.0),
         _ => return,
@@ -3527,6 +3545,10 @@ pub fn stop_pet_follow(_app: AppHandle) {}
 #[cfg(not(kiro_windows))]
 #[tauri::command]
 pub fn set_pet_ask_open(_app: AppHandle, _open: bool) {}
+
+#[cfg(not(kiro_windows))]
+#[tauri::command]
+pub fn set_pet_roam(_app: AppHandle, _enabled: bool) {}
 
 #[cfg(not(kiro_windows))]
 #[tauri::command]
@@ -3772,6 +3794,8 @@ pub fn stop_pet_follow(app: AppHandle) {
     crate::utils::clear_snip_buffer();
     PET_FOLLOW_CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
     PET_FOLLOW_ACTIVE.store(false, std::sync::atomic::Ordering::SeqCst);
+    PET_ROAM_ACTIVE.store(false, std::sync::atomic::Ordering::SeqCst);
+    PET_ROAM_HOVERING.store(false, std::sync::atomic::Ordering::SeqCst);
     PET_UI_MODE.store(0, std::sync::atomic::Ordering::SeqCst);
     if let Some(win) = app.get_webview_window("pet") {
         let _ = app.run_on_main_thread(move || {
@@ -3780,8 +3804,269 @@ pub fn stop_pet_follow(app: AppHandle) {
             }
         });
     }
+    let _ = app.emit("kiro-pet-roam-hover", false);
+    let _ = app.emit("kiro-pet-roam-state", false);
     let _ = app.emit("kiro-pet-follow-mood", "idle");
     let _ = app.emit("kiro-pet-follow-state", false);
+}
+
+#[cfg(kiro_windows)]
+#[tauri::command]
+pub fn set_pet_roam(app: AppHandle, enabled: bool) {
+    use std::sync::atomic::Ordering;
+    if enabled {
+        if !PET_FOLLOW_ACTIVE.load(Ordering::SeqCst) {
+            show_pet_follow(app.clone(), Some(3_600_000));
+        }
+        PET_ROAM_ACTIVE.store(true, Ordering::SeqCst);
+        PET_ROAM_HOVERING.store(false, Ordering::SeqCst);
+        reset_pet_idle_deadline();
+        let _ = app.emit("kiro-pet-roam-hover", false);
+        let _ = app.emit("kiro-pet-roam-state", true);
+        let _ = app.emit("kiro-pet-follow-mood", "curious");
+    } else {
+        let was_roaming = PET_ROAM_ACTIVE.swap(false, Ordering::SeqCst);
+        PET_ROAM_HOVERING.store(false, Ordering::SeqCst);
+        if let Some(win) = app.get_webview_window("pet") {
+            if PET_UI_MODE.load(Ordering::SeqCst) == 0 {
+                let _ = win.set_ignore_cursor_events(true);
+            }
+        }
+        reset_pet_idle_deadline();
+        let _ = app.emit("kiro-pet-roam-hover", false);
+        if was_roaming {
+            let _ = app.emit("kiro-pet-roam-state", false);
+            let _ = app.emit("kiro-pet-follow-mood", "happy");
+        }
+    }
+}
+
+#[cfg(kiro_windows)]
+#[derive(Clone, Debug)]
+struct WalkSurface {
+    hwnd: isize,
+    x1: f64,
+    x2: f64,
+    y: f64,
+    /// Priority weight: true for real non-maximized / split-screen window ledges.
+    is_window: bool,
+}
+
+#[cfg(kiro_windows)]
+fn subtract_interval(segs: Vec<(f64, f64)>, cut_l: f64, cut_r: f64) -> Vec<(f64, f64)> {
+    let mut out = Vec::with_capacity(segs.len() + 1);
+    for (s, e) in segs {
+        if cut_r <= s || cut_l >= e {
+            out.push((s, e));
+        } else {
+            if cut_l > s {
+                out.push((s, cut_l));
+            }
+            if cut_r < e {
+                out.push((cut_r, e));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(kiro_windows)]
+fn enumerate_walkable_surfaces(
+    anchor_x: i32,
+    anchor_y: i32,
+    min_span: f64,
+    scale: f64,
+) -> (Vec<WalkSurface>, f64, f64, f64, f64) {
+    use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowThreadProcessId,
+        IsIconic, IsWindowVisible, GWL_EXSTYLE, GWL_STYLE, WS_CHILD, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    };
+
+    let (work_left, work_top, work_right, work_bottom) = unsafe {
+        let mon = MonitorFromPoint(POINT { x: anchor_x, y: anchor_y }, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(mon, &mut mi).as_bool() {
+            (
+                mi.rcWork.left as f64,
+                mi.rcWork.top as f64,
+                mi.rcWork.right as f64,
+                mi.rcWork.bottom as f64,
+            )
+        } else {
+            (0.0, 0.0, 1920.0, 1040.0)
+        }
+    };
+
+    struct CollectCtx {
+        own_pid: u32,
+        work_left: f64,
+        work_top: f64,
+        work_right: f64,
+        work_bottom: f64,
+        min_span: f64,
+        scale: f64,
+        occluders: Vec<(f64, f64, f64, f64)>,
+        surfaces: Vec<WalkSurface>,
+    }
+
+    unsafe extern "system" fn visit_win(hwnd: HWND, lparam: LPARAM) -> windows_core::BOOL {
+        let ctx = &mut *(lparam.0 as *mut CollectCtx);
+        if ctx.surfaces.len() >= 14 {
+            return windows_core::BOOL(0);
+        }
+        if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+            return windows_core::BOOL(1);
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == ctx.own_pid {
+            return windows_core::BOOL(1);
+        }
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        if (style & WS_CHILD.0) != 0
+            || (ex_style & WS_EX_TOOLWINDOW.0) != 0
+            || (ex_style & WS_EX_TRANSPARENT.0) != 0
+        {
+            return windows_core::BOOL(1);
+        }
+        let mut cloaked: u32 = 0;
+        if DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            &mut cloaked as *mut _ as *mut _,
+            std::mem::size_of::<u32>() as u32,
+        )
+        .is_ok()
+            && cloaked != 0
+        {
+            return windows_core::BOOL(1);
+        }
+
+        let mut class_buf = [0u16; 64];
+        let clen = GetClassNameW(hwnd, &mut class_buf);
+        if clen > 0 {
+            let cls = String::from_utf16_lossy(&class_buf[..clen as usize]);
+            if matches!(
+                cls.as_str(),
+                "Progman"
+                    | "WorkerW"
+                    | "Shell_TrayWnd"
+                    | "Shell_SecondaryTrayWnd"
+                    | "Windows.UI.Core.CoreWindow"
+                    | "NotifyIconOverflowWindow"
+                    | "MultitaskingViewFrame"
+            ) {
+                return windows_core::BOOL(1);
+            }
+        }
+
+        let mut rect = RECT::default();
+        if DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            &mut rect as *mut _ as *mut _,
+            std::mem::size_of::<RECT>() as u32,
+        )
+        .is_err()
+            && GetWindowRect(hwnd, &mut rect).is_err()
+        {
+            return windows_core::BOOL(1);
+        }
+
+        let l = rect.left as f64;
+        let t = rect.top as f64;
+        let r = rect.right as f64;
+        let b = rect.bottom as f64;
+        let win_w = r - l;
+        let work_w = ctx.work_right - ctx.work_left;
+        if win_w < 180.0 || b - t < 120.0 {
+            return windows_core::BOOL(1);
+        }
+        let has_title = GetWindowTextLengthW(hwnd) > 0;
+        let is_on_monitor = r > ctx.work_left + 40.0
+            && l < ctx.work_right - 40.0
+            && b > ctx.work_top + 40.0
+            && t < ctx.work_bottom - 20.0;
+        if !is_on_monitor {
+            return windows_core::BOOL(1);
+        }
+
+        let is_full_width = l <= ctx.work_left + 16.0 && r >= ctx.work_right - 16.0;
+        let is_maximized = has_title && is_full_width && t <= ctx.work_top + 38.0 * ctx.scale;
+
+        if has_title && !is_maximized {
+            // Normal floating windows perch right on their top edge.
+            // Split-screen windows (snapped left/right/corner touching top edge) sit cleanly
+            // right below the top bar area so they stay visible and feel interactive.
+            let is_top_split = t <= ctx.work_top + 38.0 * ctx.scale && win_w < work_w - 60.0 * ctx.scale;
+            let ledge_y = if is_top_split {
+                ctx.work_top + 74.0 * ctx.scale
+            } else {
+                t
+            };
+            if ledge_y >= ctx.work_top + 38.0 * ctx.scale && ledge_y <= ctx.work_bottom - 60.0 * ctx.scale {
+                let mut segs = vec![(l.max(ctx.work_left + 28.0 * ctx.scale), r.min(ctx.work_right - 28.0 * ctx.scale))];
+                for &(ol, ot, or, ob) in &ctx.occluders {
+                    if ledge_y >= ot - 2.0 && ledge_y <= ob {
+                        segs = subtract_interval(segs, ol - 6.0, or + 6.0);
+                        if segs.is_empty() {
+                            break;
+                        }
+                    }
+                }
+                for (sx1, sx2) in segs {
+                    if sx2 - sx1 >= ctx.min_span {
+                        ctx.surfaces.push(WalkSurface {
+                            hwnd: hwnd.0 as isize,
+                            x1: sx1,
+                            x2: sx2,
+                            y: ledge_y,
+                            is_window: true,
+                        });
+                    }
+                }
+            }
+        }
+
+        // Only real opaque interactive windows may occlude ledges behind them.
+        if has_title && (ex_style & WS_EX_NOACTIVATE.0) == 0 {
+            ctx.occluders.push((l, t, r, b));
+        }
+        windows_core::BOOL(1)
+    }
+
+    let mut ctx = CollectCtx {
+        own_pid: std::process::id(),
+        work_left,
+        work_top,
+        work_right,
+        work_bottom,
+        min_span,
+        scale,
+        occluders: Vec::new(),
+        surfaces: Vec::new(),
+    };
+    unsafe {
+        let _ = EnumWindows(Some(visit_win), LPARAM(&mut ctx as *mut CollectCtx as isize));
+    }
+
+    // Always include the bottom work-area edge (taskbar / dock top) as the natural ground floor.
+    ctx.surfaces.push(WalkSurface {
+        hwnd: 0,
+        x1: work_left + 32.0 * scale,
+        x2: work_right - 32.0 * scale,
+        y: work_bottom,
+        is_window: false,
+    });
+    (ctx.surfaces, work_left, work_top, work_right, work_bottom)
 }
 
 #[cfg(kiro_windows)]
@@ -3901,6 +4186,44 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
         let mut sent_x = i32::MIN;
         let mut sent_y = i32::MIN;
         let mut was_busy = false;
+        let mut was_roaming = false;
+        let mut last_hover = false;
+        let mut roam_tick_at = std::time::Instant::now();
+        let mut roam_scan_at: Option<std::time::Instant> = None;
+        let mut roam_surfaces: Vec<WalkSurface> = Vec::new();
+        let mut roam_work = (0.0_f64, 0.0_f64, 1920.0_f64, 1040.0_f64);
+        let mut roam_surface_hwnd: isize = 0;
+        let mut roam_surface_y: f64 = 0.0;
+        let mut roam_foot_x = initial.x;
+        let mut roam_foot_y = initial.y;
+        // Organic steering brain: velocity, momentum, curved wander, reactions.
+        let mut roam_vx = 0.0_f64;
+        let mut roam_vy = 0.0_f64;
+        let mut roam_goal_x = initial.x;
+        let mut roam_goal_y = initial.y;
+        // true when anchored on a window ledge or taskbar; false when drifting freely.
+        let mut roam_on_ledge = false;
+        let mut roam_rest_until_ms: u128 = 0;
+        let mut roam_rethink_at_ms: u128 = 0;
+        let mut roam_mood_hold_until_ms: u128 = 0;
+        let mut roam_held_mood: &'static str = "look";
+        let mut roam_energy = 1.0_f64;
+        let mut roam_last_tilt: i32 = 0;
+        let mut roam_prev_cx = initial.x;
+        let mut roam_prev_cy = initial.y;
+        let mut roam_last_startle_ms: u128 = 0;
+        let mut roam_rng: u64 = (crate::utils::get_now_ms() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut next_rand = || -> f64 {
+            roam_rng ^= roam_rng << 13;
+            roam_rng ^= roam_rng >> 7;
+            roam_rng ^= roam_rng << 17;
+            (roam_rng as f64) / (u64::MAX as f64)
+        };
+        let roam_phase_a = next_rand() * std::f64::consts::TAU;
+        let roam_phase_b = next_rand() * std::f64::consts::TAU;
+        let foot_offset_y = 104.0 * p_scale;
+        let body_offset_y = 85.0 * p_scale;
+        let body_pad = 32.0 * p_scale;
         let _ = win.set_ignore_cursor_events(true);
 
         while !PET_FOLLOW_CANCEL.load(Ordering::Relaxed)
@@ -3913,11 +4236,17 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
                 was_busy = true;
                 vx = 0.0;
                 vy = 0.0;
+                if last_hover {
+                    last_hover = false;
+                    PET_ROAM_HOVERING.store(false, Ordering::SeqCst);
+                    let _ = app.emit("kiro-pet-roam-hover", false);
+                }
                 reset_pet_idle_deadline();
                 std::thread::sleep(std::time::Duration::from_millis(30));
                 continue;
             }
-            if crate::utils::get_now_ms() >= PET_IDLE_DEADLINE_MS.load(Ordering::Relaxed) {
+            let roaming_now = PET_ROAM_ACTIVE.load(Ordering::Relaxed);
+            if !roaming_now && crate::utils::get_now_ms() >= PET_IDLE_DEADLINE_MS.load(Ordering::Relaxed) {
                 break;
             }
             if was_busy {
@@ -3926,10 +4255,333 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
                 sent_y = i32::MIN;
                 let _ = win.set_ignore_cursor_events(true);
                 last_cursor_move_at = std::time::Instant::now();
+                roam_tick_at = std::time::Instant::now();
+                roam_scan_at = None;
             }
 
             let elapsed_ms = start.elapsed().as_millis();
             let mut frame_ms = 16;
+
+            if roaming_now {
+                reset_pet_idle_deadline();
+                let dt = roam_tick_at.elapsed().as_secs_f64().clamp(0.008, 0.06);
+                roam_tick_at = std::time::Instant::now();
+
+                if !was_roaming {
+                    was_roaming = true;
+                    roam_vx = vx * 35.0;
+                    roam_vy = vy * 35.0;
+                    vx = 0.0;
+                    vy = 0.0;
+                    roam_foot_x = cur_x + hw;
+                    roam_foot_y = cur_y + foot_offset_y;
+                    roam_scan_at = None;
+                    roam_on_ledge = false;
+                    roam_rest_until_ms = 0;
+                    roam_rethink_at_ms = 0;
+                    roam_mood_hold_until_ms = 0;
+                    roam_last_tilt = 0;
+                }
+
+                // Refresh visible floating & split-screen window ledges periodically (~1.2s).
+                let first_scan = roam_scan_at.is_none();
+                let need_scan = roam_scan_at
+                    .map(|t| t.elapsed() >= std::time::Duration::from_millis(1200))
+                    .unwrap_or(true);
+                if need_scan {
+                    roam_scan_at = Some(std::time::Instant::now());
+                    let (surfaces, wl, wt, wr, wb) = enumerate_walkable_surfaces(
+                        roam_foot_x.round() as i32,
+                        roam_foot_y.round() as i32,
+                        100.0 * p_scale,
+                        p_scale,
+                    );
+                    roam_work = (wl, wt, wr, wb);
+                    let prev_hwnd = roam_surface_hwnd;
+                    let prev_y = roam_surface_y;
+                    roam_surfaces = surfaces;
+
+                    if !first_scan && roam_on_ledge {
+                        let still_there = roam_surfaces.iter().position(|s| {
+                            s.hwnd == prev_hwnd
+                                && (s.y - prev_y).abs() <= 6.0
+                                && roam_foot_x >= s.x1 - 14.0 * p_scale
+                                && roam_foot_x <= s.x2 + 14.0 * p_scale
+                        });
+                        if let Some(idx) = still_there {
+                            roam_surface_y = roam_surfaces[idx].y;
+                        } else {
+                            // Window moved/closed — release into natural air drift!
+                            roam_on_ledge = false;
+                            roam_rethink_at_ms = elapsed_ms;
+                        }
+                    }
+                }
+
+                let t_sec = elapsed_ms as f64 / 1000.0;
+
+                // Track cursor speed & distance for organic curiosity / playful dodge.
+                let mut hovering = false;
+                let mut cursor_dist = 9999.0_f64;
+                let mut cursor_dx = 0.0_f64;
+                let mut cursor_dy = 0.0_f64;
+                let mut cursor_speed = 0.0_f64;
+                if let Ok(pos) = app.cursor_position() {
+                    let body_cx = cur_x + hw;
+                    let body_cy = cur_y + body_offset_y;
+                    cursor_dx = pos.x - body_cx;
+                    cursor_dy = pos.y - body_cy;
+                    cursor_dist = cursor_dx.hypot(cursor_dy);
+                    cursor_speed = (pos.x - roam_prev_cx).hypot(pos.y - roam_prev_cy);
+                    roam_prev_cx = pos.x;
+                    roam_prev_cy = pos.y;
+                    hovering = cursor_dx.abs() <= 30.0 * p_scale && cursor_dy.abs() <= 34.0 * p_scale;
+                }
+                if hovering != last_hover {
+                    last_hover = hovering;
+                    PET_ROAM_HOVERING.store(hovering, Ordering::SeqCst);
+                    let _ = win.set_ignore_cursor_events(!hovering);
+                    let _ = app.emit("kiro-pet-roam-hover", hovering);
+                }
+
+                // Helper: pick a fresh organic destination (strongly preferring split/floating windows).
+                if first_scan || elapsed_ms >= roam_rethink_at_ms {
+                    let (wl, wt, wr, wb) = roam_work;
+                    let win_idxs: Vec<usize> = (0..roam_surfaces.len())
+                        .filter(|&i| roam_surfaces[i].is_window)
+                        .collect();
+                    let roll = next_rand();
+                    // Occasionally change mood/energy so tempo feels genuinely alive.
+                    roam_energy = 0.72 + next_rand() * 0.78;
+                    if !win_idxs.is_empty() && roll < 0.68 {
+                        let pick = win_idxs[(next_rand() * win_idxs.len() as f64) as usize % win_idxs.len()];
+                        let s = &roam_surfaces[pick];
+                        let min_x = s.x1 + body_pad;
+                        let max_x = s.x2 - body_pad;
+                        // Slightly favor edges/corners over dead center.
+                        let u = next_rand();
+                        let biased = if u < 0.5 { u * 0.7 } else { 1.0 - (1.0 - u) * 0.7 };
+                        roam_goal_x = min_x + (max_x - min_x).max(0.0) * biased.clamp(0.06, 0.94);
+                        roam_goal_y = s.y;
+                        roam_surface_hwnd = s.hwnd;
+                        roam_surface_y = s.y;
+                        roam_on_ledge = false;
+                        roam_rethink_at_ms = elapsed_ms + (3800 + (next_rand() * 5200.0) as u128);
+                    } else if roll < 0.84 {
+                        // Gentle free-roam waypoint in open desktop space with organic altitude.
+                        let mx = 85.0 * p_scale;
+                        let min_x = wl + mx;
+                        let max_x = (wr - mx).max(min_x);
+                        let min_y = wt + 90.0 * p_scale;
+                        let max_y = (wb - 28.0 * p_scale).max(min_y);
+                        roam_goal_x = min_x + next_rand() * (max_x - min_x);
+                        roam_goal_y = min_y + next_rand() * (max_y - min_y);
+                        roam_on_ledge = false;
+                        roam_rethink_at_ms = elapsed_ms + (2800 + (next_rand() * 4400.0) as u128);
+                    } else {
+                        // Casual hangout near the bottom dock/taskbar edge.
+                        let floor_i = roam_surfaces.len().saturating_sub(1);
+                        let f = &roam_surfaces[floor_i];
+                        let min_x = f.x1 + body_pad;
+                        let max_x = f.x2 - body_pad;
+                        roam_goal_x = min_x + next_rand() * (max_x - min_x).max(0.0);
+                        roam_goal_y = f.y;
+                        roam_surface_hwnd = f.hwnd;
+                        roam_surface_y = f.y;
+                        roam_on_ledge = false;
+                        roam_rethink_at_ms = elapsed_ms + (3500 + (next_rand() * 4800.0) as u128);
+                    }
+                    // Maybe pause briefly to look around before setting off (not every time!).
+                    if !first_scan && next_rand() < 0.38 {
+                        roam_rest_until_ms = elapsed_ms + (650 + (next_rand() * 2400.0) as u128);
+                        roam_held_mood = match (next_rand() * 4.0) as u8 {
+                            0 => "sniff",
+                            1 => "curious",
+                            2 => "happy",
+                            _ => "look",
+                        };
+                        roam_mood_hold_until_ms = roam_rest_until_ms;
+                    }
+                }
+
+                // Playful startle/dodge when user zips the cursor right past the pet.
+                if !hovering
+                    && cursor_dist < 78.0 * p_scale
+                    && cursor_speed > 13.0
+                    && elapsed_ms.saturating_sub(roam_last_startle_ms) > 1800
+                {
+                    roam_last_startle_ms = elapsed_ms;
+                    let push = cursor_dist.max(1.0);
+                    roam_vx -= (cursor_dx / push) * 195.0 * p_scale;
+                    roam_vy -= (cursor_dy / push) * 155.0 * p_scale + 45.0 * p_scale;
+                    roam_on_ledge = false;
+                    roam_rest_until_ms = 0;
+                    roam_held_mood = "startle";
+                    roam_mood_hold_until_ms = elapsed_ms + 520;
+                    // Pick a curious new spot away from the sudden swipe.
+                    roam_goal_x = (roam_foot_x - (cursor_dx / push) * 190.0 * p_scale)
+                        .clamp(roam_work.0 + 60.0 * p_scale, (roam_work.2 - 60.0 * p_scale).max(roam_work.0 + 60.0 * p_scale));
+                    roam_goal_y = (roam_foot_y - (cursor_dy / push) * 110.0 * p_scale)
+                        .clamp(roam_work.1 + 90.0 * p_scale, roam_work.3 - 10.0 * p_scale);
+                }
+
+                // Organic steering forces: seek goal + layered sine wander + gentle breathing hover.
+                let wander_x = ((t_sec * 0.93 + roam_phase_a).sin() * 22.0
+                    + (t_sec * 2.17 + roam_phase_b).sin() * 9.0) * p_scale;
+                let wander_y = ((t_sec * 1.19 + roam_phase_b).sin() * 14.0
+                    + (t_sec * 2.53 + roam_phase_a).cos() * 6.0) * p_scale;
+
+                let to_x = roam_goal_x - roam_foot_x;
+                let to_y = roam_goal_y - roam_foot_y;
+                let dist = to_x.hypot(to_y);
+                let resting = elapsed_ms < roam_rest_until_ms;
+                let mut desired_facing = last_facing;
+                let roam_mood: &'static str;
+
+                if hovering {
+                    // Gently brake & face the user so clicking to stop feels natural.
+                    roam_vx *= (0.80_f64).powf(dt * 60.0);
+                    roam_vy *= (0.80_f64).powf(dt * 60.0);
+                    desired_facing = if cursor_dx >= 0.0 { 1 } else { -1 };
+                    roam_mood = "curious";
+                } else {
+                    if resting {
+                        // Even when resting, breathe softly in place (never dead-frozen!).
+                        let settle_drag = (0.86_f64).powf(dt * 60.0);
+                        roam_vx *= settle_drag;
+                        roam_vy *= settle_drag;
+                        roam_foot_y += wander_y * dt * 0.5;
+                    } else {
+                        // Spring-like seek with natural overshoot + speed cap scaled by energy.
+                        let max_speed = 115.0 * p_scale * roam_energy;
+                        let arrive_scale = (dist / (135.0 * p_scale)).clamp(0.18, 1.0);
+                        let (mut desired_vx, mut desired_vy) = if dist > 1.0 {
+                            (
+                                (to_x / dist) * max_speed * arrive_scale,
+                                (to_y / dist) * max_speed * arrive_scale,
+                            )
+                        } else {
+                            (0.0, 0.0)
+                        };
+                        desired_vx += wander_x;
+                        desired_vy += wander_y * (if dist > 40.0 * p_scale { 1.35 } else { 0.45 });
+
+                        // Subtle curiosity glance / tiny lean toward a nearby slow cursor.
+                        if cursor_dist > 78.0 * p_scale && cursor_dist < 210.0 * p_scale && cursor_speed < 8.0 {
+                            desired_facing = if cursor_dx >= 0.0 { 1 } else { -1 };
+                        }
+
+                        let steer = (1.0 - (-2.9 * dt).exp()).clamp(0.0, 1.0);
+                        roam_vx += (desired_vx - roam_vx) * steer;
+                        roam_vy += (desired_vy - roam_vy) * steer;
+
+                        // Arrived near goal: linger casually with varied duration (not robotic!).
+                        if dist < 24.0 * p_scale && roam_vx.hypot(roam_vy) < 36.0 * p_scale {
+                            if roam_goal_y >= roam_work.3 - 4.0
+                                || roam_surfaces.iter().any(|s| s.is_window && (s.y - roam_goal_y).abs() < 6.0 && roam_goal_x >= s.x1 && roam_goal_x <= s.x2)
+                            {
+                                roam_on_ledge = true;
+                            }
+                            let linger = (750 + (next_rand() * 3400.0) as u128).min(3800);
+                            roam_rest_until_ms = elapsed_ms + linger;
+                            roam_rethink_at_ms = elapsed_ms + linger + (200 + (next_rand() * 900.0) as u128);
+                            roam_held_mood = match (next_rand() * 5.0) as u8 {
+                                0 => "sniff",
+                                1 => "curious",
+                                2 => "happy",
+                                _ => "look",
+                            };
+                            roam_mood_hold_until_ms = roam_rest_until_ms;
+                        }
+                    }
+
+                    roam_foot_x += roam_vx * dt;
+                    roam_foot_y += roam_vy * dt;
+
+                    let speed = roam_vx.hypot(roam_vy);
+                    if roam_vx.abs() > 9.0 * p_scale {
+                        desired_facing = if roam_vx >= 0.0 { 1 } else { -1 };
+                    }
+                    roam_mood = if elapsed_ms < roam_mood_hold_until_ms {
+                        roam_held_mood
+                    } else if speed > 102.0 * p_scale {
+                        "sprint"
+                    } else if speed > 18.0 * p_scale {
+                        "chase"
+                    } else {
+                        "look"
+                    };
+                }
+
+                // Softly keep inside the visible desktop bounds (gentle bounce instead of hard stop).
+                let min_x = roam_work.0 + 30.0 * p_scale;
+                let max_x = (roam_work.2 - 30.0 * p_scale).max(min_x);
+                let min_y = roam_work.1 + 60.0 * p_scale;
+                let max_y = roam_work.3;
+                if roam_foot_x < min_x {
+                    roam_foot_x = min_x;
+                    roam_vx = roam_vx.abs() * 0.55;
+                } else if roam_foot_x > max_x {
+                    roam_foot_x = max_x;
+                    roam_vx = -roam_vx.abs() * 0.55;
+                }
+                if roam_foot_y < min_y {
+                    roam_foot_y = min_y;
+                    roam_vy = roam_vy.abs() * 0.55;
+                } else if roam_foot_y > max_y {
+                    roam_foot_y = max_y;
+                    roam_vy = -roam_vy.abs() * 0.35;
+                }
+
+                cur_x = roam_foot_x - hw;
+                cur_y = roam_foot_y - foot_offset_y;
+
+                // Subtle velocity-based tilt so movement feels fluid & alive instead of sliding a flat sprite.
+                let tilt_deg = (roam_vx / (14.0 * p_scale)).clamp(-12.0, 12.0).round() as i32;
+                if (tilt_deg - roam_last_tilt).abs() >= 1 {
+                    roam_last_tilt = tilt_deg;
+                    let _ = app.emit("kiro-pet-follow-tilt", tilt_deg);
+                }
+
+                if roam_mood != last_mood {
+                    last_mood = roam_mood;
+                    let _ = app.emit("kiro-pet-follow-mood", roam_mood);
+                }
+                if desired_facing != last_facing {
+                    last_facing = desired_facing;
+                    let _ = app.emit("kiro-pet-follow-facing", desired_facing);
+                }
+
+                let px = cur_x.round() as i32;
+                let py = cur_y.round() as i32;
+                if px != sent_x || py != sent_y {
+                    sent_x = px;
+                    sent_y = py;
+                    let _ = win.set_position(tauri::PhysicalPosition::new(px, py));
+                    update_pet_win_rect(px, py, init_w as i32, init_h as i32);
+                }
+                if hovering || resting {
+                    frame_ms = 24;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(frame_ms));
+                continue;
+            }
+
+            if was_roaming {
+                was_roaming = false;
+                if roam_last_tilt != 0 {
+                    roam_last_tilt = 0;
+                    let _ = app.emit("kiro-pet-follow-tilt", 0);
+                }
+                if last_hover {
+                    last_hover = false;
+                    PET_ROAM_HOVERING.store(false, Ordering::SeqCst);
+                    let _ = app.emit("kiro-pet-roam-hover", false);
+                }
+                let _ = win.set_ignore_cursor_events(true);
+                last_cursor_move_at = std::time::Instant::now();
+            }
+
             if let Ok(pos) = app.cursor_position() {
                 let cdx = pos.x - last_cx;
                 let cdy = pos.y - last_cy;
@@ -4041,6 +4693,8 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
         }
         crate::utils::clear_snip_buffer();
         PET_UI_MODE.store(0, Ordering::SeqCst);
+        PET_ROAM_ACTIVE.store(false, Ordering::SeqCst);
+        PET_ROAM_HOVERING.store(false, Ordering::SeqCst);
         PET_FOLLOW_ACTIVE.store(false, Ordering::SeqCst);
         let win_hide = win.clone();
         let _ = app.run_on_main_thread(move || {
@@ -4049,6 +4703,8 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
                 crate::on_demand_windows::suspend_now(&win_hide);
             }
         });
+        let _ = app.emit("kiro-pet-roam-hover", false);
+        let _ = app.emit("kiro-pet-roam-state", false);
         let _ = app.emit("kiro-pet-follow-mood", "idle");
         let _ = app.emit("kiro-pet-follow-state", false);
         PET_FOLLOW_CANCEL.store(false, Ordering::SeqCst);

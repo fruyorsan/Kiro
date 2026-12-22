@@ -72,6 +72,8 @@ export interface StoreProduct {
   price: string;
   usd?: string;
   oldPrice?: string;
+  /** ISO end of an active remote sale; cleared when the normal price applies. */
+  saleEndsAt?: string;
   doner?: string;
   /** Polar checkout link. Empty until the link exists. */
   checkoutUrl: string;
@@ -324,7 +326,7 @@ export const LIFETIME_PRODUCT: StoreProduct = {
   nameKey: "store.product.lifetime",
   descKey: "store.product.lifetime.desc",
   price: "₺215",
-  usd: "~$6.99",
+  usd: "~$5.99",
   doner: "≈ 1 zurna 🌯",
   checkoutUrl: "https://buy.polar.sh/polar_cl_qHZCqyazjtSRRg3WBf0TW1gYZqC9G97Dy934f4c9x9W",
   themes: PREMIUM_THEMES,

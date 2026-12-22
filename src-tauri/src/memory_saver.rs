@@ -394,7 +394,14 @@ pub fn start_reclaim_worker(app: tauri::AppHandle) {
                 }
 
                 let forced = TRIM_SOON.swap(false, Ordering::Relaxed);
-                let idle = system_idle_ms();
+                // Never treat the first minutes after launch as idle just because
+                // the OS-wide last-input clock was already old when Kiro started
+                // (autostart at login, or launching it without touching the mouse
+                // afterwards). Without this cap a fresh session was deep-trimmed
+                // 8 s after launch - before the first hover - and the renderer had
+                // to fault its pages back in exactly when the notch was opened.
+                let uptime = now.saturating_sub(STARTED_AT_MS.load(Ordering::Relaxed));
+                let idle = system_idle_ms().min(uptime);
 
                 if !forced && idle < SETTLE_MS {
                     // The user is back at the keyboard. Drop back to the base
@@ -414,10 +421,11 @@ pub fn start_reclaim_worker(app: tauri::AppHandle) {
                             continue;
                         }
                         last_forced_trim = now;
+                        // The user is still at the PC (a HUD just hid, Settings or a
+                        // widget just closed). Only drop dead caches; lowering the
+                        // whole tree to LOW here made every next interaction race a
+                        // background restore thread for no memory win.
                         prune_caches();
-                        let pids = tree_pids();
-                        set_tree_priority_pids_level(&pids, MEMORY_PRIORITY_LOW);
-                        LOW_PRIORITY.store(true, Ordering::Relaxed);
                         continue;
                     }
                     if now.saturating_sub(last_soft_pass) >= SETTLE_MS {

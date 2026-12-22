@@ -756,6 +756,33 @@ pub fn re_assert_topmost(hwnd: HWND) {
 }
 
 #[cfg(kiro_windows)]
+/// Flip a window between click-through and interactive without a full frame change.
+///
+/// `tao::Window::set_ignore_cursor_events` rewrites GWL_STYLE *and* GWL_EXSTYLE and
+/// then calls `SetWindowPos(..., SWP_FRAMECHANGED)`. On a live WebView2 window that
+/// frame change makes the composition surface rebuild - the very hitch described in
+/// `re_assert_topmost` above - and the hit-test loop does it on every notch/dock
+/// hover (open and close). The only style bit the hit test actually needs is
+/// WS_EX_TRANSPARENT (WS_EX_LAYERED is already set on our transparent windows), so
+/// toggle just that bit and leave the frame alone.
+pub fn set_click_through(hwnd: HWND, ignore: bool) {
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_LAYERED, WS_EX_TRANSPARENT,
+        };
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as usize;
+        let want = if ignore {
+            ex | WS_EX_TRANSPARENT.0 as usize | WS_EX_LAYERED.0 as usize
+        } else {
+            ex & !(WS_EX_TRANSPARENT.0 as usize)
+        };
+        if want != ex {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want as isize);
+        }
+    }
+}
+
+#[cfg(kiro_windows)]
 /// Put an already-topmost window back into the topmost band and repaint it.
 ///
 /// Show Desktop (Win+D) and Minimize All (Win+M) re-composite the whole

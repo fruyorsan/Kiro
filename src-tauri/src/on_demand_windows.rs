@@ -138,16 +138,12 @@ fn build(app: &AppHandle, spec: &Spec) -> Option<WebviewWindow> {
                 // hidden tab resident for the rest of the session. Reopening
                 // builds a fresh window through `open()`.
                 if win.label() == SETTINGS || win.label() == CALENDAR {
-                    let ah = win.app_handle().clone();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_millis(700));
-                        for label in ["main", "dock"] {
-                            if let Some(w) = ah.get_webview_window(label) {
-                                crate::idle_freeze::collect_garbage(&w);
-                            }
-                        }
-                        crate::memory_saver::trim_soon();
-                    });
+                    // Do not run a forced DevTools GC on the notch/dock renderers
+                    // here. This handler used to fire HeapProfiler.collectGarbage
+                    // into `main` and `dock` 700 ms after Settings closed (and queue
+                    // a trim), which froze the always-on surfaces right as the user
+                    // went back to them. Idle freeze already collects when the
+                    // machine is actually idle.
                     return;
                 }
                 api.prevent_close();

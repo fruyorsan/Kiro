@@ -6,10 +6,12 @@ import {
   Camera,
   Check,
   ChevronDown,
+  Compass,
   Copy,
   Crop,
   Home,
   MessageSquare,
+  Pause,
   RotateCcw,
   Send,
   Sparkles,
@@ -112,8 +114,15 @@ function getCopy(lang: "tr" | "en") {
     menuFullShotSub: tr ? "Tüm ekranı analiz et" : "Analyze full monitor",
     menuChat: tr ? "Hızlı Sor" : "Quick Ask",
     menuChatSub: tr ? "Yazarak sohbet et" : "Ask anything by text",
+    menuRoam: tr ? "Bilgisayarda Gezdir" : "Roam Desktop",
+    menuRoamSub: tr ? "Pencere & ekranda gezsin" : "Walk across windows & screen",
+    menuRoamStop: tr ? "Gezdirmeyi Durdur" : "Stop Roaming",
+    menuRoamStopSub: tr ? "İmleç takibine dön" : "Return to cursor follow",
     menuHome: tr ? "Yuvaya Gönder" : "Send Home",
-    greetLine: tr ? "Sağ tıkla, istediğini sor! ✨" : "Right-click anytime to ask! ✨",
+    greetLine: tr ? "Sağ tıkla: sor · gezdir! ✨" : "Right-click: ask · roam! ✨",
+    roamGreetLine: tr ? "Geziyorum! Tıkla: durdur" : "Roaming! Click to stop",
+    roamStoppedLine: tr ? "Takibe döndüm! ✨" : "Back to following! ✨",
+    roamStopPill: tr ? "Durdur" : "Stop",
     // Snip overlay
     snipHint: tr
       ? "Sormak istediğin alanı sürükleyip seç · Esc / Sağ tık iptal"
@@ -183,6 +192,11 @@ export function Pet() {
   const t = getCopy(lang);
 
   const [following, setFollowing] = useState(false);
+  const [roaming, setRoaming] = useState(false);
+  const [roamHover, setRoamHover] = useState(false);
+  const [tilt, setTilt] = useState(0);
+  const [bubbleMode, setBubbleMode] = useState<"greet" | "roam" | "stopped">("greet");
+  const [bubbleSeq, setBubbleSeq] = useState(0);
   const [facing, setFacing] = useState<number>(1);
   const [mood, setMood] = useState<FollowMood>("chase");
   const [uiMode, setUiMode] = useState<PetUiMode>("follow");
@@ -223,15 +237,17 @@ export function Pet() {
   const msgIdRef = useRef(1);
   const askExpandedRef = useRef(false);
 
-  // Auto-hide the first-hover micro-hint after 6 seconds of following.
+  // Auto-hide the micro-hint bubble after 5.6 seconds whenever it changes.
   useEffect(() => {
     if (!following) {
       setShowHint(true);
+      setBubbleMode("greet");
       return;
     }
-    const id = window.setTimeout(() => setShowHint(false), 6000);
+    setShowHint(true);
+    const id = window.setTimeout(() => setShowHint(false), 5600);
     return () => window.clearTimeout(id);
-  }, [following]);
+  }, [following, bubbleSeq]);
 
   // Sync provider & language live from backend settings.
   const syncSettings = useCallback(() => {
@@ -385,6 +401,11 @@ export function Pet() {
     };
 
     bind<number>("kiro-pet-follow-facing", (f) => setFacing(f < 0 ? -1 : 1));
+    bind<number>("kiro-pet-follow-tilt", (deg) => {
+      if (typeof deg === "number" && Number.isFinite(deg)) {
+        setTilt(Math.max(-14, Math.min(14, deg)));
+      }
+    });
     bind<string>("kiro-pet-follow-mood", (m) => {
       if (m) setMood(m as FollowMood);
     });
@@ -393,12 +414,25 @@ export function Pet() {
       if (next) {
         setMood("chase");
       } else {
+        setRoaming(false);
+        setRoamHover(false);
+        setBubbleMode("greet");
         backToFollow(false);
         setMessages([]);
         setSelectedText(null);
         setShot(null);
         setDraft("");
       }
+    });
+    bind<boolean>("kiro-pet-roam-state", (next) => {
+      const on = !!next;
+      setRoaming(on);
+      if (!on) setRoamHover(false);
+      setBubbleMode(on ? "roam" : "stopped");
+      setBubbleSeq((s) => s + 1);
+    });
+    bind<boolean>("kiro-pet-roam-hover", (h) => {
+      setRoamHover(!!h);
     });
     bind<SelectionPayload>("kiro-pet-selection", (payload) => {
       if (!payload || !payload.text) return;
@@ -853,6 +887,26 @@ export function Pet() {
             </span>
           </button>
 
+          <button
+            type="button"
+            className={`pet-menu-item${roaming ? " is-active" : ""}`}
+            onClick={() => {
+              const next = !roaming;
+              setRoaming(next);
+              setRoamHover(false);
+              backToFollow(true);
+              invoke("set_pet_roam", { enabled: next }).catch(() => {});
+            }}
+          >
+            <span className="pet-menu-ico is-roam">
+              {roaming ? <Pause size={14} /> : <Compass size={14} />}
+            </span>
+            <span className="pet-menu-text">
+              <span className="pet-menu-label">{roaming ? t.menuRoamStop : t.menuRoam}</span>
+              <span className="pet-menu-sub">{roaming ? t.menuRoamStopSub : t.menuRoamSub}</span>
+            </span>
+          </button>
+
           <div className="pet-menu-sep" />
 
           <button
@@ -1088,13 +1142,38 @@ export function Pet() {
     );
   }
 
-  // ── Mode 1: Cursor-Following Pet (100% click-through) ──────────────────
+  // ── Mode 1: Cursor-Following / Roaming Pet ──────────────────────────────
+  const bubbleText =
+    bubbleMode === "roam"
+      ? t.roamGreetLine
+      : bubbleMode === "stopped"
+      ? t.roamStoppedLine
+      : t.greetLine;
+
+  const handlePetRoamClick = (e: React.MouseEvent) => {
+    if (!roaming || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setRoaming(false);
+    setRoamHover(false);
+    invoke("set_pet_roam", { enabled: false }).catch(() => {});
+  };
+
   return (
-    <div className={`pet-body ${following ? "is-following" : "is-resting"} mood-${mood}`}>
-      {following && showHint && (
-        <div className="pet-bubble" aria-hidden="true">
-          {t.greetLine}
+    <div
+      className={`pet-body ${following ? "is-following" : "is-resting"}${roaming ? " is-roaming" : ""}${roamHover ? " is-roam-hover" : ""} mood-${mood}`}
+    >
+      {following && roamHover && roaming ? (
+        <div className="pet-bubble is-stop-pill" aria-hidden="true">
+          {t.roamStopPill}
         </div>
+      ) : (
+        following &&
+        showHint && (
+          <div key={bubbleSeq} className="pet-bubble" aria-hidden="true">
+            {bubbleText}
+          </div>
+        )
       )}
       {following && mood === "sprint" && (
         <div className="pet-trail" style={{ transform: `scaleX(${flipDir})` }} aria-hidden="true">
@@ -1102,8 +1181,18 @@ export function Pet() {
           <span className="pet-trail-dot d2" />
         </div>
       )}
-      <div className="pet-sprite">
-        <div className="pet-flip" style={{ transform: `scaleX(${flipDir})` }}>
+      <div
+        className="pet-sprite"
+        onClick={handlePetRoamClick}
+        onContextMenu={(e) => {
+          if (roaming) e.preventDefault();
+        }}
+        title={roaming ? t.menuRoamStop : undefined}
+      >
+        <div
+          className="pet-flip"
+          style={{ transform: `rotate(${roaming ? tilt : 0}deg) scaleX(${flipDir})` }}
+        >
           {petSvg}
         </div>
       </div>

@@ -307,7 +307,17 @@ export function StoreTab() {
           </div>
         </div>
         <div className="store-hero-buy">
+          {LIFETIME_PRODUCT.oldPrice && (
+            <span className="store-sale-badge">
+              <Sparkles size={11} /> {t("store.sale.badge")}
+            </span>
+          )}
           <span className="store-price">
+            {LIFETIME_PRODUCT.oldPrice && (
+              <s className="store-old-price" title={t("store.sale.was")}>
+                {LIFETIME_PRODUCT.oldPrice}
+              </s>
+            )}
             {formatPrice(LIFETIME_PRODUCT).primary}
             {formatPrice(LIFETIME_PRODUCT).secondary && (
               <span className="store-usd store-usd--hero">{formatPrice(LIFETIME_PRODUCT).secondary}</span>
