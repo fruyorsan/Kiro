@@ -322,7 +322,17 @@ pub async fn pack_sync_from_server(
                 }
                 Ok(r) => {
                     let code = r.status().as_u16();
-                    let err_msg = format!("pack_http_{code}");
+                    // Keep the worker's short text reason ("Licence invalid",
+                    // "Pack not covered by this licence", ...) in the log so a
+                    // future report can be diagnosed from kiro.log alone.
+                    let detail = r.text().await.unwrap_or_default();
+                    let detail = detail.trim().replace(['\r', '\n'], " ");
+                    let err_msg = if detail.is_empty() {
+                        format!("pack_http_{code}")
+                    } else {
+                        let snippet: String = detail.chars().take(120).collect();
+                        format!("pack_http_{code}: {snippet}")
+                    };
                     pack_err = Some(err_msg);
                     if code == 429 || code >= 500 {
                         continue;

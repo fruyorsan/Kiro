@@ -292,6 +292,7 @@ fn main() {
             uninstall_kiro,
             get_diagnostics,
             open_log_folder,
+            log_frontend,
             set_hitbox_logging,
             get_hitbox_logging,
             get_dnd_enabled,

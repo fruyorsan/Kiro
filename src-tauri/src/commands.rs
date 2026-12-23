@@ -5461,6 +5461,19 @@ pub fn open_log_folder() -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Let the settings UI write a short line to kiro.log. Used for failures the
+/// webview cannot report otherwise (for example the system browser refusing to
+/// open a checkout link), so a support report shows what actually happened.
+#[tauri::command]
+pub fn log_frontend(message: String) {
+    let msg: String = message
+        .replace(['\r', '\n'], " ")
+        .chars()
+        .take(400)
+        .collect();
+    crate::diagnostics::log(&format!("ui: {msg}"));
+}
+
 #[tauri::command]
 pub fn set_hitbox_logging(enabled: bool) {
     crate::diagnostics::set_hitbox_logging(enabled);

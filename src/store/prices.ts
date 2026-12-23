@@ -112,6 +112,30 @@ function pick(value: string | undefined, fallback: string | undefined): string |
   return value.trim() || undefined;
 }
 
+/**
+ * A remote override may only replace the Buy link with a real Polar checkout
+ * URL. A typo, an empty string or any other host in `prices.json` falls back
+ * to the link compiled into the app, so a bad price-file edit can never leave
+ * the Buy button pointing at a dead page or somewhere unexpected.
+ */
+function isPolarCheckoutUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:") return false;
+    const host = url.hostname.toLowerCase();
+    if (host === "buy.polar.sh") return url.pathname.startsWith("/polar_cl_");
+    if (host === "polar.sh" || host === "www.polar.sh") return url.pathname.startsWith("/checkout/");
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function trustedCheckoutUrl(override: string | undefined, fallback: string): string {
+  const candidate = override?.trim();
+  return candidate && isPolarCheckoutUrl(candidate) ? candidate : fallback.trim();
+}
+
 function withPrice(product: StoreProduct, override?: PriceOverride, now = Date.now()): StoreProduct {
   if (!override) return product;
   const price = override.price?.trim();
@@ -139,7 +163,9 @@ function withPrice(product: StoreProduct, override?: PriceOverride, now = Date.n
     // The previous shelf price stays visible, crossed out, unless the file
     // names a different reference price.
     oldPrice: pick(sale.oldPrice, base.price) ?? base.oldPrice,
-    checkoutUrl: pick(sale.checkoutUrl, base.checkoutUrl) ?? "",
+    // Only a trustworthy Polar link replaces the compiled checkout URL; an
+    // invalid sale link keeps the normal one instead of breaking checkout.
+    checkoutUrl: trustedCheckoutUrl(sale.checkoutUrl, base.checkoutUrl),
     saleEndsAt: Number.isFinite(end) ? new Date(end).toISOString() : undefined,
   };
 }

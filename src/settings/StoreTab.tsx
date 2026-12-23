@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Boxes, Check, Crown, Diamond, Eye, Flower2, Gem, Heart, KeyRound, LayoutGrid, PawPrint, RefreshCw, Skull, Sparkles, Square, Sunset, Trash2, Wand2, Waves, Wine } from "lucide-react";
-import { useT } from "../i18n";
+import { currentLanguage, useT } from "../i18n";
 import { hasLoadedPack, useInstalledPacks } from "../packs/packStore";
 import {
   SEASON_PREVIEW_MAX_MS,
@@ -38,6 +38,66 @@ import {
 } from "../store/entitlements";
 
 const REFRESH_AFTER_MS = 12 * 60 * 60 * 1000;
+
+// Polar's hosted checkout supports these UI languages (when Localized Checkout
+// is enabled on the organization); anything else is left to Polar's default.
+const POLAR_LOCALES: Record<string, string> = {
+  en: "en",
+  tr: "tr",
+  de: "de",
+  fr: "fr",
+  es: "es",
+  it: "it",
+  pt: "pt",
+  pl: "pl",
+  nl: "nl",
+  zh: "zh-TW",
+  ja: "ja",
+  ko: "ko",
+};
+
+/** The compiled/sale link plus the app's language, without touching existing query params. */
+function checkoutUrlFor(raw: string, language: string): string {
+  const url = raw.trim();
+  const locale = POLAR_LOCALES[language];
+  if (!url || !locale) return url;
+  try {
+    const parsed = new URL(url);
+    if (!parsed.searchParams.has("locale")) parsed.searchParams.set("locale", locale);
+    return parsed.toString();
+  } catch {
+    return url;
+  }
+}
+
+async function copyToClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Permission or insecure context: fall through to the selection copy.
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(area);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function logFrontend(message: string) {
+  void invoke("log_frontend", { message }).catch(() => {});
+}
 
 function ThemeIcon({ theme }: { theme: SeasonEffect }) {
   if (theme === "venom") return <Skull size={19} strokeWidth={1.7} />;
@@ -94,6 +154,12 @@ export function StoreTab() {
   const [refreshing, setRefreshing] = useState(false);
   const [licenses, setLicenses] = useState<StoredLicense[]>(() => getLicenses());
   const [message, setMessage] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  // Shown only when the system browser refused the checkout URL: carries the
+  // link so the buyer can copy it manually instead of being stuck.
+  const [checkoutFallback, setCheckoutFallback] = useState<{
+    url: string;
+    copied: boolean;
+  } | null>(null);
   const [preview, setPreview] = useState(() => readSeasonPreview());
   const [petPreview, setPetPreview] = useState(() => readPetPreview());
   const [tick, setTick] = useState(() => Date.now());
@@ -206,14 +272,53 @@ export function StoreTab() {
   }, []);
 
   const handleBuy = (product: StoreProduct) => {
-    if (!product.checkoutUrl) {
+    const url = checkoutUrlFor(product.checkoutUrl, currentLanguage());
+    setCheckoutFallback(null);
+    if (!url) {
+      logFrontend(`store: checkout link missing (${product.id})`);
       setMessage({ kind: "err", text: t("store.checkout.missing") });
       return;
     }
     setMessage(null);
-    void openUrl(product.checkoutUrl).catch(() => {
-      setMessage({ kind: "err", text: t("store.checkout.error") });
+    void openUrl(url)
+      .then(() => {
+        logFrontend(`store: checkout opened (${product.id})`);
+      })
+      .catch((error) => {
+        // Usually no default browser or the opener refused the URL. Keep the
+        // purchase reachable: copy the link and show it so the buyer can open
+        // it in any browser instead of being stuck.
+        logFrontend(`store: checkout open failed (${product.id}): ${String(error)}`);
+        void copyToClipboard(url).then((copied) => {
+          setCheckoutFallback({ url, copied });
+          setMessage({
+            kind: "err",
+            text: copied ? t("store.checkout.fallback") : t("store.checkout.error"),
+          });
+        });
+      });
+  };
+
+  const handleCopyCheckout = () => {
+    if (!checkoutFallback) return;
+    const url = checkoutFallback.url;
+    void copyToClipboard(url).then((copied) => {
+      setCheckoutFallback((current) => (current ? { ...current, copied } : current));
+      if (copied) setMessage({ kind: "ok", text: t("store.checkout.copied") });
     });
+  };
+
+  const handleRetryCheckout = () => {
+    if (!checkoutFallback) return;
+    void openUrl(checkoutFallback.url)
+      .then(() => {
+        logFrontend("store: checkout opened on retry");
+        setCheckoutFallback(null);
+        setMessage(null);
+      })
+      .catch((error) => {
+        logFrontend(`store: checkout retry failed: ${String(error)}`);
+      });
   };
 
   const handleActivate = async () => {
@@ -339,6 +444,19 @@ export function StoreTab() {
           <span className="store-hero-note">{t("store.hero.note")}</span>
         </div>
       </div>
+
+      <p className="store-pay-hint">
+        <span>{t("store.pay.hint")}</span>
+        <button
+          type="button"
+          className="store-legal-link"
+          onClick={() =>
+            void openUrl("mailto:Kirotaskbar@outlook.com?subject=Kiro%20odeme%20sorunu").catch(() => {})
+          }
+        >
+          {t("store.pay.help")}
+        </button>
+      </p>
 
       <section className="store-section">
         <div className="store-section-head">
@@ -484,6 +602,17 @@ export function StoreTab() {
           </button>
         </div>
         {message && <p className={`store-msg ${message.kind}`}>{message.text}</p>}
+        {checkoutFallback && (
+          <div className="store-checkout-fallback">
+            <code>{checkoutFallback.url}</code>
+            <button type="button" className="store-btn ghost" onClick={handleCopyCheckout}>
+              {checkoutFallback.copied ? t("store.checkout.copied") : t("store.checkout.copy")}
+            </button>
+            <button type="button" className="store-btn ghost" onClick={handleRetryCheckout}>
+              {t("store.checkout.retry")}
+            </button>
+          </div>
+        )}
         <p className="store-key-manage">
           <span>{t("store.key.manageHint")}</span>
           <button
