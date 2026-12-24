@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { sanitizePackCss, sanitizeSvgMarkup } from "./sanitize";
+import { sanitizePackCss, sanitizeSvgMarkup, sanitizeSvgOpenGroupFragment } from "./sanitize";
 import type {
   AnimatedPass,
   ClusterRule,
@@ -219,9 +219,20 @@ function sanitizePack(raw: KiroPackV1): KiroPackV1 {
   }
   if (raw.perimeter && raw.perimeter.mode === "vineGarland") {
     const bp: VineGarlandBlueprint = raw.perimeter;
+    // Spray rules store an intentionally unclosed `<g ...><path .../>` in
+    // `twigTemplate`; validate those as balanced `<g>` fragments instead of
+    // discarding them as malformed XML.
+    const sprayTwigKeys = new Set<string>();
+    for (const rule of bp.clusterRules) {
+      if (rule.kind === "spray" && rule.twigTemplate) {
+        sprayTwigKeys.add(rule.twigTemplate);
+      }
+    }
     const templates: Record<string, string> = {};
     for (const [k, v] of Object.entries(bp.templates)) {
-      templates[k] = sanitizeSvgMarkup(v);
+      templates[k] = sprayTwigKeys.has(k)
+        ? sanitizeSvgOpenGroupFragment(v)
+        : sanitizeSvgMarkup(v);
     }
     clean.perimeter = {
       ...bp,

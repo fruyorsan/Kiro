@@ -52,6 +52,11 @@ label_map!(notch_edge_enter_ms, i64);
 label_map!(notch_edge_armed, bool);
 label_map!(dock_overlap, i32);
 label_map!(notch_overlap, i32);
+// Per-monitor fullscreen / shell-surface state for each dock label. Stored as
+// i32 (1/0, -1 = not reported yet) so the hit test can fall back to the global
+// foreground state until the watcher has filled it in.
+label_map!(dock_fullscreen_state, i32);
+label_map!(dock_shell_state, i32);
 label_map!(dock_window_rects, (PhysicalPosition<i32>, PhysicalSize<u32>));
 label_map!(main_window_rects, (PhysicalPosition<i32>, PhysicalSize<u32>));
 label_map!(dock_appbar_registered, bool);
@@ -123,6 +128,8 @@ pub fn clear_window_state(label: &str) {
     if let Ok(mut m) = notch_edge_armed().lock() { m.remove(label); }
     if let Ok(mut m) = dock_overlap().lock() { m.remove(label); }
     if let Ok(mut m) = notch_overlap().lock() { m.remove(label); }
+    if let Ok(mut m) = dock_fullscreen_state().lock() { m.remove(label); }
+    if let Ok(mut m) = dock_shell_state().lock() { m.remove(label); }
     if let Ok(mut m) = dock_window_rects().lock() { m.remove(label); }
     if let Ok(mut m) = main_window_rects().lock() { m.remove(label); }
     if let Ok(mut m) = dock_appbar_registered().lock() { m.remove(label); }

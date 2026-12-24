@@ -5,6 +5,7 @@ interface Props {
   topRadius: number;
   flare: number;
   bottomRadius: number;
+  closed?: boolean;
   paused: boolean;
   finished: boolean;
   title?: string;
@@ -15,7 +16,7 @@ interface Props {
 // the same centerline as `.edge-outline` without a 0.5px inward step.
 const INSET = 0.5;
 
-export function NotchProgressBorder({ progress, topRadius, flare, bottomRadius, paused, finished, title, variant = "timer" }: Props) {
+export function NotchProgressBorder({ progress, topRadius, flare, bottomRadius, closed = false, paused, finished, title, variant = "timer" }: Props) {
   const ref = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
 
@@ -48,14 +49,23 @@ export function NotchProgressBorder({ progress, topRadius, flare, bottomRadius, 
 
   const { w, h } = size;
   const clamp = (v: number, max: number) => Math.max(0, Math.min(v, max));
-  const rb = w > 0 && h > 0 ? clamp(bottomRadius, Math.min(w / 2, h)) : 0;
-  const rt = w > 0 && h > 0 ? clamp(topRadius, Math.min(w / 2, h)) : 0;
+  const rawRb = w > 0 && h > 0 ? clamp(bottomRadius, Math.min(w / 2, h)) : 0;
+  const rawRt = w > 0 && h > 0 ? clamp(topRadius, Math.min(w / 2, h)) : 0;
+  const rScale = closed && flare === 0 && rawRt + rawRb > h && h > 0 ? h / (rawRt + rawRb) : 1;
+  const rb = rawRb * rScale;
+  const rt = rawRt * rScale;
   const arc = Math.max(0, rb - INSET);
+  const arcTop = Math.max(0, rt - INSET);
   const sides = flare > 0 ? flare : rt;
   const start = flare > 0 ? `M ${-flare} 0 A ${flare} ${flare} 0 0 1 ${INSET} ${flare}` : `M ${INSET} ${rt}`;
   const end = flare > 0 ? ` A ${flare} ${flare} 0 0 1 ${w + flare} 0` : "";
+  // Bottom-right floating notch has all 4 corners rounded; trace a closed
+  // rounded rectangle clockwise from top-center instead of an open U-shape
+  // that started awkwardly halfway down the left corner over the vine edge.
   const path = w > 0 && h > 0
-    ? `${start} V ${h - rb} A ${arc} ${arc} 0 0 0 ${rb} ${h - INSET} H ${w - rb} A ${arc} ${arc} 0 0 0 ${w - INSET} ${h - rb} V ${sides}${end}`
+    ? (closed && flare === 0
+      ? `M ${w / 2} ${INSET} H ${w - rt} A ${arcTop} ${arcTop} 0 0 1 ${w - INSET} ${rt} V ${h - rb} A ${arc} ${arc} 0 0 1 ${w - rb} ${h - INSET} H ${rb} A ${arc} ${arc} 0 0 1 ${INSET} ${h - rb} V ${rt} A ${arcTop} ${arcTop} 0 0 1 ${rt} ${INSET} Z`
+      : `${start} V ${h - rb} A ${arc} ${arc} 0 0 0 ${rb} ${h - INSET} H ${w - rb} A ${arc} ${arc} 0 0 0 ${w - INSET} ${h - rb} V ${sides}${end}`)
     : "";
 
   return (

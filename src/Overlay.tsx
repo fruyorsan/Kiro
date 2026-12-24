@@ -19,6 +19,10 @@ import { setVisibleInterval } from "./hooks/visibleInterval";
 import { initPerfMode, isGameCompatActive } from "./perfMode";
 import { useKiroLogo } from "./kiroLogo";
 
+// Marks that the launch splash already played in this webview session, so a
+// mid-session reload (settings reset / icon cache clear) does not replay it.
+const SPLASH_SEEN_KEY = "kiro-splash-seen";
+
 // â”€â”€â”€ App Volume Mixer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 interface AudioSession {
@@ -949,6 +953,30 @@ function OverlayApp() {
 
   // â”€â”€ Splash Detection â”€â”€
   useEffect(() => {
+    // The launch splash belongs to the app process, not to this webview's
+    // document. A reload inside the same session (settings reset, icon cache
+    // clear, a recovered renderer) used to mount Overlay again and replay the
+    // big Kiro mascot PNG over the user's screen in the middle of a session.
+    // sessionStorage survives those reloads and dies with the webview on quit.
+    let splashAlreadyPlayed = false;
+    try {
+      splashAlreadyPlayed = sessionStorage.getItem(SPLASH_SEEN_KEY) === "1";
+      if (!splashAlreadyPlayed) sessionStorage.setItem(SPLASH_SEEN_KEY, "1");
+    } catch { /* storage unavailable: behave like before */ }
+
+    getVersion().then((v) => localStorage.setItem("kiro-app-version", v)).catch(() => {});
+
+    if (splashAlreadyPlayed) {
+      splashDoneRef.current = true;
+      splashActiveRef.current = false;
+      splashPlayingRef.current = false;
+      setMode('idle');
+      try { invoke('set_splash_fullscreen', { fullscreen: false }).catch(() => {}); } catch { /* keep going */ }
+      // The main window waits for this to lay out the dock after the splash.
+      void emit('splash-done').catch(() => {});
+      return;
+    }
+
     const showSplash = async () => {
       splashActiveRef.current = true;
       splashPlayingRef.current = true;
@@ -962,7 +990,6 @@ function OverlayApp() {
     setTimeout(() => onSplashCompleteRef.current(), 5500);
 
     showSplash();
-    getVersion().then((v) => localStorage.setItem("kiro-app-version", v)).catch(() => {});
   }, []);
 
   const onSplashComplete = useCallback(() => {
@@ -970,13 +997,23 @@ function OverlayApp() {
     splashDoneRef.current = true;
     localStorage.setItem("kiro-first-run", "done");
     setTimeout(() => {
-      splashActiveRef.current = false;
       splashPlayingRef.current = false;
-      setMode('idle');
-      invoke('set_splash_fullscreen', { fullscreen: false });
       const pending = pendingUpdateRef.current;
       pendingUpdateRef.current = null;
-      if (pending && pending.status !== 'done') applyUpdateStatusRef.current(pending);
+      const pendingIsUpdating = !!pending
+        && (pending.status === 'checking' || pending.status === 'downloading' || pending.status === 'installing');
+      // An update that started during the launch splash owns the overlay now:
+      // keep the splash surface fullscreen and let applyUpdateStatus switch it
+      // to the update screen instead of dropping back to idle and tearing the
+      // fullscreen splash window down under it.
+      if (updatingRef.current || pendingIsUpdating) {
+        splashActiveRef.current = true;
+        if (pending) applyUpdateStatusRef.current(pending);
+        return;
+      }
+      splashActiveRef.current = false;
+      setMode('idle');
+      invoke('set_splash_fullscreen', { fullscreen: false });
     }, 300);
     emit('splash-done');
     [800, 2000, 4000].forEach((ms) => setTimeout(() => emit('splash-done'), ms));

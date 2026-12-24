@@ -1695,6 +1695,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 crate::state::set_overlap(crate::state::notch_overlap(), "main", if should_notch_overlap { 1 } else { 0 });
                 let shell_on_dock = shell_on("dock");
                 CURRENT_FOREGROUND_SHELL_ON_DOCK.store(shell_on_dock, Ordering::Relaxed);
+                crate::state::set_overlap(crate::state::dock_shell_state(), "dock", if shell_on_dock { 1 } else { 0 });
                 if Some(shell_on_dock) != last_dock_shell_surface || heartbeat {
                     let _ = handle_visibility.emit_to("dock", "dock-shell-surface", shell_on_dock);
                     last_dock_shell_surface = Some(shell_on_dock);
@@ -1755,6 +1756,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 crate::fps_boost::update(&handle_visibility, perf_fullscreen, hwnd);
                 let fullscreen_on_dock = current_is_fs && fg_on("dock");
                 CURRENT_FOREGROUND_FULLSCREEN_ON_DOCK.store(fullscreen_on_dock, Ordering::Relaxed);
+                crate::state::set_overlap(crate::state::dock_fullscreen_state(), "dock", if fullscreen_on_dock { 1 } else { 0 });
                 if Some(fullscreen_on_dock) != last_dock_fullscreen || heartbeat {
                     let _ = handle_visibility.emit_to("dock", "dock-fullscreen", fullscreen_on_dock);
                     last_dock_fullscreen = Some(fullscreen_on_dock);
@@ -1789,7 +1791,9 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                     let Some((mx, my, _mw, _mh)) = monitor_rect_for_hwnd(w_hwnd) else { continue };
                     {
                         let fullscreen_here = current_is_fs && fg_info.is_some_and(|(screen, _, _)| screen.left == mx && screen.top == my);
-                        if !is_dock {
+                        if is_dock {
+                            crate::state::set_overlap(crate::state::dock_fullscreen_state(), &label, if fullscreen_here { 1 } else { 0 });
+                        } else {
                             crate::state::set_flag(crate::state::notch_fullscreen(), &label, fullscreen_here);
                         }
                         let needs_update = last_secondary_dock_fullscreen.get(&label)
@@ -1802,6 +1806,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                     }
                     if is_dock {
                         let shell_here = shell_on(label.as_str());
+                        crate::state::set_overlap(crate::state::dock_shell_state(), &label, if shell_here { 1 } else { 0 });
                         let shell_needs_update = last_secondary_dock_shell_surface.get(&label)
                             .is_none_or(|(previous, sent_at)| *previous != shell_here || sent_at.elapsed() >= Duration::from_secs(3));
                         if shell_needs_update {
@@ -3721,7 +3726,7 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                                     // Keep this immediate (not dwell-gated), the notch rect lags the animation and flipping
                                     // click-through mid-hover makes it flicker. Still gated on the notch being visible or hovered.
                                     let edge_pad = (60.0 * scale) as i32;
-                                    if !fg_fs && in_top_band && (!notch_hidden || hover_active)
+                                    if !notch_fs && in_top_band && (!notch_hidden || hover_active)
                                         && cursor.x >= rx - edge_pad && cursor.x <= rx + rw + edge_pad {
                                         is_click_interactive = true;
                                     }
@@ -3974,14 +3979,31 @@ fn hit_test_extra_dock_windows(app_handle: &AppHandle, cursor: windows::Win32::F
 
     for (label, dock_win) in windows {
         if !dock_win.is_visible().unwrap_or(false) {
+            // Hidden at the OS level (game boost, capture, etc): drop every
+            // latched hover / expiry flag, otherwise the dock comes back "already
+            // hovered" and flickers open the moment it is shown again.
+            crate::state::set_i64(crate::state::dock_extra_expiry_ms(), &label, 0);
+            crate::state::set_flag(crate::state::dock_hovered(), &label, false);
+            if crate::state::get_i32(crate::state::dock_extra_last_edge_hover(), &label, 0) == 1 {
+                crate::state::set_i32(crate::state::dock_extra_last_edge_hover(), &label, 0);
+                let _ = app_handle.emit_to(label.as_str(), "dock-edge-hover", false);
+            }
             if crate::state::get_i32(crate::state::dock_extra_last_ignore(), &label, -1) != 1 {
-                let _ = dock_win.set_ignore_cursor_events(true);
+                set_window_click_through(&dock_win, true);
                 crate::state::set_i32(crate::state::dock_extra_last_ignore(), &label, 1);
             }
             continue;
         }
         let Ok(hwnd) = dock_win.hwnd() else { continue };
         let Some((mon_x, mon_y, mon_w, mon_h)) = monitor_rect_for_hwnd(hwnd) else { continue };
+
+        // Per-monitor state. The global fullscreen flag belongs to whichever
+        // monitor owns the foreground window: using it here froze reveal on
+        // monitor 2 while a fullscreen app ran on monitor 1 (and let the
+        // reverse mismatch through). Shell-surface state is per monitor too.
+        let fs_state = crate::state::get_overlap(crate::state::dock_fullscreen_state(), &label);
+        let fullscreen_here = if fs_state == -1 { fg_fs } else { fs_state == 1 };
+        let shell_here = crate::state::get_overlap(crate::state::dock_shell_state(), &label) == 1;
 
         let mut is_click_interactive = false;
         let mut dock_span: Option<(i32, i32)> = None;
@@ -4029,13 +4051,18 @@ fn hit_test_extra_dock_windows(app_handle: &AppHandle, cursor: windows::Win32::F
                              cursor.x >= mon_x && cursor.x <= (mon_x + mon_w);
 
         let mut is_hovered = false;
-        // A fullscreen app owns this monitor: never reveal a dock over it.
-        if !fg_fs && (at_bottom_edge || in_dock_hover) {
+        // A fullscreen app or a shell surface on this monitor owns it: never
+        // reveal a dock over it. Mirrors the primary dock's
+        // `dock_fg_fs || shell_focused` rule instead of only the global flag.
+        if fullscreen_here || shell_here {
+            crate::state::set_i64(crate::state::dock_extra_expiry_ms(), &label, 0);
+        }
+        if !fullscreen_here && !shell_here && (at_bottom_edge || in_dock_hover) {
             is_hovered = true;
             crate::state::set_i64(crate::state::dock_extra_expiry_ms(), &label, now + 500);
         }
 
-        if at_bottom_edge && !fg_fs {
+        if at_bottom_edge && !fullscreen_here && !shell_here {
             match dock_span {
                 Some((span_left, span_right)) => {
                     let edge_pad = (60.0 * scale) as i32;
@@ -4052,7 +4079,7 @@ fn hit_test_extra_dock_windows(app_handle: &AppHandle, cursor: windows::Win32::F
         // pill is pinned to the bottom of its window, so claim the bottom strip
         // of the window within the pill's span.
         let expiry = crate::state::get_i64(crate::state::dock_extra_expiry_ms(), &label, 0);
-        if is_hovered && !fg_fs {
+        if is_hovered && !fullscreen_here && !shell_here {
             if let (Some((span_left, span_right)), Some((win_pos, win_size))) = (dock_span, dock_rect_val) {
                 let bottom = win_pos.y + win_size.height as i32;
                 let band = (140.0 * scale) as i32;
@@ -4076,7 +4103,7 @@ fn hit_test_extra_dock_windows(app_handle: &AppHandle, cursor: windows::Win32::F
         let dragging_other_window = is_foreground_in_movesize() && !DOCK_IS_DRAGGING.load(Ordering::Relaxed);
         let menu_blocks_all = MENU_IS_OPEN.load(Ordering::Relaxed)
             && MENU_RECT.try_lock().ok().and_then(|g| *g).is_none();
-        let should_ignore = dragging_other_window || (!is_click_interactive
+        let should_ignore = fullscreen_here || shell_here || dragging_other_window || (!is_click_interactive
             && !menu_blocks_all
             && !DOCK_IS_DRAGGING.load(Ordering::Relaxed));
         let prev_ignore = crate::state::get_i32(crate::state::dock_extra_last_ignore(), &label, -1);
@@ -4111,7 +4138,7 @@ fn left_button_held() -> bool {
     now - since >= 200
 }
 
-fn hit_test_extra_notch_windows(app_handle: &AppHandle, cursor: windows::Win32::Foundation::POINT, now: i64, fg_fs: bool) {
+fn hit_test_extra_notch_windows(app_handle: &AppHandle, cursor: windows::Win32::Foundation::POINT, now: i64, _fg_fs: bool) {
     let windows: Vec<(String, tauri::WebviewWindow)> = app_handle.webview_windows().into_iter()
         .filter(|(l, _)| is_notch_label(l) && crate::state::monitor_suffix(l).is_some())
         .collect();
@@ -4172,7 +4199,7 @@ fn hit_test_extra_notch_windows(app_handle: &AppHandle, cursor: windows::Win32::
                 }
 
                 let edge_pad = (60.0 * scale) as i32;
-                if !fg_fs && in_top_band && (!notch_hidden || hover_active)
+                if !notch_fs && in_top_band && (!notch_hidden || hover_active)
                     && cursor.x >= rx - edge_pad && cursor.x <= rx + rw + edge_pad {
                     is_click_interactive = true;
                 }
@@ -4691,7 +4718,7 @@ pub fn register_appbar(window: tauri::WebviewWindow) {
             // to blank/hide when other windows were minimized or closed.
             re_assert_topmost(hwnd);
 
-            if !window.is_visible().unwrap_or(false) {
+            if !window.is_visible().unwrap_or(false) && !crate::game_boost::active() {
                 let _ = window.show();
             }
         }
@@ -4796,8 +4823,11 @@ fn register_dock_appbar_inner(window: tauri::WebviewWindow, attempt: i32) {
             // Re-assert topmost — same reason as register_appbar.
             re_assert_topmost(hwnd);
 
-            // Always ensure the window is visible — show() is idempotent
-            if !window.is_visible().unwrap_or(false) {
+            // Always ensure the window is visible — show() is idempotent.
+            // Not while a fullscreen game owns this monitor though: the boost
+            // hides the dock/notch there on purpose and re-showing it on every
+            // appbar sync made it flicker over the game.
+            if !window.is_visible().unwrap_or(false) && !crate::game_boost::active() {
                 let _ = window.show();
             }
             let _ = window.app_handle().emit_to(label.as_str(), "dock-positioned", true);
@@ -5137,17 +5167,14 @@ pub fn create_monitor_window(app: &AppHandle, kind: crate::types::WindowKind, la
 
         match kind {
             crate::types::WindowKind::Dock => {
-                let mode = crate::monitors::normalize_mode(
-                    crate::types::WindowKind::Dock,
-                    &crate::utils::get_setting_str(&app, "kiro-dock-mode").unwrap_or_default(),
-                );
+                // Each monitor can have its own dock mode; the global key alone
+                // initialized an extra dock as fixed (appbar) while its frontend
+                // resolved to smart/peek and kept hiding/showing it.
+                let mode = crate::monitors::resolve_mode_for_label(&app, crate::types::WindowKind::Dock, &label);
                 crate::commands::init_dock_window(&app, window, &mode).await;
             }
             crate::types::WindowKind::Notch => {
-                let mode = crate::monitors::normalize_mode(
-                    crate::types::WindowKind::Notch,
-                    &crate::utils::get_setting_str(&app, "kiro-notch-mode").unwrap_or_default(),
-                );
+                let mode = crate::monitors::resolve_mode_for_label(&app, crate::types::WindowKind::Notch, &label);
                 crate::commands::init_notch_window(&app, window, &mode).await;
             }
         }
@@ -5226,7 +5253,11 @@ fn reposition_autohide_dock(app_handle: &AppHandle, dock_win: tauri::WebviewWind
                     );
                 }
                 if let Ok(hwnd) = dock_clone.hwnd() { re_assert_topmost(hwnd); }
-                let _ = dock_clone.show();
+                // Do not resurrect a dock that game_boost hid for a fullscreen
+                // game on this monitor; it is released when the game exits.
+                if !crate::game_boost::active() {
+                    let _ = dock_clone.show();
+                }
                 break;
             }
         }

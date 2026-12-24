@@ -273,7 +273,7 @@ pub async fn init_dock_window(app: &AppHandle, dock_win: tauri::WebviewWindow, m
     // starts its opening animation off-screen or jumps after appearing.
     if !was_visible {
         let ph = dock_win.outer_size().map(|s| s.height as i32).unwrap_or(0);
-        if ph <= 10 {
+        if ph <= 10 && !crate::game_boost::active() {
             let _ = dock_win.set_position(tauri::PhysicalPosition::new(-32000, -32000));
             let _ = dock_win.show();
         }
@@ -325,7 +325,7 @@ pub async fn init_dock_window(app: &AppHandle, dock_win: tauri::WebviewWindow, m
                             );
                         }
                         if let Ok(hwnd) = dock_clone.hwnd() { re_assert_topmost(hwnd); }
-                        if !dock_clone.is_visible().unwrap_or(false) {
+                        if !dock_clone.is_visible().unwrap_or(false) && !crate::game_boost::active() {
                             let _ = dock_clone.show();
                         }
                         let _ = app_clone.emit_to(label_clone.as_str(), "dock-positioned", true);
@@ -424,7 +424,15 @@ pub async fn change_dock_mode(app: AppHandle, mode: String) {
         .collect();
     for label in labels {
         if let Some(dock_win) = app.get_webview_window(&label) {
-            change_dock_mode_for_window(&app, dock_win, &mode).await;
+            // Respect a per-monitor override for this screen; only monitors
+            // without one follow the global mode being applied.
+            let effective = crate::monitors::resolve_mode_for_label_or(
+                &app,
+                crate::types::WindowKind::Dock,
+                &label,
+                &mode,
+            );
+            change_dock_mode_for_window(&app, dock_win, &effective).await;
         }
     }
 }
@@ -435,7 +443,12 @@ async fn change_dock_mode_for_window(app: &AppHandle, dock_win: tauri::WebviewWi
     if mode == "fixed" {
         register_dock_appbar(dock_win.clone());
     } else {
-        let _ = dock_win.show();
+        // While a fullscreen game owns the monitor game_boost has hidden this
+        // window on purpose; showing it here would flicker it over the game
+        // until the boost hides it again.
+        if !crate::game_boost::active() {
+            let _ = dock_win.show();
+        }
         if let Ok(hwnd) = dock_win.hwnd() {
             let hwnd_val = hwnd.0 as isize;
             tauri::async_runtime::spawn_blocking(move || {
@@ -515,7 +528,13 @@ pub async fn change_notch_mode(app: AppHandle, mode: String) {
         .collect();
     for label in labels {
         if let Some(main_win) = app.get_webview_window(&label) {
-            init_notch_window(&app, main_win, &mode).await;
+            let effective = crate::monitors::resolve_mode_for_label_or(
+                &app,
+                crate::types::WindowKind::Notch,
+                &label,
+                &mode,
+            );
+            init_notch_window(&app, main_win, &effective).await;
         }
     }
 }
@@ -542,7 +561,9 @@ pub async fn init_notch_window(app: &AppHandle, main_win: tauri::WebviewWindow, 
     if mode == "fixed" || bottom_right {
         register_appbar(main_win.clone());
     } else {
-        let _ = main_win.show();
+        if !crate::game_boost::active() {
+            let _ = main_win.show();
+        }
         if let Ok(hwnd) = main_win.hwnd() {
             let hwnd_val = hwnd.0 as isize;
             tauri::async_runtime::spawn_blocking(move || {

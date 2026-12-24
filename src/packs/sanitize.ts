@@ -100,9 +100,48 @@ export function sanitizeSvgMarkup(raw: string): string {
   }
 }
 
+/**
+ * Strictly sanitizes an intentionally open `<g ...>...</g` fragment used by
+ * pack spray rules (`twigOpen`), where `perimeterEngine` emits the closing
+ * `</g>` after appending the spray leaves. Balances a temporary `</g>`, runs
+ * the full DOMParser sanitizer, verifies a single root `<g>`, and strips only
+ * the synthetic closing tag so XSS protection stays intact.
+ */
+export function sanitizeSvgOpenGroupFragment(raw: string): string {
+  if (!raw) return "";
+  const trimmed = raw.trim();
+  if (!/^<\s*g[\s>]/i.test(trimmed) || /<\s*\/\s*g\s*>/i.test(trimmed)) {
+    return sanitizeSvgMarkup(raw);
+  }
+  const sanitized = sanitizeSvgMarkup(`${trimmed}</g>`);
+  if (!sanitized || typeof DOMParser === "undefined") {
+    return "";
+  }
+  try {
+    const doc = new DOMParser().parseFromString(
+      `<svg xmlns="http://www.w3.org/2000/svg">${sanitized}</svg>`,
+      "image/svg+xml"
+    );
+    if (doc.querySelector("parsererror")) return "";
+    const root = doc.documentElement;
+    if (root.children.length !== 1 || root.children[0].localName.toLowerCase() !== "g") {
+      return "";
+    }
+    const out = root.innerHTML.trim();
+    const m = /<\/\s*g\s*>$/i.exec(out);
+    if (!m) return "";
+    return out.slice(0, m.index);
+  } catch {
+    return "";
+  }
+}
+
 const CSS_COMMENT_RE = /\/\*[\s\S]*?\*\//g;
+// Keep the optional quote inside the lookahead so regex backtracking cannot
+// drop `['"]?` and falsely block valid quoted `url("data:image/svg+xml,...")`
+// assets (e.g. the marble pack's falling leaf sprites).
 const CSS_DANGER_RE =
-  /@import\b|expression\s*\(|image-set\s*\(|javascript:|vbscript:|<\/style|\\|url\(\s*['"]?\s*(?!data:image\/(?:svg\+xml|png|jpeg|jpg|webp|gif)[;,])/gi;
+  /@import\b|expression\s*\(|image-set\s*\(|javascript:|vbscript:|<\/style|\\|url\(\s*(?!['"]?\s*data:image\/(?:svg\+xml|png|jpeg|jpg|webp|gif)[;,])/gi;
 
 /**
  * Ensures pack stylesheets contain only safe styling & inline image data URIs

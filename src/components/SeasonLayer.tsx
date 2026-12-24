@@ -404,6 +404,22 @@ const AMBIENT_FRAME_MS = 1000 / 60;
  */
 const AMBIENT_SETTLE_MS = 180;
 
+/**
+ * How often the live garland animations are re-checked against the captured
+ * list. A pack stylesheet can land after the markup was drawn (first open of a
+ * window), and the CSS animations it defines are created later, outside the
+ * one-shot capture. Without this check they kept running at display rate on the
+ * dock for the rest of the session.
+ */
+const AMBIENT_RESYNC_MS = 1000;
+
+/**
+ * How often the pet's CSS animations are re-collected. They are paused by the
+ * stylesheet and advanced by hand in `stepPetAnim`, so newly created ones (a
+ * mood class, a re-rendered pet SVG) never run at display rate in between.
+ */
+const PET_ANIM_REFRESH_MS = 250;
+
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -2094,6 +2110,14 @@ export const SeasonLayer = memo(function SeasonLayer({
     ornGen: number;
     /** Time of the last ambient step, in ms. */
     ornAt: number;
+    /** Next time the garland animations are re-checked for late pack CSS. */
+    ornCheckAt: number;
+    /** Pet CSS animations (tail, blink, ears...) stepped by hand. */
+    petAnims: Animation[];
+    /** Next time the pet animation list is refreshed. */
+    petAnimsAt: number;
+    /** Time of the previous pet animation step, in ms. */
+    petStepAt: number;
     layerRect: DOMRect | null;
     wakeRaf: (() => void) | null;
     w: number;
@@ -2262,6 +2286,10 @@ export const SeasonLayer = memo(function SeasonLayer({
     ornaments: [] as Animation[],
     ornGen: -1,
     ornAt: 0,
+    ornCheckAt: 0,
+    petAnims: [] as Animation[],
+    petAnimsAt: 0,
+    petStepAt: 0,
     layerRect: null as DOMRect | null,
     wakeRaf: null as (() => void) | null,
     w: 0,
@@ -3398,6 +3426,8 @@ export const SeasonLayer = memo(function SeasonLayer({
     // instead of leaving the previous `d` on screen.
     simRef.current.dirtyDrift = true;
     simRef.current.pileDirty = true;
+    simRef.current.petStepAt = 0;
+    simRef.current.petAnimsAt = 0;
 
     let rafId = 0;
     let timeoutId = 0;
@@ -3449,10 +3479,18 @@ export const SeasonLayer = memo(function SeasonLayer({
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
 
+    const adoptAmbient = (live: Animation[]): void => {
+      const sim = simRef.current;
+      sim.ornaments = live;
+      sim.ornGen = sim.perimGen;
+      sim.ornAt = 0;
+      for (let i = 0; i < live.length; i++) live[i].pause();
+    };
+
     /**
      * Advances the garland's ambient CSS animations at AMBIENT_STEP_MS instead of
-     * letting them invalidate the ornament SVG on every display frame. The pet is
-     * a sibling element, not part of this SVG, so it keeps the compositor clock.
+     * letting them invalidate the ornament SVG on every display frame. The pet
+     * has its own stepper below.
      */
     const stepAmbient = (now: number, idleFrozen: boolean) => {
       const sim = simRef.current;
@@ -3465,12 +3503,29 @@ export const SeasonLayer = memo(function SeasonLayer({
         // all ~1500 nodes per frame for loops nobody can see yet, so wait until
         // the box has been still for a moment.
         if (now - sim.perimPaintAt < AMBIENT_SETTLE_MS) return;
-        const found = svg.getAnimations({ subtree: true });
-        sim.ornaments = found;
-        sim.ornGen = sim.perimGen;
-        sim.ornAt = 0;
-        for (const a of found) a.pause();
+        adoptAmbient(svg.getAnimations({ subtree: true }));
+        sim.ornCheckAt = now + AMBIENT_RESYNC_MS;
         return;
+      }
+      // A pack's stylesheet can be injected after its garland markup was drawn
+      // (first expansion of the dock is the common case). The animations it
+      // defines are created later and the one-shot capture above never saw them,
+      // so they kept running at display rate. Re-check once in a while and adopt
+      // anything new or unexpectedly running.
+      if (now >= sim.ornCheckAt) {
+        const live = svg.getAnimations({ subtree: true });
+        let stale = live.length !== sim.ornaments.length;
+        if (!stale) {
+          for (let i = 0; i < live.length; i++) {
+            const a = sim.ornaments[i];
+            if (live[i] !== a || a.playState === "running") {
+              stale = true;
+              break;
+            }
+          }
+        }
+        if (stale) adoptAmbient(live);
+        sim.ornCheckAt = now + AMBIENT_RESYNC_MS;
       }
       if (sim.ornAt === 0) {
         sim.ornAt = now;
@@ -3480,10 +3535,51 @@ export const SeasonLayer = memo(function SeasonLayer({
       const stepMs = idleFrozen ? AMBIENT_STEP_IDLE_MS : AMBIENT_STEP_MS;
       if (dt < stepMs) return;
       sim.ornAt = now;
-      // A stale list means the markup was replaced under us; keep the objects and
-      // let the gen check above re-capture on the next rebuild.
       for (let i = 0; i < sim.ornaments.length; i++) {
         const a = sim.ornaments[i];
+        if (a.playState !== "paused") continue;
+        const t = a.currentTime;
+        if (typeof t === "number") a.currentTime = t + dt;
+      }
+    };
+
+    /**
+     * Advances the pet's CSS animations from the same simulation tick.
+     *
+     * Chromium cannot composite transforms inside an inline SVG, so every
+     * display frame of the tail / ear / blink / breathe loops forced a style
+     * recalc and layout of the page (130+ layouts a second on a 144 Hz panel).
+     * The stylesheet keeps them paused; here they are stepped at the simulation
+     * rate and only while the pet is actually on screen.
+     */
+    const stepPetAnim = (now: number) => {
+      const sim = simRef.current;
+      const petEl = petRef.current;
+      if (!petEl) {
+        sim.petStepAt = 0;
+        return;
+      }
+      const dt = sim.petStepAt > 0 ? Math.min(100, Math.max(0, now - sim.petStepAt)) : 0;
+      sim.petStepAt = now;
+      // data-live=0 covers pets that are off / not rendered yet; opacity 0
+      // covers perched or cursor-following phases where the sprite is parked.
+      if (petEl.dataset.live !== "1" || petEl.style.opacity === "0") return;
+      if (now >= sim.petAnimsAt) {
+        sim.petAnimsAt = now + PET_ANIM_REFRESH_MS;
+        const raw = petEl.getAnimations({ subtree: true });
+        const found: Animation[] = [];
+        for (let i = 0; i < raw.length; i++) {
+          // Only CSS animations (tail, ears, blink, mood loops). Transitions
+          // such as the tongue or curl still play on their own.
+          if (typeof CSSAnimation === "undefined" || raw[i] instanceof CSSAnimation) {
+            found.push(raw[i]);
+          }
+        }
+        sim.petAnims = found;
+      }
+      if (dt <= 0) return;
+      for (let i = 0; i < sim.petAnims.length; i++) {
+        const a = sim.petAnims[i];
         if (a.playState !== "paused") continue;
         const t = a.currentTime;
         if (typeof t === "number") a.currentTime = t + dt;
@@ -3536,6 +3632,7 @@ export const SeasonLayer = memo(function SeasonLayer({
       }
 
       if (!isSnowSurface(sim.season)) stepAmbient(now, idleFrozen);
+      stepPetAnim(now);
       if (beat.noteCooldown > 0) beat.noteCooldown = Math.max(0, beat.noteCooldown - dt);
       if (audioReactiveOn && beat.energy > 0.002 && now - beat.lastAt > 180) {
         const decay = Math.pow(0.03, dt);

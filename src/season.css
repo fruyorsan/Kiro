@@ -882,6 +882,15 @@ html.perf-lite .season-layer {
   will-change: transform;
 }
 
+/* The pet's loops (tail, ears, blink, breathe, mood shivers...) live on SVG
+   children. Chromium cannot composite those transforms, so letting them run on
+   the display clock forced layout + style recalc every frame (130+ a second on a
+   144 Hz panel). They stay paused and are stepped by SeasonLayer.stepPetAnim. */
+.season-crab,
+.season-crab * {
+  animation-play-state: paused !important;
+}
+
 .season-crab .kiro-pack-pet-svg {
   display: flex;
   align-items: flex-end;

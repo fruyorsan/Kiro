@@ -12,6 +12,28 @@
  * old behaviour (the published release body), so this file is never required.
  */
 export const RELEASE_NOTES: Record<string, Record<string, string[]>> = {
+  "1.20.39": {
+    en: [
+      "Notch and dock performance: garland twinkles and pet animations no longer recalculate the page every frame; idle CPU and GPU use drops by more than half.",
+      "Multi-monitor: dock and notch modes, fullscreen detection and hover behaviour now follow each monitor separately.",
+      "Fixed the dock and notch flickering over fullscreen games, and the dock reopening as already hovered after being hidden.",
+    ],
+    tr: [
+      "Çentik ve dock performansı: süs parıltıları ve evcil hayvan animasyonları artık her karede sayfayı yeniden hesaplamıyor; boştaki CPU ve GPU kullanımı yarıdan fazla azaldı.",
+      "Çoklu monitör: dock ve çentik modları, tam ekran algılama ve üzerine gelme davranışı artık her ekran için ayrı çalışıyor.",
+      "Tam ekran oyunların üzerinde dock ve çentiğin titreşmesi ve gizlendikten sonra dock'un kendiliğinden açılması düzeltildi.",
+    ],
+  },
+  "1.20.38": {
+    en: [
+      "Bug fixes.",
+      "Preparation for upcoming versions.",
+    ],
+    tr: [
+      "Hata düzeltmeleri.",
+      "Gelecek sürümlere hazırlık.",
+    ],
+  },
   "1.20.36": {
     en: [
       "Desktop Roam (beta): right-click your floating pet to let it roam naturally across split/open windows and the desktop with smooth physics, velocity tilt and playful cursor reactions; hover and click it to stop.",

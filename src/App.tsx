@@ -3662,7 +3662,7 @@ function App() {
 
   const isCalendarMode = kiroMode === 'calendar';
   // Calendar, command center and shelf are big, dense panels; glass styles thicken the fill for them
-  const isPanelOpen = isHovered && (isCalendarMode || kiroMode === 'command-center' || kiroMode === 'shelf');
+  const isPanelOpen = isHovered && (isCalendarMode || kiroMode === 'command-center' || kiroMode === 'shelf' || kiroMode === 'whats-new' || kiroMode === 'tour' || kiroMode === 'agent');
 
   // Album tints the whole notch, collapsed pill included. The expanded state
   // reads --kiro-bg-expanded and the muted/border vars live on :root, so all
@@ -5459,6 +5459,7 @@ function App() {
             topRadius={isImpacted && !notchBottomRight ? 0 : 18}
             flare={notchBottomRight ? 0 : (isImpacted ? 13 : 0)}
             bottomRadius={isCalendarMode ? 28 : 18}
+            closed={notchBottomRight}
             paused={!isTimerRunning}
             finished={isTimerFinished}
             title={`${formatTimerTime(timerSeconds)} (${Math.round(timerProgressRatio * 100)}%)`}
@@ -5471,6 +5472,7 @@ function App() {
             topRadius={isImpacted && !notchBottomRight ? 0 : 18}
             flare={notchBottomRight ? 0 : (isImpacted ? 13 : 0)}
             bottomRadius={isCalendarMode ? 28 : 18}
+            closed={notchBottomRight}
             paused={!pomo.running}
             finished={false}
             variant={pomo.phase === 'focus' ? 'pomo-focus' : 'pomo-break'}

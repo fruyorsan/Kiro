@@ -178,6 +178,26 @@ pub fn resolve_mode_for_label(app: &AppHandle, kind: WindowKind, label: &str) ->
         .unwrap_or(default_mode)
 }
 
+/// Like `resolve_mode_for_label`, but uses a caller-supplied fallback instead
+/// of the stored global key when this monitor has no override. Used by mode
+/// changes that already carry the new global mode and must not clobber a
+/// per-monitor override on another screen.
+pub fn resolve_mode_for_label_or(app: &AppHandle, kind: WindowKind, label: &str, fallback: &str) -> String {
+    let (_, map_key) = mode_setting_keys(kind);
+    let fallback_mode = normalize_mode(kind, fallback);
+
+    if available_monitors(app).len() < 2 {
+        return fallback_mode;
+    }
+    let Some(monitor) = monitor_for_window_label(app, kind, label) else { return fallback_mode };
+    let Some(monitor_id) = monitor.name().cloned() else { return fallback_mode };
+    let Some(map_json) = get_setting_str(app, map_key) else { return fallback_mode };
+    let Ok(map) = serde_json::from_str::<HashMap<String, String>>(&map_json) else { return fallback_mode };
+    map.get(&monitor_id)
+        .map(|m| normalize_mode(kind, m))
+        .unwrap_or(fallback_mode)
+}
+
 /// Sets the mode override for whichever monitor a window is currently on,
 /// so an in-notch/in-dock mode switcher affects only that screen.
 pub fn set_mode_for_label(app: &AppHandle, kind: WindowKind, label: &str, mode: &str) -> Result<(), String> {

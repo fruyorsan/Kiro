@@ -505,7 +505,8 @@ function renderVineGarland(
       const len = rule.baseLen + count * rule.stepLen;
       const sc = ornScale * 1.08;
       const twigDeg = outAng + tilt * 0.55;
-      let out = interpolate(bp.templates[rule.twigTemplate], {
+      const twigTpl = bp.templates[rule.twigTemplate];
+      const twigHtml = interpolate(twigTpl, {
         x: fmt(ox),
         y: fmt(oy),
         ang: fmt(twigDeg),
@@ -513,6 +514,13 @@ function renderVineGarland(
         halfLen: fmt(len * 0.5),
         len: fmt(len),
       });
+      // Only close the group if the twig template actually opened an unclosed
+      // `<g>`. Otherwise an orphan `</g>` prematurely closes the outer
+      // `.season-perim-vine` group and breaks SVG XML rasterization.
+      const openGCount = (twigHtml.match(/<\s*g[\s>]/gi) || []).length;
+      const closeGCount = (twigHtml.match(/<\s*\/\s*g\s*>/gi) || []).length;
+      const twigNeedsClose = openGCount > closeGCount;
+      let out = twigHtml;
       for (let i = 0; i < count; i++) {
         const t = (i + 1) / (count + 0.55);
         const lx = len * t;
@@ -530,8 +538,8 @@ function renderVineGarland(
       }
       const tipTpl = rule.tipTemplate ? bp.templates[rule.tipTemplate] : undefined;
       if (tipTpl && isDynamicMarkup(tipTpl)) {
-        out += `</g>`;
-        pushOrn(out);
+        if (twigNeedsClose) out += `</g>`;
+        if (twigHtml) pushOrn(out);
         const rad = (twigDeg * Math.PI) / 180;
         const cos = Math.cos(rad);
         const sin = Math.sin(rad);
@@ -569,8 +577,8 @@ function renderVineGarland(
             delay: "0",
           });
         }
-        out += `</g>`;
-        pushOrn(out);
+        if (twigNeedsClose) out += `</g>`;
+        if (twigHtml) pushOrn(out);
       }
       return true;
     }

@@ -431,15 +431,6 @@ pub fn open_native_tray(anchor: Option<(i32, i32)>) {
     }
 }
 
-fn all_taskbars() -> Vec<HWND> {
-    let mut taskbars = Vec::new();
-    if let Ok(primary) = find_window(c"Shell_TrayWnd") {
-        taskbars.push(primary);
-    }
-    taskbars.extend(crate::utils::secondary_taskbars());
-    taskbars
-}
-
 pub fn schedule_taskbar_layout_refresh() {
     static SCHEDULED: AtomicBool = AtomicBool::new(false);
     if SCHEDULED.swap(true, Ordering::SeqCst) {
@@ -457,7 +448,14 @@ pub fn schedule_taskbar_layout_refresh() {
             return;
         }
 
-        let taskbars = all_taskbars();
+        // Only the primary taskbar takes part in the layout refresh. Secondary
+        // taskbars (one per extra monitor) must stay hidden: showing them here
+        // for half a second on every dock init raced the secondary dock and the
+        // taskbar re-hide loops on multi-monitor setups.
+        let mut taskbars = Vec::new();
+        if let Ok(primary) = find_window(c"Shell_TrayWnd") {
+            taskbars.push(primary);
+        }
         let originals: Vec<(HWND, i32)> = taskbars
             .iter()
             .map(|&hwnd| (hwnd, unsafe { GetWindowLongA(hwnd, GWL_EXSTYLE) }))
