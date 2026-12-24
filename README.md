@@ -1,6 +1,6 @@
 <div align="center">
 
-[![Watch the Kiro v9 demo (70 seconds)](docs/media/poster.webp)](https://fruyorsan.github.io/Kiro/media/kiro-demo.mp4)
+https://github.com/user-attachments/assets/4fc69b7d-97bb-4793-8c7a-79b0597e1aa0
 
 <sub>70 seconds: the notch, live panels, seasonal effects, desktop widgets, AI in the notch and the dock.</sub>
 
