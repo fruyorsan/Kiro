@@ -184,7 +184,8 @@ pub fn start_worker(app: AppHandle) {
             }
 
             while !crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
-                std::thread::sleep(std::time::Duration::from_millis(600));
+                let clip_sleep_ms = if crate::power_mode::battery_lite() { 1400 } else { 600 };
+                std::thread::sleep(std::time::Duration::from_millis(clip_sleep_ms));
                 if crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
                     break;
                 }
@@ -196,7 +197,10 @@ pub fn start_worker(app: AppHandle) {
                         continue;
                     }
                     if let Some(txt) = read_clipboard_unicode() {
-                        push_text(&app, txt);
+                        let changed = push_text(&app, txt.clone());
+                        if changed {
+                            crate::phone_drop::on_pc_clipboard_changed(&txt);
+                        }
                     }
                 }
             }

@@ -299,7 +299,12 @@ pub fn init(app: &AppHandle) {
                 // saver's `LAST_INTERACTION_MS`: that worker refreshes it every
                 // second while the cursor rests near a hot edge or the desktop
                 // is in front, which is exactly when the user is away.
-                set_active(&app, crate::memory_saver::system_idle_ms() >= ENTER_IDLE_MS);
+                let idle_threshold = if crate::power_mode::battery_lite() {
+                    45_000
+                } else {
+                    ENTER_IDLE_MS
+                };
+                set_active(&app, crate::memory_saver::system_idle_ms() >= idle_threshold);
             }
         })
         .ok();

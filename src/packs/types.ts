@@ -310,7 +310,84 @@ export interface VineGarlandBlueprint {
   animatedPasses?: AnimatedPass[];
 }
 
-export type PerimeterBlueprint = TentaclePerimeterBlueprint | VineGarlandBlueprint;
+export interface AtelierRailSpec {
+  shadow: string;
+  outer: string;
+  primary: string;
+  highlight: string;
+  innerHairline: string;
+  widthOuter: number;
+  widthPrimary: number;
+  widthHighlight: number;
+  innerOffset: number;
+  tickStep: number;
+  tickColor: string;
+  cornerAccent: string;
+  holoOffset?: number;
+  holoColor?: string;
+  beamColor?: string;
+  beamHighlight?: string;
+  cornerBracketColor?: string;
+  flankFrac?: number;
+}
+
+export interface AtelierAnchorSpec {
+  id: string;
+  template: string;
+  fracCompact?: number;
+  fracNotch?: number;
+  fracDock?: number;
+  normalOffset?: number;
+  scale?: number;
+  dynamic?: boolean;
+  onlyWhenWide?: boolean;
+  rotateWithNormal?: boolean;
+}
+
+export interface AtelierPendulumSpec {
+  template: string;
+  fracNotch?: number;
+  fracDock?: number;
+  dropNotch: number;
+  dropDock: number;
+  scale?: number;
+  delay?: number;
+  flankSide?: "left" | "right";
+}
+
+export interface AtelierTelemetryBarsSpec {
+  color: string;
+  accent: string;
+  count: number;
+  spanHalf: number;
+  barMaxLen: number;
+}
+
+export interface AtelierMotesSpec {
+  template: string;
+  templateAlt?: string;
+  step: number;
+  minCount: number;
+  maxCount: number;
+  spread: number;
+}
+
+export interface AtelierFrameBlueprint {
+  mode: "atelierFrame";
+  defs?: string;
+  lightsClass?: string;
+  rail: AtelierRailSpec;
+  templates: Record<string, string>;
+  anchors: AtelierAnchorSpec[];
+  pendulums?: AtelierPendulumSpec[];
+  telemetryBars?: AtelierTelemetryBarsSpec;
+  motes?: AtelierMotesSpec;
+}
+
+export type PerimeterBlueprint =
+  | TentaclePerimeterBlueprint
+  | VineGarlandBlueprint
+  | AtelierFrameBlueprint;
 
 export interface KiroPackV1 {
   format: "kiropack-v1";

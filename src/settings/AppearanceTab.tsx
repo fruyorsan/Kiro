@@ -269,6 +269,7 @@ export function AppearanceTab({
     { value: "onyx", label: t("appearance.season.onyx"), tone: "onyx" },
     { value: "maple", label: t("appearance.season.maple"), tone: "maple" },
     { value: "sakura", label: t("appearance.season.sakura"), tone: "sakura" },
+    { value: "maestro", label: t("appearance.season.maestro"), tone: "maestro" },
     { value: "blush", label: t("appearance.season.blush"), tone: "blush" },
     { value: "lotus", label: t("appearance.season.lotus"), tone: "lotus" },
     { value: "tentacle", label: t("appearance.season.tentacle"), tone: "tentacle" },
@@ -560,6 +561,14 @@ export function AppearanceTab({
                           <path d="M7.1 18.6c-1.3-1-.8-3.4 1.3-4.6 1.2-.6 2.1-.8 2.9-.7.3.7.4 1.7 0 2.9-.8 2.4-2.9 3.4-4.2 2.4z" fill="currentColor" fillOpacity="0.2" />
                           <path d="M4.2 9.2c.5-1.5 2.9-1.9 4.8-.4 1 .9 1.4 1.8 1.6 2.5-.5.5-1.4 1-2.7 1-2.5.1-4.2-1.6-3.7-3.1z" fill="currentColor" fillOpacity="0.2" />
                           <circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none" />
+                        </svg>
+                      )}
+                      {opt.value === "maestro" && (
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                          <circle cx="12" cy="12" r="8.5" fill="currentColor" fillOpacity="0.16" />
+                          <circle cx="12" cy="12" r="5" strokeDasharray="2.5 1.8" />
+                          <polygon points="12,8.4 15.2,14 8.8,14" fill="currentColor" fillOpacity="0.4" />
+                          <circle cx="12" cy="12.2" r="1.2" fill="currentColor" stroke="none" />
                         </svg>
                       )}
                       {opt.value === "off" && (

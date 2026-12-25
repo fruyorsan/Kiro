@@ -90,6 +90,32 @@ export function applyGpuOffMode(on: boolean) {
   document.documentElement.classList.toggle("gpu-off", on);
 }
 
+let batteryLite = false;
+const batteryLiteListeners = new Set<(on: boolean) => void>();
+
+function setBatteryLiteState(next: boolean) {
+  if (batteryLite === next) return;
+  batteryLite = next;
+  for (const listener of batteryLiteListeners) {
+    try {
+      listener(next);
+    } catch {
+      /* ignore listener errors */
+    }
+  }
+}
+
+export function isBatteryLite(): boolean {
+  return batteryLite;
+}
+
+export function subscribeBatteryLite(cb: (on: boolean) => void): () => void {
+  batteryLiteListeners.add(cb);
+  return () => {
+    batteryLiteListeners.delete(cb);
+  };
+}
+
 let autoEngaged = false;
 let manualEngaged = typeof localStorage !== "undefined" && localStorage.getItem("kiro-fps-boost-throttled") === "true";
 /** True while the backend is in anti-cheat silent mode for a fullscreen game. */
@@ -135,6 +161,13 @@ export function initPerfMode(pauseAnimationsForWindow = true) {
     }
   });
 
+  const unlistenPower = listen<{ onBattery: boolean; batterySaver: boolean; batteryLite: boolean }>(
+    "power-mode",
+    (event) => {
+      setBatteryLiteState(Boolean(event.payload?.batteryLite));
+    },
+  );
+
   // Sync in case the mode engaged before this window finished loading.
   invoke<boolean>("get_perf_mode")
     .then((on) => {
@@ -147,6 +180,11 @@ export function initPerfMode(pauseAnimationsForWindow = true) {
       gameCompat = !!on;
     })
     .catch(() => {});
+  invoke<{ batteryLite: boolean }>("get_power_mode")
+    .then((pm) => {
+      setBatteryLiteState(Boolean(pm?.batteryLite));
+    })
+    .catch(() => {});
 
   updateEffectiveMode();
 
@@ -154,5 +192,6 @@ export function initPerfMode(pauseAnimationsForWindow = true) {
     unlistenPerf.then((off) => off()).catch(() => {});
     unlistenGameCompat.then((off) => off()).catch(() => {});
     unlistenSettings.then((off) => off()).catch(() => {});
+    unlistenPower.then((off) => off()).catch(() => {});
   };
 }

@@ -265,6 +265,46 @@ function sanitizePack(raw: KiroPackV1): KiroPackV1 {
           }))
         : [],
     };
+  } else if (raw.perimeter && raw.perimeter.mode === "atelierFrame") {
+    const cleanToken = (v: unknown) =>
+      typeof v === "string" ? v.replace(/["'<>\\]/g, "") : "";
+    const bp = raw.perimeter;
+    const templates: Record<string, string> = {};
+    for (const [k, v] of Object.entries(bp.templates ?? {})) {
+      templates[k] = sanitizeSvgMarkup(v);
+    }
+    clean.perimeter = {
+      ...bp,
+      defs: bp.defs ? sanitizeSvgMarkup(bp.defs) : undefined,
+      lightsClass:
+        bp.lightsClass && /^[a-zA-Z0-9 _-]+$/.test(bp.lightsClass)
+          ? bp.lightsClass
+          : "atelier-lights",
+      rail: {
+        ...bp.rail,
+        shadow: cleanToken(bp.rail.shadow),
+        outer: cleanToken(bp.rail.outer),
+        primary: cleanToken(bp.rail.primary),
+        highlight: cleanToken(bp.rail.highlight),
+        innerHairline: cleanToken(bp.rail.innerHairline),
+        tickColor: cleanToken(bp.rail.tickColor),
+        cornerAccent: cleanToken(bp.rail.cornerAccent),
+        holoColor: bp.rail.holoColor ? cleanToken(bp.rail.holoColor) : undefined,
+        beamColor: bp.rail.beamColor ? cleanToken(bp.rail.beamColor) : undefined,
+        beamHighlight: bp.rail.beamHighlight ? cleanToken(bp.rail.beamHighlight) : undefined,
+        cornerBracketColor: bp.rail.cornerBracketColor
+          ? cleanToken(bp.rail.cornerBracketColor)
+          : undefined,
+      },
+      telemetryBars: bp.telemetryBars
+        ? {
+            ...bp.telemetryBars,
+            color: cleanToken(bp.telemetryBars.color),
+            accent: cleanToken(bp.telemetryBars.accent),
+          }
+        : undefined,
+      templates,
+    };
   }
   return clean;
 }

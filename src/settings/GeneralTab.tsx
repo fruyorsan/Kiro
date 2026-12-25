@@ -1,4 +1,4 @@
-import { Power, Download, Clock, History, BatteryWarning, RefreshCw, LogOut, Languages, MemoryStick, Zap, Gamepad2, Sparkles, KeyRound, Cpu, Rocket, Lock } from "lucide-react";
+import { Power, Download, Clock, History, BatteryWarning, BatteryCharging, RefreshCw, LogOut, Languages, MemoryStick, Zap, Gamepad2, Sparkles, KeyRound, Cpu, Rocket, Lock } from "lucide-react";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
@@ -404,6 +404,12 @@ export function GeneralTab({
   const t = useT();
   const [uiFont, setUiFontState] = useState<UiFont>(readUiFont);
   const [greetingOn, setGreetingOn] = useState(() => localStorage.getItem("kiro-startup-greeting") !== "false");
+  const [batteryOpt, setBatteryOpt] = useState(() => localStorage.getItem("kiro-battery-opt") !== "false");
+  const toggleBatteryOpt = () => {
+    const next = !batteryOpt;
+    setBatteryOpt(next);
+    persist("kiro-battery-opt", String(next));
+  };
   const persist = (key: string, value: string) => {
     localStorage.setItem(key, value);
     invoke("save_setting", { key, value }).catch(console.error);
@@ -543,6 +549,19 @@ export function GeneralTab({
             <span className="slider"></span>
           </label>
         </SettingRow>
+
+        {hasBattery && (
+          <SettingRow
+            icon={BatteryCharging}
+            label={t("general.batteryOpt")}
+            desc={t("general.batteryOpt.desc")}
+          >
+            <label className="toggle-switch">
+              <input type="checkbox" checked={batteryOpt} onChange={toggleBatteryOpt} />
+              <span className="slider"></span>
+            </label>
+          </SettingRow>
+        )}
 
         {hasBattery && (
           <SettingRow

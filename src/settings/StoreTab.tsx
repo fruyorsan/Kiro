@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Boxes, Check, Crown, Diamond, Eye, Flower2, Gem, Heart, KeyRound, LayoutGrid, PawPrint, RefreshCw, Skull, Sparkles, Square, Sunset, Trash2, Wand2, Waves, Wine } from "lucide-react";
+import { Boxes, Check, Cpu, Crown, Diamond, Eye, Flower2, Gem, Heart, KeyRound, LayoutGrid, PawPrint, RefreshCw, Skull, Sparkles, Square, Sunset, Trash2, Wand2, Waves, Wine } from "lucide-react";
 import { currentLanguage, useT } from "../i18n";
 import { hasLoadedPack, useInstalledPacks } from "../packs/packStore";
 import {
@@ -113,6 +113,7 @@ function ThemeIcon({ theme }: { theme: SeasonEffect }) {
   if (theme === "lotus") return <Flower2 size={19} strokeWidth={1.7} />;
   if (theme === "maple") return <Sparkles size={19} strokeWidth={1.7} />;
   if (theme === "sakura") return <Flower2 size={19} strokeWidth={1.7} />;
+  if (theme === "maestro") return <Cpu size={19} strokeWidth={1.7} />;
   return <Waves size={19} strokeWidth={1.7} />;
 }
 
@@ -409,6 +410,7 @@ export function StoreTab() {
             <span><Check size={13} /> {t("store.hero.perk3")}</span>
             <span><Check size={13} /> {t("store.hero.perk4")}</span>
             <span><Check size={13} /> {t("store.hero.perk5")}</span>
+            <span><Check size={13} /> {t("store.hero.perk6")}</span>
           </div>
         </div>
         <div className="store-hero-buy">

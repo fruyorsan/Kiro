@@ -30,6 +30,7 @@ import { NotchWhatsNew } from "./components/NotchWhatsNew";
 import { useStopwatch } from "./hooks/useStopwatch";
 import { t as translate, useT, dateLocale } from "./i18n";
 import { NotchShelf, useShelf } from "./components/NotchShelf";
+import { NotchPhoneDrop } from "./components/NotchPhoneDrop";
 import { parseCcLayout, parsePanelOrder, resolveCcLayout, type CcKind } from "./panelOrder";
 import { NotchProgressBorder } from "./components/NotchProgressBorder";
 import { WellbeingHubIcon, WellbeingHubPanel, type WellbeingTab } from "./components/FocusPomodoroPanel";
@@ -90,6 +91,7 @@ import {
   LogOut,
   Music,
   CalendarDays,
+  QrCode,
 } from "lucide-react";
 import {
   NotchMascotEyes,
@@ -749,6 +751,49 @@ function App() {
     }
   }, []);
   const [breathPinned, setBreathPinned] = useState(false);
+  const [phoneDropPinned, setPhoneDropPinned] = useState(false);
+  const [phoneDropPickerOpen, setPhoneDropPickerOpen] = useState(false);
+  const [phoneDropActive, setPhoneDropActive] = useState(false);
+  useEffect(() => {
+    let lanOn = false;
+    let cloudOn = false;
+    let alive = true;
+    void invoke<{ lan: { active: boolean } | null; cloud: { active: boolean } | null }>("phone_drop_state")
+      .then((snap) => {
+        if (!alive) return;
+        lanOn = Boolean(snap?.lan?.active);
+        cloudOn = Boolean(snap?.cloud?.active);
+        setPhoneDropActive(lanOn || cloudOn);
+      })
+      .catch(() => {});
+    const offLan = listen("phone-drop-lan-closed", () => {
+      lanOn = false;
+      void invoke<{ lan: { active: boolean } | null; cloud: { active: boolean } | null }>("phone_drop_state")
+        .then((snap) => {
+          if (!alive) return;
+          lanOn = Boolean(snap?.lan?.active);
+          cloudOn = Boolean(snap?.cloud?.active);
+          setPhoneDropActive(lanOn || cloudOn);
+        })
+        .catch(() => setPhoneDropActive(cloudOn));
+    });
+    const offCloud = listen("phone-drop-cloud-closed", () => {
+      cloudOn = false;
+      void invoke<{ lan: { active: boolean } | null; cloud: { active: boolean } | null }>("phone_drop_state")
+        .then((snap) => {
+          if (!alive) return;
+          lanOn = Boolean(snap?.lan?.active);
+          cloudOn = Boolean(snap?.cloud?.active);
+          setPhoneDropActive(lanOn || cloudOn);
+        })
+        .catch(() => setPhoneDropActive(lanOn));
+    });
+    return () => {
+      alive = false;
+      void offLan.then((fn) => fn());
+      void offCloud.then((fn) => fn());
+    };
+  }, []);
   const showConnections = !settingsLegacyMode && ccView !== 'main';
   const [lanStatus, setLanStatus] = useState<{ present: boolean; connected: boolean; name: string } | null>(null);
   const showLan = !settingsLegacyMode && !!lanStatus?.connected && !(wifiStatus?.enabled && wifiStatus.connected);
@@ -1585,8 +1630,8 @@ function App() {
   const [ccLayout, setCcLayout] = useState(() => parseCcLayout(localStorage.getItem("kiro-cc-layout")));
   const ccResolved = resolveCcLayout(ccLayout);
   // Control center pager: 0 is the tiles/actions/sliders page, 1 is the
-  // system/widgets page. Kept as a plain index so more pages can be appended.
-  const CC_PAGE_COUNT = 2;
+  // system/widgets page, 2 is Kiro Drop (QR phone file transfer).
+  const CC_PAGE_COUNT = 3;
   const [ccPage, setCcPage] = useState(0);
   const [desktopWidgets, setDesktopWidgets] = useState<DesktopWidgetsState>({ enabled: [], positions: {} });
   const [powerConfirm, setPowerConfirm] = useState<null | "sleep" | "restart" | "shutdown">(null);
@@ -2146,14 +2191,17 @@ function App() {
 
   const breathActive = wellbeingOpen && wellbeingTab === "breath";
 
+  const phoneDropHeld =
+    kiroMode === 'command-center' && ccPage === 2 && (phoneDropPinned || phoneDropPickerOpen);
+
   useEffect(() => {
     if (ccView !== 'main' && (!isHovered || kiroMode !== 'command-center')) setCcView('main');
-    if (ccPage !== 0 && (!isHovered || kiroMode !== 'command-center')) setCcPage(0);
+    if (ccPage !== 0 && !phoneDropHeld && (!isHovered || kiroMode !== 'command-center')) setCcPage(0);
     if (wellbeingOpen && ((!isHovered && !(wellbeingTab === "breath" && breathPinned)) || kiroMode !== 'command-center')) {
       setWellbeingOpen(false);
       setBreathPinned(false);
     }
-  }, [ccView, ccPage, wellbeingOpen, wellbeingTab, breathPinned, isHovered, kiroMode]);
+  }, [ccView, ccPage, phoneDropHeld, wellbeingOpen, wellbeingTab, breathPinned, isHovered, kiroMode]);
 
   // Lightweight 60s hydration reminder check (runs only on primary notch window).
   useEffect(() => {
@@ -2220,7 +2268,7 @@ function App() {
     const stops: { mode: typeof kiroMode; page?: number }[] = [];
     for (const m of availableNotchModes()) {
       if (m === 'status' || m === 'shelf') continue;
-      if (m === 'command-center') stops.push({ mode: m, page: 0 }, { mode: m, page: 1 });
+      if (m === 'command-center') stops.push({ mode: m, page: 0 }, { mode: m, page: 1 }, { mode: m, page: 2 });
       else stops.push({ mode: m });
     }
     return stops;
@@ -2242,7 +2290,10 @@ function App() {
     if (next.mode !== 'music') setMusicPinned(false);
     if (next.mode === 'command-center') {
       setCcPage(next.page ?? 0);
+      setPhoneDropPinned(false);
       setCcView('main');
+    } else {
+      setPhoneDropPinned(false);
     }
     setKiroMode(next.mode);
     return true;
@@ -2250,6 +2301,7 @@ function App() {
 
   const goCcPage = (dir: 1 | -1) => {
     setCcView('main');
+    setPhoneDropPinned(false);
     setCcPage((p) => (p + dir + CC_PAGE_COUNT) % CC_PAGE_COUNT);
   };
 
@@ -2906,6 +2958,23 @@ function App() {
       await invoke("open_settings_window");
     } catch (e) {
       console.error("Failed to open settings window:", e);
+    }
+  }, []);
+
+  const openStoreWindow = useCallback(async () => {
+    try {
+      let sent = false;
+      const off = await listen("settings-ready", () => {
+        if (sent) return;
+        sent = true;
+        void emit("settings-navigate", "store");
+        off();
+      });
+      await invoke("open_settings_window");
+      void emit("settings-navigate", "store");
+      window.setTimeout(() => off(), 4000);
+    } catch (e) {
+      console.error("Failed to open store window:", e);
     }
   }, []);
 
@@ -3584,7 +3653,7 @@ function App() {
       return Math.max(330, Math.min(150 + shelf.items.length * 78, 520));
     }
     if (isCalendarMode) return Math.max(calendarColumn && showClockColumn ? 480 : calendarColumn ? 310 : 270, 140 + dualClockExtra);
-    if (kiroMode === 'command-center' && isHovered) {
+    if (kiroMode === 'command-center' && (isHovered || phoneDropHeld)) {
       const totalWidgets = statusWidgets.left.length + statusWidgets.right.length;
       return Math.max(390, Math.min(200 + totalWidgets * 65, 480)) + dualClockExtra;
     }
@@ -3640,7 +3709,7 @@ function App() {
     }
     if (kiroMode === 'calendar') return calendarColumn ? (caldav.connected ? 372 : 330) : 262;
     if (kiroMode === 'command-center') {
-      if (!isHovered) return 36;
+      if (!isHovered && !phoneDropHeld) return 36;
       const tileRows = Math.ceil(ccResolved.tiles.length / 2);
       const tilesH = tileRows ? tileRows * 42 + (tileRows - 1) * 10 + 14 : 0;
       const buttonsH = ccResolved.buttons.length ? 44 : 0;
@@ -3662,7 +3731,7 @@ function App() {
 
   const isCalendarMode = kiroMode === 'calendar';
   // Calendar, command center and shelf are big, dense panels; glass styles thicken the fill for them
-  const isPanelOpen = isHovered && (isCalendarMode || kiroMode === 'command-center' || kiroMode === 'shelf' || kiroMode === 'whats-new' || kiroMode === 'tour' || kiroMode === 'agent');
+  const isPanelOpen = (isHovered || phoneDropHeld) && (isCalendarMode || kiroMode === 'command-center' || kiroMode === 'shelf' || kiroMode === 'whats-new' || kiroMode === 'tour' || kiroMode === 'agent');
 
   // Album tints the whole notch, collapsed pill included. The expanded state
   // reads --kiro-bg-expanded and the muted/border vars live on :root, so all
@@ -3795,7 +3864,7 @@ function App() {
           clearTimeout(shelfCollapseTimer.current);
           expandedSinceRef.current = 0;
           setIsHovered(true);
-          if (aiOpen || (breathActive && breathPinned) || (isMusicMode && musicPinned) || pomoAlert) return;
+          if (aiOpen || (breathActive && breathPinned) || (isMusicMode && musicPinned) || phoneDropHeld || pomoAlert) return;
           // An update card that has not been dismissed yet owns the first
           // reveal: it is the reason the user is looking at the notch.
           if (whatsNewOpen && kiroMode !== 'whats-new') {
@@ -3832,7 +3901,7 @@ function App() {
           if (e && pointerOnSnowman(e)) return;
           // Keep the notch open while the AI conversation is on screen so the
           // user can type and read without the panel collapsing under them.
-          if (aiOpen || (breathActive && breathPinned) || (isMusicMode && musicPinned)) return;
+          if (aiOpen || (breathActive && breathPinned) || (isMusicMode && musicPinned) || phoneDropHeld) return;
           if (pomoAlert) {
             setIsHovered(false);
             return;
@@ -5018,6 +5087,22 @@ function App() {
                         <BatterySaverIcon />
                       </button>
                       <button
+                        className={`cc-circular-btn pdrop-shortcut-btn${phoneDropActive ? ' active' : ''}`}
+                        {...tip(t("drop.openTip"))}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setAiOpen(false);
+                          setWellbeingOpen(false);
+                          setBreathPinned(false);
+                          setCcView('main');
+                          setPhoneDropPinned(false);
+                          setCcPage(2);
+                        }}
+                      >
+                        <QrCode size={15} strokeWidth={2} />
+                        {phoneDropActive && <span className="pdrop-live-dot" aria-hidden="true" />}
+                      </button>
+                      <button
                         className="cc-circular-btn"
                         style={ccStyle("buttons", "tray")}
                         {...tip(t("cc.tray"))}
@@ -5096,6 +5181,24 @@ function App() {
                         <span className="cc-classic-percentage">{currentBrightness}%</span>
                       </div>
                     </div>
+                    </div>
+                    ) : ccPage === 2 ? (
+                    <div className="cc-page cc-page-pdrop">
+                      <NotchPhoneDrop
+                        pinned={phoneDropPinned}
+                        onTogglePin={() => setPhoneDropPinned((v) => !v)}
+                        onClose={() => {
+                          setPhoneDropPinned(false);
+                          setPhoneDropPickerOpen(false);
+                          setCcPage(0);
+                        }}
+                        onOpenStore={() => {
+                          setPhoneDropPinned(false);
+                          void openStoreWindow();
+                        }}
+                        onPickerOpenChange={setPhoneDropPickerOpen}
+                        onActiveChange={setPhoneDropActive}
+                      />
                     </div>
                     ) : (
                     <div className="cc-page cc-page-system">
@@ -5295,7 +5398,7 @@ function App() {
                               aria-selected={ccPage === index}
                               aria-label={t("cc.pageLabel", { n: index + 1 })}
                               className={`cc-pager-dot${ccPage === index ? ' active' : ''}`}
-                              onClick={(e) => { e.stopPropagation(); setCcView('main'); setCcPage(index); }}
+                              onClick={(e) => { e.stopPropagation(); setCcView('main'); setPhoneDropPinned(false); setCcPage(index); }}
                             />
                           ))}
                         </div>
@@ -5339,6 +5442,18 @@ function App() {
                       onDragOutEnd={() => {
                         shelfDrag.current = { active: false, until: Date.now() + 2500 };
                         deferShelfCollapse();
+                      }}
+                      onSendToPhone={(paths) => {
+                        void invoke("phone_drop_lan_add_files", { paths })
+                          .then(() => {
+                            setPhoneDropActive(true);
+                            setPhoneDropPinned(true);
+                            setCcView('main');
+                            setCcPage(2);
+                            setKiroMode('command-center');
+                            setIsHovered(true);
+                          })
+                          .catch(() => {});
                       }}
                     />
                   </motion.div>

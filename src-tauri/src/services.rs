@@ -847,7 +847,14 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
                         } else if idle_since.elapsed() > std::time::Duration::from_secs(15) {
                             return Ok(());
                         }
-                        std::thread::sleep(std::time::Duration::from_millis(if idle { 200 } else { 32 }));
+                        let audio_sleep = if crate::power_mode::battery_lite() {
+                            if idle { 350 } else { 66 }
+                        } else if idle {
+                            200
+                        } else {
+                            32
+                        };
+                        std::thread::sleep(std::time::Duration::from_millis(audio_sleep));
 
                         // Performance mode engaged (a game went fullscreen) or the
                         // user went idle: close the capture stream now instead of
@@ -1095,6 +1102,8 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 // back the idle poll off instead of waking five times a second.
                 let idle_wait = if crate::perf::active() {
                     std::time::Duration::from_millis(1000)
+                } else if crate::power_mode::battery_lite() {
+                    std::time::Duration::from_millis(450)
                 } else {
                     IDLE_POLL
                 };
@@ -1910,7 +1919,13 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
             }
             // Fullscreen apps hide the dock/notch anyway, so do not keep waking
             // up this often while one owns the screen.
-            let tick_ms = if crate::perf::active() { 500 } else { 200 };
+            let tick_ms = if crate::perf::active() {
+                500
+            } else if crate::power_mode::battery_lite() {
+                400
+            } else {
+                200
+            };
             std::thread::sleep(std::time::Duration::from_millis(tick_ms));
         }
     });
@@ -2835,7 +2850,8 @@ fn start_mouse_worker(app_handle: AppHandle) {
             emit_season_pointers(&app_handle, cursor);
             // 16 ms keeps edge reveals feeling immediate without making the
             // worker churn; the per-pass body now reads only cached values.
-            std::thread::sleep(Duration::from_millis(16));
+            let mouse_sleep_ms = if crate::power_mode::battery_lite() { 28 } else { 16 };
+            std::thread::sleep(Duration::from_millis(mouse_sleep_ms));
         });
     if let Ok(worker) = worker {
         let _ = MOUSE_WORKER.set(worker.thread().clone());
@@ -2957,6 +2973,15 @@ fn emit_season_pointer(app_handle: &AppHandle, label: &str, cursor: windows::Win
 fn emit_season_pointers(app_handle: &AppHandle, cursor: windows::Win32::Foundation::POINT) {
     if !crate::state::SEASON_POINTER_WANTED.load(Ordering::Relaxed) {
         return;
+    }
+    if crate::power_mode::battery_lite() {
+        static LAST_SEASON_EMIT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+        let now = now_ms();
+        let prev = LAST_SEASON_EMIT.load(Ordering::Relaxed);
+        if now.saturating_sub(prev) < 45 {
+            return;
+        }
+        LAST_SEASON_EMIT.store(now, Ordering::Relaxed);
     }
     emit_season_pointer(app_handle, "main", cursor);
     emit_season_pointer(app_handle, "dock", cursor);

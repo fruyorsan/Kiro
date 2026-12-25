@@ -17,6 +17,7 @@ import {
   type ClumpSpec,
 } from "./clumpSim";
 import { DEV_UNLOCK, entitlementHasAudioReactive, entitlementHasTheme, useEntitlements } from "../store/entitlements";
+import { isBatteryLite } from "../perfMode";
 import { isPremiumTheme } from "../store/catalog";
 import {
   addHappiness,
@@ -2696,7 +2697,8 @@ export const SeasonLayer = memo(function SeasonLayer({
     const cssH = Math.ceil(qH + STATIC_PAD_Y * 2);
     const filterCss = getVineFilter(targetSeason);
 
-    void rasterizeStaticSvg(layers.staticSvg, qW, qH, filterCss, dpr).then((offCanvas) => {
+    const effectiveDpr = isBatteryLite() ? Math.min(dpr, 1.0) : dpr;
+    void rasterizeStaticSvg(layers.staticSvg, qW, qH, filterCss, effectiveDpr).then((offCanvas) => {
       if (seq !== rasterSeqRef.current) {
         if (offCanvas) {
           offCanvas.width = 0;
@@ -3532,7 +3534,11 @@ export const SeasonLayer = memo(function SeasonLayer({
         return;
       }
       const dt = now - sim.ornAt;
-      const stepMs = idleFrozen ? AMBIENT_STEP_IDLE_MS : AMBIENT_STEP_MS;
+      const stepMs = idleFrozen
+        ? AMBIENT_STEP_IDLE_MS
+        : isBatteryLite()
+          ? AMBIENT_STEP_MS * 2
+          : AMBIENT_STEP_MS;
       if (dt < stepMs) return;
       sim.ornAt = now;
       for (let i = 0; i < sim.ornaments.length; i++) {
@@ -3612,15 +3618,22 @@ export const SeasonLayer = memo(function SeasonLayer({
         sim.crab.hopY < 0 ||
         sim.crab.moodTimer > 0 ||
         (audioReactiveOn && beat.energy > 0.05);
+      const batteryLow = isBatteryLite();
       const frameBudget = idleFrozen
-        ? 1000 / 12
-        : activeInteraction
-          ? AMBIENT_FRAME_MS
-          : 1000 / 40;
-      // Skip display frames faster than the simulation cap; when idle-frozen,
-      // sleep via setTimeout instead of spinning rAF at 60–144 Hz.
+        ? 1000 / 10
+        : batteryLow
+          ? activeInteraction
+            ? 1000 / 30
+            : 1000 / 18
+          : activeInteraction
+            ? AMBIENT_FRAME_MS
+            : 1000 / 40;
+      // Skip display frames faster than the simulation cap; when idle-frozen or
+      // running on laptop battery, sleep via setTimeout instead of waking rAF
+      // at 120–144 Hz.
       if (now - lastTs < frameBudget - 0.5) {
-        scheduleNext(idleFrozen ? Math.max(16, Math.round(frameBudget - (now - lastTs))) : 0);
+        const useTimer = idleFrozen || batteryLow;
+        scheduleNext(useTimer ? Math.max(12, Math.round(frameBudget - (now - lastTs))) : 0);
         return;
       }
       const dt = Math.min(0.05, (now - lastTs) / 1000);
@@ -4732,6 +4745,7 @@ export const SeasonLayer = memo(function SeasonLayer({
         lotus: ["Nilüfer açtı! ♥", "Karanlık suda ışık ✦", "Kuğu süzülüyor"],
         maple: ["Akçaağaç yağmuru 🍁", "Sıcacık sonbahar ♥", "Tilki geldi!"],
         sakura: ["Sakura açtı! 🌸", "Pembe rüzgâr ♥", "Kuş şarkı söylüyor"],
+        maestro: ["Bir çay daha alayım ☕", "2008 Malibu stili ✦", "Blöf yapıyorsun, anladım ;)", "Bazen tek ihtiyacın bir viski ve iyi bir fikir."],
       };
       const themeQuotesEn: Partial<Record<SeasonEffect, string[]>> = {
         aurora: ["Northern glow! ✨", "Stardust ♥", "Crisp polar breeze!"],
@@ -4746,6 +4760,7 @@ export const SeasonLayer = memo(function SeasonLayer({
         lotus: ["Lotus in bloom! ♥", "Light on dark water ✦", "Swan gliding by"],
         maple: ["Maple shower 🍁", "Warm autumn ♥", "Fox is here!"],
         sakura: ["Sakura in bloom! 🌸", "Pink breeze ♥", "A bird is singing"],
+        maestro: ["Pour another tea ☕", "2008 Malibu vibes ✦", "You're bluffing, I can tell ;)", "Sometimes all you need is a drink and an idea."],
       };
       const lines = tr
         ? [

@@ -1,5 +1,6 @@
 import type {
   AnimatedPass,
+  AtelierFrameBlueprint,
   ClusterRule,
   PerimeterBlueprint,
   StemFoliageRule,
@@ -46,7 +47,7 @@ export interface PerimeterRenderResult {
   dynamicSvg: string;
 }
 
-const DYNAMIC_MARKUP_RE = /animation-delay|-(?:twinkle|sway|hover|shimmer|bob)\b|mc-lantern/;
+const DYNAMIC_MARKUP_RE = /animation-delay|-(?:twinkle|sway|hover|shimmer|bob|spin|breath|steam|beam|pulse|blink)\b|mc-lantern/;
 function isDynamicMarkup(markup: string | undefined): boolean {
   return !!markup && DYNAMIC_MARKUP_RE.test(markup);
 }
@@ -295,12 +296,29 @@ function renderVineGarland(
     const MAX_PTS = 26;
     let start = 0;
     for (let i = 1; i < aPts.length; i++) {
-      if (aPts[i].zone !== aPts[start].zone || i - start >= MAX_PTS) {
+      const o0 = fadeAt(start / segCount);
+      const o1 = fadeAt(i / segCount);
+      const fullyOpaque = o0 >= 0.995 && o1 >= 0.995;
+      if (aPts[i].zone !== aPts[start].zone || (!fullyOpaque && i - start >= MAX_PTS)) {
         runs.push({ from: start, to: i });
         start = i;
       }
     }
     runs.push({ from: start, to: aPts.length - 1 });
+  }
+  // Merge consecutive fully-opaque runs (including straight+corner transitions) into one <g>
+  // to cut DOM path count dramatically with zero visual change.
+  const mergedRuns: { from: number; to: number }[] = [];
+  for (const g of runs) {
+    const o0 = fadeAt(g.from / segCount);
+    const o1 = fadeAt(g.to / segCount);
+    const isOpaque = o0 >= 0.995 && o1 >= 0.995;
+    const prev = mergedRuns[mergedRuns.length - 1];
+    if (prev && isOpaque && fadeAt(prev.from / segCount) >= 0.995 && fadeAt(prev.to / segCount) >= 0.995) {
+      prev.to = g.to;
+    } else {
+      mergedRuns.push({ from: g.from, to: g.to });
+    }
   }
 
   const stemDefs: string[] = [];
@@ -308,7 +326,7 @@ function renderVineGarland(
   const pathOf = (pts: { x: number; y: number }[], g: { from: number; to: number }, close: string) =>
     "M " + pts.slice(g.from, g.to + 1).map((q) => `${fmt(q.x)},${fmt(q.y)}`).join(" L ") + close;
 
-  for (const g of runs) {
+  for (const g of mergedRuns) {
     const o0 = fadeAt(g.from / segCount);
     const o1 = fadeAt(g.to / segCount);
     if (Math.max(o0, o1) <= 0.012) continue;
@@ -1258,6 +1276,371 @@ function runAnimatedPass(
   }
 }
 
+function renderAtelierFrame(
+  bp: AtelierFrameBlueprint,
+  W: number,
+  H: number,
+  c: EngineCorners,
+  m: EngineContour,
+  uid: string,
+  spanStart: number,
+  spanLen: number,
+  isNotch: boolean,
+  topFlush: boolean,
+  helpers: PerimeterHelpers,
+  motionLite = false
+): PerimeterRenderResult {
+  const { rail, templates } = bp;
+  const defs = bp.defs ? interpolate(bp.defs, { uid }) : "";
+  const isCompact = W < 220;
+
+  // Use a strictly symmetric span around the free edge rather than the asymmetric ivy walk.
+  const [vStart, vLen] = helpers.vineSpan(W, H, c, m);
+  let frameStart = m.closed ? spanStart : vStart;
+  let frameLen = m.closed ? spanLen : vLen;
+  if (
+    !m.closed &&
+    isNotch &&
+    !isCompact &&
+    typeof rail.flankFrac === "number" &&
+    rail.flankFrac > 0 &&
+    rail.flankFrac < 1
+  ) {
+    const avgFlank = Math.max(0, H - 0.5 * (c.tl + c.tr + c.bl + c.br));
+    const trim = Math.max(0, avgFlank * (1 - rail.flankFrac));
+    if (vLen - trim * 2 > 60) {
+      frameStart = vStart + trim;
+      frameLen = vLen - trim * 2;
+    }
+  }
+
+  const holoOff = Math.max(0, rail.holoOffset ?? 0);
+  const holoColor = safeValue(rail.holoColor || rail.primary);
+  const beamColor = safeValue(rail.beamColor || rail.highlight);
+  const beamHi = safeValue(rail.beamHighlight || "#ffffff");
+  const bracketColor = safeValue(rail.cornerBracketColor || holoColor);
+  const accentColor = safeValue(rail.cornerAccent);
+  const innerOff = rail.innerOffset || 2.8;
+  const tickStep = Math.max(8, rail.tickStep || 12);
+
+  const step = motionLite ? 4.5 : 3.0;
+  const segCount = Math.max(28, Math.round(frameLen / step));
+  const outerPts: string[] = [];
+  const innerPts: string[] = [];
+  const holoPts: string[] = [];
+  const ticks: string[] = [];
+  const struts: string[] = [];
+  const rivets: string[] = [];
+  const cornerWings: string[] = [];
+
+  let nextTick = 10;
+  let tickIdx = 0;
+  let nextStrut = 26;
+  let cornerRunStart = -1;
+  const cornerMidFracs: number[] = [];
+
+  for (let i = 0; i <= segCount; i++) {
+    const frac = i / segCount;
+    const localD = Math.min(frac * frameLen, Math.max(0, frameLen - 0.5));
+    const s = helpers.samplePerimeter(frameStart + localD, W, H, c, m);
+    const cmd = i === 0 ? "M" : "L";
+    outerPts.push(`${cmd}${fmt(s.x)},${fmt(s.y)}`);
+
+    // Subtle inner bevel hairline, low opacity so it never interferes with UI copy.
+    const ix = s.x - s.nx * innerOff;
+    const iy = s.y - s.ny * innerOff;
+    innerPts.push(`${cmd}${fmt(ix)},${fmt(iy)}`);
+
+    // Floating holographic rail OUTSIDE the panel edge.
+    const hx = s.x + s.nx * holoOff;
+    const hy = s.y + s.ny * holoOff;
+    if (holoOff > 0) {
+      holoPts.push(`${cmd}${fmt(hx)},${fmt(hy)}`);
+    }
+
+    // Track corner arc spans to place target-lock brackets cleanly at each corner midpoint.
+    if (s.zone === "corner") {
+      if (cornerRunStart < 0) cornerRunStart = i;
+    } else if (cornerRunStart >= 0) {
+      const midFrac = ((cornerRunStart + (i - 1)) * 0.5) / segCount;
+      cornerMidFracs.push(midFrac);
+      cornerRunStart = -1;
+    }
+
+    if (!motionLite && localD >= nextTick && localD < frameLen - 10) {
+      const major = tickIdx % 4 === 0;
+      const baseOriginX = holoOff > 0 ? hx : s.x;
+      const baseOriginY = holoOff > 0 ? hy : s.y;
+      const tLen = major ? 3.8 : 1.9;
+      // Ticks always radiate OUTWARD away from panel text.
+      const tx2 = baseOriginX + s.nx * tLen;
+      const ty2 = baseOriginY + s.ny * tLen;
+      ticks.push(
+        `<line x1="${fmt(baseOriginX)}" y1="${fmt(baseOriginY)}" x2="${fmt(tx2)}" y2="${fmt(ty2)}" stroke="${major ? accentColor : safeValue(rail.tickColor)}" stroke-width="${major ? "0.68" : "0.38"}" stroke-linecap="round" opacity="${major ? "0.88" : "0.5"}"/>`
+      );
+      if (major) {
+        ticks.push(
+          `<circle cx="${fmt(tx2 + s.nx * 0.9)}" cy="${fmt(ty2 + s.ny * 0.9)}" r="0.62" fill="${holoColor}" opacity="0.88"/>`
+        );
+      }
+      tickIdx++;
+      nextTick += tickStep;
+    }
+
+    if (!motionLite && holoOff > 0 && localD >= nextStrut && localD < frameLen - 20) {
+      if (Math.abs(frac - 0.5) > 0.055) {
+        struts.push(
+          `<line x1="${fmt(s.x)}" y1="${fmt(s.y)}" x2="${fmt(hx)}" y2="${fmt(hy)}" stroke="${holoColor}" stroke-width="0.48" opacity="0.52"/>` +
+            `<circle cx="${fmt(hx)}" cy="${fmt(hy)}" r="0.78" fill="${safeValue(rail.highlight)}" opacity="0.82"/>`
+        );
+      }
+      nextStrut += 52;
+    }
+  }
+  if (cornerRunStart >= 0) {
+    cornerMidFracs.push(((cornerRunStart + segCount) * 0.5) / segCount);
+  }
+
+  // Stark corner target-lock wings flaring outward at each corner arc midpoint.
+  if (!motionLite) {
+    for (const mf of cornerMidFracs) {
+      const s = helpers.samplePerimeter(frameStart + mf * frameLen, W, H, c, m);
+      const bx = s.x + s.nx * (holoOff + 2.2);
+      const by = s.y + s.ny * (holoOff + 2.2);
+      const ex = s.x + s.nx * (holoOff + 10.5);
+      const ey = s.y + s.ny * (holoOff + 10.5);
+      const wingLen = isCompact ? 7.5 : 11.5;
+      const w1x = ex + s.tx * wingLen;
+      const w1y = ey + s.ty * wingLen;
+      const w2x = ex - s.tx * wingLen;
+      const w2y = ey - s.ty * wingLen;
+      // Stepped bracket tips curving slightly back toward the rail.
+      const k1x = w1x - s.nx * 3.4;
+      const k1y = w1y - s.ny * 3.4;
+      const k2x = w2x - s.nx * 3.4;
+      const k2y = w2y - s.ny * 3.4;
+
+      const tBaseX = ex + s.nx * 2.8;
+      const tBaseY = ey + s.ny * 2.8;
+      let microBars = "";
+      if (!isCompact) {
+        for (let b = -1; b <= 1; b++) {
+          const mbLen = b === 0 ? 5.2 : 3.2;
+          const ox = tBaseX + s.tx * (b * 2.8);
+          const oy = tBaseY + s.ty * (b * 2.8);
+          microBars += `<line x1="${fmt(ox - s.tx * 0.4)}" y1="${fmt(oy - s.ty * 0.4)}" x2="${fmt(ox + s.nx * mbLen)}" y2="${fmt(oy + s.ny * mbLen)}" stroke="${b === 0 ? accentColor : bracketColor}" stroke-width="${b === 0 ? "0.75" : "0.52"}" stroke-linecap="round" opacity="${b === 0 ? "0.9" : "0.62"}"/>`;
+        }
+      }
+
+      cornerWings.push(
+        `<g class="atelier-corner-wing">` +
+          `<line x1="${fmt(bx)}" y1="${fmt(by)}" x2="${fmt(ex)}" y2="${fmt(ey)}" stroke="${accentColor}" stroke-width="0.65" opacity="0.82"/>` +
+          `<path d="M${fmt(k1x)},${fmt(k1y)} L${fmt(w1x)},${fmt(w1y)} L${fmt(ex)},${fmt(ey)} L${fmt(w2x)},${fmt(w2y)} L${fmt(k2x)},${fmt(k2y)}" fill="none" stroke="${bracketColor}" stroke-width="0.92" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>` +
+          `<polygon points="${fmt(ex + s.nx * 2.2)},${fmt(ey + s.ny * 2.2)} ${fmt(ex + s.tx * 2.2)},${fmt(ey + s.ty * 2.2)} ${fmt(ex - s.nx * 2.2)},${fmt(ey - s.ny * 2.2)} ${fmt(ex - s.tx * 2.2)},${fmt(ey - s.ty * 2.2)}" fill="${safeValue(rail.outer)}" stroke="${accentColor}" stroke-width="0.72"/>` +
+          `<circle cx="${fmt(ex)}" cy="${fmt(ey)}" r="0.8" fill="${safeValue(rail.highlight)}"/>` +
+          microBars +
+          `</g>`
+      );
+    }
+  }
+
+  // Faceted diamond end-caps at both open ends of the chassis rail.
+  for (const frac of [0.004, 0.996]) {
+    const endS = helpers.samplePerimeter(frameStart + frac * frameLen, W, H, c, m);
+    rivets.push(
+      `<polygon points="${fmt(endS.x + endS.nx * 2.8)},${fmt(endS.y + endS.ny * 2.8)} ${fmt(endS.x + endS.tx * 2.8)},${fmt(endS.y + endS.ty * 2.8)} ${fmt(endS.x - endS.nx * 2.8)},${fmt(endS.y - endS.ny * 2.8)} ${fmt(endS.x - endS.tx * 2.8)},${fmt(endS.y - endS.ty * 2.8)}" fill="${safeValue(rail.outer)}" stroke="${accentColor}" stroke-width="0.78"/>` +
+        `<circle cx="${fmt(endS.x)}" cy="${fmt(endS.y)}" r="0.95" fill="${safeValue(rail.highlight)}"/>`
+    );
+  }
+
+  const dOuter = outerPts.join(" ");
+  const dInner = innerPts.join(" ");
+  const dHolo = holoPts.join(" ");
+  const dBeam = dHolo || dOuter;
+
+  const holoSvg = dHolo
+    ? `<path d="${dHolo}" fill="none" stroke="${holoColor}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" opacity="0.16"/>` +
+      `<path d="${dHolo}" fill="none" stroke="${holoColor}" stroke-width="0.92" stroke-linecap="round" stroke-linejoin="round" opacity="0.62"/>` +
+      `<path d="${dHolo}" fill="none" stroke="${safeValue(rail.highlight)}" stroke-width="0.34" stroke-dasharray="10 16" stroke-linecap="round" opacity="0.55"/>`
+    : "";
+
+  const railSvg =
+    `<g class="atelier-rail">` +
+    `<path d="${dOuter}" fill="none" stroke="${safeValue(rail.shadow)}" stroke-width="${rail.widthOuter + 3.4}" stroke-linecap="round" stroke-linejoin="round"/>` +
+    `<path d="${dOuter}" fill="none" stroke="${safeValue(rail.outer)}" stroke-width="${rail.widthOuter}" stroke-linecap="round" stroke-linejoin="round"/>` +
+    `<path d="${dOuter}" fill="none" stroke="${safeValue(rail.primary)}" stroke-width="${rail.widthPrimary}" stroke-linecap="round" stroke-linejoin="round"/>` +
+    `<path d="${dOuter}" fill="none" stroke="${safeValue(rail.highlight)}" stroke-width="${rail.widthHighlight}" stroke-linecap="round" stroke-linejoin="round" opacity="0.88"/>` +
+    `<path d="${dInner}" fill="none" stroke="${safeValue(rail.innerHairline)}" stroke-width="0.45" stroke-dasharray="2.6 3.0" opacity="0.22"/>` +
+    holoSvg +
+    struts.join("") +
+    ticks.join("") +
+    cornerWings.join("") +
+    rivets.join("") +
+    `</g>`;
+
+  const staticAnchors: string[] = [];
+  const dynamicParts: string[] = [];
+
+  // LIVE dual-direction streaming photon beams gliding along the floating hologram rail.
+  if (!motionLite) {
+    dynamicParts.push(
+      `<g class="atelier-beams">` +
+        `<path class="maestro-beam-fwd" d="${dBeam}" fill="none" stroke="${beamColor}" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="38 180" opacity="0.62"/>` +
+        `<path class="maestro-beam-fwd" d="${dBeam}" fill="none" stroke="${beamHi}" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="22 196" opacity="1"/>` +
+        `<path class="maestro-beam-rev" d="${dBeam}" fill="none" stroke="${accentColor}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="24 200" opacity="0.54"/>` +
+        `<path class="maestro-beam-rev" d="${dBeam}" fill="none" stroke="${beamHi}" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="11 213" opacity="0.96"/>` +
+        `</g>`
+    );
+  }
+
+  // LIVE symmetric JARVIS neural telemetry / equalizer bars flanking the center Arc reactor.
+  if (!isCompact && !motionLite && bp.telemetryBars) {
+    const tb = bp.telemetryBars;
+    const tbColor = safeValue(tb.color);
+    const tbAccent = safeValue(tb.accent);
+    const count = Math.max(2, Math.min(12, Math.round(tb.count)));
+    const innerGap = 0.056;
+    const spanHalf = Math.max(innerGap + 0.03, tb.spanHalf);
+    for (const dir of [-1, 1]) {
+      for (let i = 0; i < count; i++) {
+        const u = count > 1 ? i / (count - 1) : 0;
+        const frac = 0.5 + dir * (innerGap + u * (spanHalf - innerGap));
+        if (frac < 0.04 || frac > 0.96) continue;
+        const s = helpers.samplePerimeter(frameStart + frac * frameLen, W, H, c, m);
+        const bx = s.x + s.nx * (holoOff + 1.4);
+        const by = s.y + s.ny * (holoOff + 1.4);
+        // Point +Y local axis outward along (s.nx, s.ny).
+        const rotDeg = (Math.atan2(s.ny, s.nx) * 180) / Math.PI - 90;
+        // Taller closer to the center reactor, tapering outward cleanly.
+        const barH = Math.max(2.1, tb.barMaxLen * (1 - u * 0.68));
+        const fill = i === 0 || i === Math.floor(count / 2) ? tbAccent : tbColor;
+        const delay = (i * 0.24 + (dir > 0 ? 0.12 : 0)).toFixed(2);
+        dynamicParts.push(
+          `<g transform="translate(${fmt(bx)},${fmt(by)}) rotate(${fmt(rotDeg)})">` +
+            `<rect class="maestro-eq-bar" style="animation-delay:-${delay}s" x="-0.85" y="0" width="1.7" height="${fmt(barH)}" rx="0.85" fill="${fill}" opacity="0.88"/>` +
+            `</g>`
+        );
+      }
+    }
+  }
+
+  for (const anchor of bp.anchors ?? []) {
+    if (anchor.onlyWhenWide && isCompact) continue;
+    const tpl = templates[anchor.template];
+    if (!tpl) continue;
+    const frac = isNotch
+      ? isCompact
+        ? anchor.fracCompact
+        : anchor.fracNotch
+      : anchor.fracDock;
+    if (typeof frac !== "number" || frac < 0 || frac > 1) continue;
+
+    const s = helpers.samplePerimeter(frameStart + frac * frameLen, W, H, c, m);
+    const nOff = anchor.normalOffset ?? 0;
+    const px = s.x + s.nx * nOff;
+    const py = s.y + s.ny * nOff;
+    const ang = anchor.rotateWithNormal
+      ? (Math.atan2(s.ny, s.nx) * 180) / Math.PI + 90
+      : 0;
+    const effScale = (anchor.scale ?? 1) * (isCompact ? 0.78 : 1);
+    const html = interpolate(tpl, {
+      x: fmt(px),
+      y: fmt(py),
+      ang: fmt(ang),
+      scale: fmt(effScale),
+      uid,
+      delay: ((frac * 4.7) % 4).toFixed(2),
+    });
+    if (anchor.dynamic || isDynamicMarkup(html)) {
+      dynamicParts.push(html);
+    } else {
+      staticAnchors.push(html);
+    }
+  }
+
+  // Direction-aware hanging pocket watch pendulums: NEVER overlap interior notch text!
+  for (let i = 0; i < (bp.pendulums?.length ?? 0); i++) {
+    const pend = bp.pendulums![i];
+    const tpl = templates[pend.template];
+    if (!tpl) continue;
+    if (isCompact && i > 0) continue;
+
+    let px: number;
+    let py: number;
+    let drop: number;
+
+    if (!topFlush && pend.flankSide) {
+      // Bottom-attached notch or dock: hang from outside the side flank into empty desktop air.
+      const isRight = pend.flankSide === "right";
+      const edgeX = isRight ? W : 0;
+      const pivotX = isRight ? W + holoOff + 9.0 : -(holoOff + 9.0);
+      const pivotY = isNotch
+        ? Math.min(H * 0.44, Math.max((isRight ? c.tr : c.tl) + 34, H * 0.25))
+        : Math.min(H * 0.46, (isRight ? c.tr : c.tl) + 6);
+      px = pivotX;
+      py = pivotY;
+      drop = isNotch ? pend.dropNotch : pend.dropDock;
+      // Add a delicate champagne-platinum horizontal chain link bridging panel edge to outer pivot.
+      staticAnchors.push(
+        `<g class="atelier-watch-arm">` +
+          `<line x1="${fmt(edgeX)}" y1="${fmt(pivotY)}" x2="${fmt(pivotX)}" y2="${fmt(pivotY)}" stroke="${accentColor}" stroke-width="0.95" stroke-dasharray="1.6 1.0"/>` +
+          `<circle cx="${fmt(edgeX)}" cy="${fmt(pivotY)}" r="1.45" fill="${safeValue(rail.outer)}" stroke="${accentColor}" stroke-width="0.65"/>` +
+          `<circle cx="${fmt(pivotX)}" cy="${fmt(pivotY)}" r="1.2" fill="${safeValue(rail.highlight)}" stroke="${accentColor}" stroke-width="0.52"/>` +
+          `</g>`
+      );
+    } else {
+      const frac = isNotch ? pend.fracNotch : pend.fracDock;
+      if (typeof frac !== "number" || frac < 0 || frac > 1) continue;
+      const s = helpers.samplePerimeter(frameStart + frac * frameLen, W, H, c, m);
+      px = s.x + s.nx * 1.4;
+      py = s.y + s.ny * 1.4;
+      drop = isNotch ? pend.dropNotch : pend.dropDock;
+    }
+
+    const html = interpolate(tpl, {
+      x: fmt(px),
+      y: fmt(py),
+      drop: fmt(drop),
+      scale: fmt((pend.scale ?? 1) * (isCompact ? 0.8 : 1)),
+      uid,
+      delay: fmt(pend.delay ?? i * 1.4),
+    });
+    dynamicParts.push(html);
+  }
+
+  // Strictly outward holographic bokeh motes — never drift onto interior text.
+  if (bp.motes && !motionLite) {
+    const { template, templateAlt, step: moteStep, minCount, maxCount, spread } = bp.motes;
+    const mainTpl = templates[template];
+    const altTpl = templateAlt ? templates[templateAlt] : undefined;
+    if (mainTpl) {
+      const count = Math.min(maxCount, Math.max(minCount, Math.round(frameLen / Math.max(16, moteStep))));
+      for (let i = 0; i < count; i++) {
+        const seed = 900 + i * 13;
+        const frac = (i + 0.35 + helpers.seededNoise(i, seed) * 0.3) / count;
+        const s = helpers.samplePerimeter(frameStart + frac * frameLen, W, H, c, m);
+        const outPush = holoOff + 4.0 + helpers.seededNoise(i, seed + 5) * Math.max(4, spread);
+        const px = s.x + s.nx * outPush;
+        const py = s.y + s.ny * outPush;
+        const useAlt = !!altTpl && helpers.seededNoise(i, seed + 11) > 0.72;
+        const html = interpolate(useAlt ? altTpl! : mainTpl, {
+          x: fmt(px),
+          y: fmt(py),
+          scale: (0.65 + helpers.seededNoise(i, seed + 17) * 0.55).toFixed(2),
+          uid,
+          delay: (helpers.seededNoise(i, seed + 23) * 5.2).toFixed(2),
+        });
+        dynamicParts.push(html);
+      }
+    }
+  }
+
+  const staticSvg = `${defs}<g class="season-perim-vine atelier-frame">${railSvg}${staticAnchors.join("")}</g>`;
+  const lightsCls = bp.lightsClass ? ` class="${safeValue(bp.lightsClass)}"` : "";
+  const dynamicSvg = dynamicParts.length > 0 ? `${defs}<g${lightsCls}>${dynamicParts.join("")}</g>` : "";
+  return { defsSvg: defs, staticSvg, dynamicSvg };
+}
+
 export function renderPerimeterLayersFromBlueprint(
   bp: PerimeterBlueprint,
   W: number,
@@ -1285,6 +1668,9 @@ export function renderPerimeterLayersFromBlueprint(
       staticSvg: renderTentacleArms(bp, W, H, c, m, uid, spanStart, spanLen, isNotch, topFlush, helpers, motionLite),
       dynamicSvg: "",
     };
+  }
+  if (bp.mode === "atelierFrame") {
+    return renderAtelierFrame(bp, W, H, c, m, uid, spanStart, spanLen, isNotch, topFlush, helpers, motionLite);
   }
   return renderVineGarland(bp, W, H, c, m, uid, spanStart, spanLen, total, isNotch, topFlush, openBottom, helpers, motionLite);
 }

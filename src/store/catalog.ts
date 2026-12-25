@@ -23,11 +23,13 @@ export const CUSTOMER_PORTAL_URL = "https://polar.sh/kiro-themes/portal";
 export const DEFAULT_PACK_SERVER_URL = "https://kiro-packs-worker.furknn-jpg.workers.dev";
 
 export function getPackServerUrl(): string {
-  try {
-    const override = localStorage.getItem("kiro-pack-server-url")?.trim();
-    if (override) return override;
-  } catch {
-    /* storage unavailable */
+  if (import.meta.env.DEV) {
+    try {
+      const override = localStorage.getItem("kiro-pack-server-url")?.trim();
+      if (override) return override;
+    } catch {
+      /* storage unavailable */
+    }
   }
   return DEFAULT_PACK_SERVER_URL;
 }
@@ -53,6 +55,7 @@ export const PREMIUM_THEMES: SeasonEffect[] = [
   "lotus",
   "maple",
   "sakura",
+  "maestro",
 ];
 
 export function isPremiumTheme(season: string | null | undefined): season is SeasonEffect {
@@ -299,6 +302,20 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     doner: "≈ 1 döner 🥙",
     checkoutUrl: "https://buy.polar.sh/polar_cl_V1eid84VFgkJvZWUXglD4z3HEpXFgMLbwYU9j0F7HpE",
     themes: ["sakura"],
+    allAccess: false,
+    includesPets: false,
+  },
+  {
+    id: "14f46cb4-af60-444e-83e4-652b642fe7d7",
+    benefitId: "8db1c5fe-38f9-4e72-a878-316903a8ed9e",
+    kind: "theme",
+    nameKey: "store.product.maestro",
+    descKey: "store.product.maestro.desc",
+    price: "₺99",
+    usd: "~$2.99",
+    doner: "≈ 1 döner 🥙",
+    checkoutUrl: "https://buy.polar.sh/polar_cl_EgXxf7fxP7CcbGwb3WRduBQyJdKevsjDI6Hk73kEBNk",
+    themes: ["maestro"],
     allAccess: false,
     includesPets: false,
   },

@@ -3821,6 +3821,7 @@ input:checked + .slider:before {
 .season-tone-lotus .season-card-glyph { color: #f48fb4; }
 .season-tone-maple .season-card-glyph { color: #f59a3c; }
 .season-tone-sakura .season-card-glyph { color: #ffb3cf; }
+.season-tone-maestro .season-card-glyph { color: #f3cf6b; }
 .season-tone-rdr .season-card-glyph { color: #e2b887; }
 .season-tone-off .season-card-glyph { color: rgba(255, 255, 255, 0.52); }
 
@@ -3942,6 +3943,12 @@ input:checked + .slider:before {
   background: rgba(52, 16, 34, 0.78);
   border-color: rgba(255, 179, 207, 0.78);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4), inset 0 0 0 1px rgba(255, 220, 232, 0.14);
+}
+
+.season-tone-maestro.active {
+  background: rgba(34, 22, 16, 0.88);
+  border-color: rgba(212, 162, 76, 0.82);
+  box-shadow: 0 4px 16px rgba(217, 119, 6, 0.24), inset 0 0 0 1px rgba(254, 243, 199, 0.16);
 }
 
 .season-tone-lotus.active {
@@ -4191,6 +4198,12 @@ input:checked + .slider:before {
 .store-tone-sakura {
   color: #ffc4d9;
   background: rgba(255, 179, 207, 0.16);
+}
+
+.store-tone-maestro {
+  color: #f5d88e;
+  background: linear-gradient(135deg, rgba(42, 26, 18, 0.9), rgba(146, 64, 14, 0.34));
+  box-shadow: inset 0 0 0 1px rgba(212, 162, 76, 0.44);
 }
 
 .store-tone-lotus {

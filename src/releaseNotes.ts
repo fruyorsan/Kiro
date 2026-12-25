@@ -12,6 +12,20 @@
  * old behaviour (the published release body), so this file is never required.
  */
 export const RELEASE_NOTES: Record<string, Record<string, string[]>> = {
+  "1.20.40": {
+    en: [
+      "Kiro Drop (QR phone transfer): send and receive files or text between PC and phone over free local Wi-Fi, plus Lifetime Cloud E2EE rooms with Live Universal Clipboard.",
+      "Maestro (Arc & Mind) theme: new premium Malibu workshop and mind-palace theme with atelier frame geometry, pocket watch pendulum, audio-reactive glow and pet quotes.",
+      "Laptop battery optimization: automatically lowers background polling, tightens idle freeze and caps ambient FPS/DPR when running on battery or Energy Saver.",
+      "Hardened license storage with Windows DPAPI encryption, pack server allowlist checks and safe shelf file opening.",
+    ],
+    tr: [
+      "Kiro Drop (QR telefon aktarımı): ücretsiz yerel Wi-Fi üzerinden PC ile telefon arasında dosya ve metin gönderip alın; Lifetime ile şifreli bulut odaları ve Canlı Evrensel Pano kullanın.",
+      "Maestro (Arc & Zihin) teması: atölye çerçevesi, sallanan cep saati, ritme duyarlı ışık ve özel pet sözleriyle yeni premium tema eklendi.",
+      "Laptop pil optimizasyonu: pilde veya pil tasarrufundayken arka plan taramaları, uyku eşiği ve animasyon FPS/DPR değerleri otomatik dengeleniyor.",
+      "Lisans yedekleme Windows DPAPI ile şifrelendi, paket sunucu doğrulaması ve raf dosya açma güvenliği güçlendirildi.",
+    ],
+  },
   "1.20.39": {
     en: [
       "Notch and dock performance: garland twinkles and pet animations no longer recalculate the page every frame; idle CPU and GPU use drops by more than half.",

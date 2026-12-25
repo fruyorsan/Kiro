@@ -1,6 +1,6 @@
 [package]
 name = "kiro"
-version = "1.20.39"
+version = "1.20.40"
 description = ""
 authors = ["fruyorsan"]
 edition = "2021"
@@ -41,6 +41,8 @@ roxmltree = "0.20"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 rrule = "0.14"
 chrono-tz = "0.10"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+aes-gcm = "0.10"
 
 # Everything below talks to Win32/WebView2 directly and therefore only exists on
 # Windows. Keeping it out of a Linux dependency graph is what makes a Linux

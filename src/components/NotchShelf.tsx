@@ -441,6 +441,7 @@ type Props = {
   onClear: () => void;
   onDragOutStart: () => void;
   onDragOutEnd: () => void;
+  onSendToPhone?: (paths: string[]) => void;
 };
 
 type ClipboardEntry = {
@@ -486,6 +487,7 @@ export function NotchShelf({
   onClear,
   onDragOutStart,
   onDragOutEnd,
+  onSendToPhone,
 }: Props) {
   const t = useT();
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -890,6 +892,21 @@ export function NotchShelf({
               <Download size={12} strokeWidth={2.5} />
               <span>{unsaved.length > 1 ? `${t("shelf.save")} (${unsaved.length})` : t("shelf.save")}</span>
               <span className="shelf-save-bar-hint">{t("shelf.saveNextTo")}</span>
+            </button>
+          )}
+          {onSendToPhone && items.some((i) => i.kind === "file" && !!i.path) && (
+            <button
+              className="shelf-save-bar shelf-phone-btn"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => {
+                const paths = items
+                  .filter((i) => i.kind === "file" && !!i.path)
+                  .map((i) => i.path!)
+                  .slice(0, 10);
+                if (paths.length > 0) onSendToPhone(paths);
+              }}
+            >
+              <span>📱 {t("drop.fromShelf")}</span>
             </button>
           )}
           <button className="shelf-clear" onClick={onClear}>{t("shelf.clear")}</button>

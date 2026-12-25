@@ -208,28 +208,41 @@ pub fn pack_remove(app: AppHandle, id: String) -> Result<(), String> {
     Ok(())
 }
 
+const ALLOWED_PACK_HOSTS: [&str; 2] = [
+    "kiro-packs-worker.furknn-jpg.workers.dev",
+    "packs.kiro.app",
+];
+
 pub fn normalize_server_url(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim().trim_end_matches('/');
     let host_part = if let Some(rest) = trimmed.strip_prefix("https://") {
         rest
-    } else if let Some(rest) = trimmed.strip_prefix("http://localhost:") {
-        if rest.is_empty() || !rest.split('/').next().unwrap_or("").chars().all(|c| c.is_ascii_digit()) {
+    } else if cfg!(debug_assertions) {
+        if let Some(rest) = trimmed.strip_prefix("http://localhost:") {
+            if rest.is_empty() || !rest.split('/').next().unwrap_or("").chars().all(|c| c.is_ascii_digit()) {
+                return Err("invalid_pack_server_url".to_string());
+            }
+            return Ok(trimmed.to_string());
+        } else if let Some(rest) = trimmed.strip_prefix("http://127.0.0.1:") {
+            if rest.is_empty() || !rest.split('/').next().unwrap_or("").chars().all(|c| c.is_ascii_digit()) {
+                return Err("invalid_pack_server_url".to_string());
+            }
+            return Ok(trimmed.to_string());
+        } else if trimmed == "http://localhost" || trimmed == "http://127.0.0.1" {
+            return Ok(trimmed.to_string());
+        } else {
             return Err("invalid_pack_server_url".to_string());
         }
-        return Ok(trimmed.to_string());
-    } else if let Some(rest) = trimmed.strip_prefix("http://127.0.0.1:") {
-        if rest.is_empty() || !rest.split('/').next().unwrap_or("").chars().all(|c| c.is_ascii_digit()) {
-            return Err("invalid_pack_server_url".to_string());
-        }
-        return Ok(trimmed.to_string());
-    } else if trimmed == "http://localhost" || trimmed == "http://127.0.0.1" {
-        return Ok(trimmed.to_string());
     } else {
         return Err("invalid_pack_server_url".to_string());
     };
-    let authority = host_part.split('/').next().unwrap_or("");
-    if authority.is_empty() || !authority.contains('.') && !authority.starts_with("localhost") {
+    let authority = host_part.split('/').next().unwrap_or("").to_ascii_lowercase();
+    let host_only = authority.split(':').next().unwrap_or("");
+    if host_only.is_empty() || (!host_only.contains('.') && !host_only.starts_with("localhost")) {
         return Err("invalid_pack_server_url".to_string());
+    }
+    if !cfg!(debug_assertions) && !ALLOWED_PACK_HOSTS.contains(&host_only) {
+        return Err("untrusted_pack_server_host".to_string());
     }
     Ok(trimmed.to_string())
 }
@@ -480,7 +493,13 @@ mod tests {
     #[test]
     fn server_url_validation_requires_host() {
         assert!(normalize_server_url("https://packs.kiro.app/").is_ok());
-        assert!(normalize_server_url("http://localhost:8787").is_ok());
+        assert!(normalize_server_url("https://kiro-packs-worker.furknn-jpg.workers.dev").is_ok());
+        if cfg!(debug_assertions) {
+            assert!(normalize_server_url("http://localhost:8787").is_ok());
+        } else {
+            assert!(normalize_server_url("https://evil.example.com").is_err());
+            assert!(normalize_server_url("http://localhost:8787").is_err());
+        }
         assert!(normalize_server_url("https://").is_err());
         assert!(normalize_server_url("http://example.com").is_err());
     }

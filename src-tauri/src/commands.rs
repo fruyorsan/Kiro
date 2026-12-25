@@ -5877,6 +5877,10 @@ pub fn save_setting_sync(app: AppHandle, key: String, value: serde_json::Value) 
         crate::i18n::refresh_tray_labels(&app);
     }
 
+    if key == "kiro-battery-opt" {
+        crate::power_mode::refresh_power_mode(&app);
+    }
+
     if MONITOR_TARGETING_KEYS.contains(&key.as_str()) {
         let app_clone = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -7546,8 +7550,26 @@ pub async fn shelf_text_preview(path: String) -> Option<String> {
     .flatten()
 }
 
+fn is_safe_shelf_open_path(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with("\\\\") || trimmed.starts_with("//") {
+        return false;
+    }
+    // Block URI schemes (e.g. ms-settings:, http:, file:) while allowing Windows drive letters like C:\
+    if let Some(colon_pos) = trimmed.find(':') {
+        let is_drive = colon_pos == 1 && trimmed.as_bytes()[0].is_ascii_alphabetic();
+        if !is_drive {
+            return false;
+        }
+    }
+    std::path::Path::new(trimmed).exists()
+}
+
 #[tauri::command]
 pub async fn shelf_open(path: String) -> Result<(), String> {
+    if !is_safe_shelf_open_path(&path) {
+        return Err("invalid_or_blocked_path".to_string());
+    }
     tauri_plugin_opener::open_path(&path, None::<&str>).map_err(|e| e.to_string())
 }
 
@@ -7817,6 +7839,133 @@ fn licenses_mem_cache() -> &'static std::sync::Mutex<Option<Option<String>>> {
     LICENSES_MEM_CACHE.get_or_init(|| std::sync::Mutex::new(None))
 }
 
+#[cfg(kiro_windows)]
+const DPAPI_PREFIX: &str = "dpapi:";
+const LIFETIME_BENEFIT_ID: &str = "3e006fb8-069a-4fe4-b11d-d31c95e39620";
+
+#[cfg(kiro_windows)]
+fn dpapi_protect_str(plain: &str) -> Option<String> {
+    use base64::Engine;
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::Security::Cryptography::{
+        CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    };
+    let bytes = plain.as_bytes();
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: bytes.len() as u32,
+        pbData: bytes.as_ptr() as *mut u8,
+    };
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    let ok = unsafe {
+        CryptProtectData(
+            &input,
+            None,
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        )
+    };
+    if ok.is_err() || output.pbData.is_null() {
+        return None;
+    }
+    let slice = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize) };
+    let encoded = format!("{DPAPI_PREFIX}{}", base64::engine::general_purpose::STANDARD.encode(slice));
+    unsafe {
+        let _ = LocalFree(Some(HLOCAL(output.pbData as *mut _)));
+    }
+    Some(encoded)
+}
+
+#[cfg(kiro_windows)]
+fn dpapi_unprotect_str(raw: &str) -> Option<String> {
+    let b64 = raw.strip_prefix(DPAPI_PREFIX)?;
+    use base64::Engine;
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::Security::Cryptography::{
+        CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    };
+    let cipher = base64::engine::general_purpose::STANDARD.decode(b64.trim()).ok()?;
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: cipher.len() as u32,
+        pbData: cipher.as_ptr() as *mut u8,
+    };
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    let ok = unsafe {
+        CryptUnprotectData(
+            &input,
+            None,
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        )
+    };
+    if ok.is_err() || output.pbData.is_null() {
+        return None;
+    }
+    let slice = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize) };
+    let text = String::from_utf8(slice.to_vec()).ok();
+    unsafe {
+        let _ = LocalFree(Some(HLOCAL(output.pbData as *mut _)));
+    }
+    text
+}
+
+fn read_license_blob_text(raw: &str) -> String {
+    #[cfg(kiro_windows)]
+    if raw.starts_with(DPAPI_PREFIX) {
+        return dpapi_unprotect_str(raw).unwrap_or_default();
+    }
+    raw.to_string()
+}
+
+fn encode_license_fallback_blob(blob: &str) -> String {
+    #[cfg(kiro_windows)]
+    if let Some(enc) = dpapi_protect_str(blob) {
+        return enc;
+    }
+    blob.to_string()
+}
+
+/// Returns the user's active Lifetime Polar license key from local secure storage.
+/// Real authorization is always enforced server-side on the Cloudflare Worker.
+pub(crate) fn find_lifetime_license_key(app: &AppHandle) -> Option<String> {
+    let raw = licenses_load(app.clone())?;
+    let list: Vec<serde_json::Value> = serde_json::from_str(&raw).ok()?;
+    let now_ms = crate::utils::get_now_ms();
+    for entry in list {
+        let benefit = entry.get("benefitId").and_then(|v| v.as_str()).unwrap_or("");
+        if benefit != LIFETIME_BENEFIT_ID {
+            continue;
+        }
+        let key = entry.get("key").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let activation = entry.get("activationId").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if key.is_empty() || activation.is_empty() {
+            continue;
+        }
+        let status = entry
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !status.is_empty() && !matches!(status.as_str(), "granted" | "active" | "valid") {
+            continue;
+        }
+        if let Some(exp) = entry.get("expiresAt").and_then(|v| v.as_str()) {
+            if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(exp) {
+                if dt.timestamp_millis() <= now_ms {
+                    continue;
+                }
+            }
+        }
+        return Some(key.to_string());
+    }
+    None
+}
+
 #[tauri::command]
 pub fn licenses_load(app: AppHandle) -> Option<String> {
     if let Ok(guard) = licenses_mem_cache().lock() {
@@ -7830,6 +7979,7 @@ pub fn licenses_load(app: AppHandle) -> Option<String> {
         .filter(|value| !value.is_empty());
     let from_file = license_fallback_path(&app)
         .and_then(|path| std::fs::read_to_string(path).ok())
+        .map(|raw| read_license_blob_text(&raw))
         .filter(|value| !value.is_empty());
 
     let result = match (&from_keychain, &from_file) {
@@ -7901,7 +8051,7 @@ pub fn licenses_save(app: AppHandle, data: String) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    std::fs::write(&path, blob).map_err(|error| error.to_string())?;
+    std::fs::write(&path, encode_license_fallback_blob(&blob)).map_err(|error| error.to_string())?;
     if let Ok(mut guard) = licenses_mem_cache().lock() {
         *guard = Some(Some(data));
     }
@@ -8087,6 +8237,27 @@ mod license_tests {
         let blob = serde_json::json!({ "savedAt": 42u64, "data": "[]" }).to_string();
         assert_eq!(super::license_stamp(&blob), 42);
         assert_eq!(super::license_body(&blob), "[]");
+    }
+
+    #[test]
+    fn shelf_open_blocks_unc_and_uri_schemes() {
+        assert!(!super::is_safe_shelf_open_path("\\\\server\\share\\evil.exe"));
+        assert!(!super::is_safe_shelf_open_path("//server/share/evil.exe"));
+        assert!(!super::is_safe_shelf_open_path("ms-settings:privacy"));
+        assert!(!super::is_safe_shelf_open_path("http://evil.example/x.exe"));
+        assert!(!super::is_safe_shelf_open_path("file:///C:/Windows/System32/calc.exe"));
+        assert!(!super::is_safe_shelf_open_path(""));
+    }
+
+    #[cfg(kiro_windows)]
+    #[test]
+    fn dpapi_roundtrip_protects_and_restores_license_blob() {
+        let plain = r#"{"savedAt":123,"data":"[{\"key\":\"TEST-KEY\"}]"}"#;
+        let enc = super::dpapi_protect_str(plain).expect("dpapi protect");
+        assert!(enc.starts_with(super::DPAPI_PREFIX));
+        assert!(!enc.contains("TEST-KEY"));
+        let dec = super::read_license_blob_text(&enc);
+        assert_eq!(dec, plain);
     }
 
     /// Polar answers 404 for a key it does not know. This pins the mapping the

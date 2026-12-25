@@ -73,6 +73,8 @@ mod lyrics;
 mod clipboard;
 mod notifications;
 mod desktop_widgets;
+mod power_mode;
+mod phone_drop;
 
 use tauri::Manager;
 #[cfg(kiro_windows)]
@@ -379,7 +381,21 @@ fn main() {
             desktop_widgets::desktop_widget_set_pinned,
             desktop_widgets::desktop_widget_set_locked,
             desktop_widgets::desktop_widget_reset_pos,
-            desktop_widgets::desktop_widgets_close_all
+            desktop_widgets::desktop_widgets_close_all,
+            power_mode::get_power_mode,
+            phone_drop::phone_drop_start_lan,
+            phone_drop::phone_drop_stop_lan,
+            phone_drop::phone_drop_lan_add_files,
+            phone_drop::phone_drop_lan_remove_file,
+            phone_drop::phone_drop_lan_send_text,
+            phone_drop::phone_drop_state,
+            phone_drop::phone_drop_open_folder,
+            phone_drop::phone_drop_start_cloud,
+            phone_drop::phone_drop_stop_cloud,
+            phone_drop::phone_drop_cloud_send_files,
+            phone_drop::phone_drop_cloud_send_text,
+            phone_drop::phone_drop_set_live_clipboard,
+            phone_drop::phone_drop_has_lifetime_key
         ])
         .setup(|app| {
             init_taskbar_marker(app.handle());
@@ -520,6 +536,7 @@ fn main() {
             setup_settings_watcher(app.handle().clone());
             memory_saver::start_reclaim_worker(app.handle().clone());
             perf::init(app.handle());
+            power_mode::init(app.handle());
             idle_freeze::init(app.handle());
             clipboard::start_worker(app.handle().clone());
             notifications::start_worker(app.handle().clone());
