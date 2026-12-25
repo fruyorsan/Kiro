@@ -267,7 +267,7 @@ fn running_conflicts() -> String {
     found.join(", ")
 }
 
-fn sensitive_key(key: &str) -> bool {
+pub(crate) fn sensitive_key(key: &str) -> bool {
     let k = key.to_lowercase();
     [
         "caldav",
@@ -285,6 +285,12 @@ fn sensitive_key(key: &str) -> bool {
     ]
     .iter()
     .any(|s| k.contains(s))
+}
+
+pub(crate) fn is_export_blocked_key(key: &str) -> bool {
+    sensitive_key(key)
+        || key.starts_with("kiro-caldav-")
+        || matches!(key, "kiro-agent-api" | "kiro-update-channel")
 }
 
 fn settings_snapshot() -> String {

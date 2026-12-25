@@ -30,15 +30,89 @@ use tauri::{AppHandle, Emitter};
 pub const DROP_WORKER_BASE: &str = "https://kiro-packs-worker.furknn-jpg.workers.dev";
 const LAN_IDLE_TIMEOUT: Duration = Duration::from_secs(600); // 10 min
 const LAN_MAX_CONNS: usize = 12;
+const LAN_MAX_CONNS_PER_IP: usize = 4;
 const LAN_MAX_HEAD: usize = 16 * 1024;
+const LAN_HEAD_DEADLINE: Duration = Duration::from_secs(5);
 const LAN_MAX_UPLOAD_BYTES: u64 = 512 * 1024 * 1024; // 512 MB
+const LAN_MAX_SESSION_BYTES: u64 = 2 * 1024 * 1024 * 1024; // 2 GB total per session
+const LAN_MAX_SESSION_FILES: usize = 200;
 const LAN_MAX_TEXT_BYTES: usize = 32 * 1024;
+const LAN_AUTH_FAIL_LIMIT: u32 = 10;
+const LAN_AUTH_FAIL_WINDOW: Duration = Duration::from_secs(60);
 const CLOUD_MAX_FILE_BYTES: u64 = 15 * 1024 * 1024; // 15 MB
 const CLOUD_MAX_CLIP_BYTES: usize = 60 * 1024; // 60 KB
 
 static LAN_ACTIVE_CONNS: AtomicUsize = AtomicUsize::new(0);
 static NEXT_ITEM_ID: AtomicU64 = AtomicU64::new(1);
 static CLOUD_LIVE_CLIPBOARD: AtomicBool = AtomicBool::new(false);
+static CLOUD_START_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+
+fn cloud_start_lock() -> &'static tokio::sync::Mutex<()> {
+    CLOUD_START_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+fn is_valid_drop_id(raw: &str) -> bool {
+    !raw.is_empty()
+        && raw.len() <= 64
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+struct ActiveConnGuard {
+    ip: IpAddr,
+    per_ip: Arc<Mutex<HashMap<IpAddr, usize>>>,
+}
+
+impl Drop for ActiveConnGuard {
+    fn drop(&mut self) {
+        LAN_ACTIVE_CONNS.fetch_sub(1, Ordering::SeqCst);
+        if let Ok(mut map) = self.per_ip.lock() {
+            if let Some(count) = map.get_mut(&self.ip) {
+                if *count <= 1 {
+                    map.remove(&self.ip);
+                } else {
+                    *count -= 1;
+                }
+            }
+        }
+    }
+}
+
+fn check_and_record_auth_fail(
+    map: &Mutex<HashMap<IpAddr, (u32, Instant)>>,
+    ip: IpAddr,
+    failed: bool,
+) -> bool {
+    let Ok(mut guard) = map.lock() else { return true };
+    let now = Instant::now();
+    if let Some((count, since)) = guard.get_mut(&ip) {
+        if now.duration_since(*since) > LAN_AUTH_FAIL_WINDOW {
+            *count = 0;
+            *since = now;
+        }
+        if !failed {
+            guard.remove(&ip);
+            return true;
+        }
+        *count = count.saturating_add(1);
+        return *count < LAN_AUTH_FAIL_LIMIT;
+    }
+    if failed {
+        guard.insert(ip, (1, now));
+    }
+    true
+}
+
+fn is_auth_blocked(map: &Mutex<HashMap<IpAddr, (u32, Instant)>>, ip: IpAddr) -> bool {
+    let Ok(guard) = map.lock() else { return false };
+    if let Some(&(count, since)) = guard.get(&ip) {
+        if since.elapsed() <= LAN_AUTH_FAIL_WINDOW && count >= LAN_AUTH_FAIL_LIMIT {
+            return true;
+        }
+    }
+    false
+}
 
 static LAN_STATE: OnceLock<Mutex<Option<LanSession>>> = OnceLock::new();
 static CLOUD_STATE: OnceLock<Mutex<Option<CloudSession>>> = OnceLock::new();
@@ -573,7 +647,12 @@ const LAN_WEB_HTML: &str = r#"<!doctype html>
   $("txtTitle").textContent = T.txtTitle; $("txtIn").placeholder = T.txtPh; $("txtBtn").textContent = T.txtBtn;
   $("dlTitle").textContent = T.dlTitle;
 
-  const token = new URLSearchParams(location.search).get("t") || "";
+  const hashTok = new URLSearchParams((location.hash || "").replace(/^#/, "")).get("t");
+  const queryTok = new URLSearchParams(location.search).get("t");
+  const token = hashTok || queryTok || "";
+  try {
+    if (hashTok || queryTok) history.replaceState(null, "", location.pathname);
+  } catch {}
   function setStatus(msg, ok) {
     const s = $("status"); s.textContent = msg; s.className = "status " + (ok ? "ok" : "err");
   }
@@ -587,7 +666,8 @@ const LAN_WEB_HTML: &str = r#"<!doctype html>
       const xhr = new XMLHttpRequest();
       const wrap = $("progWrap"), bar = $("progBar");
       wrap.style.display = "block"; bar.style.width = "5%";
-      xhr.open("POST", "/api/upload?t=" + encodeURIComponent(token) + "&name=" + encodeURIComponent(file.name));
+      xhr.open("POST", "/api/upload?name=" + encodeURIComponent(file.name));
+      xhr.setRequestHeader("X-Drop-Token", token);
       xhr.upload.onprogress = (ev) => {
         if (ev.lengthComputable) bar.style.width = Math.max(5, Math.round(ev.loaded / ev.total * 100)) + "%";
       };
@@ -610,17 +690,32 @@ const LAN_WEB_HTML: &str = r#"<!doctype html>
     const text = $("txtIn").value.trim();
     if (!text) return;
     try {
-      const res = await fetch("/api/text?t=" + encodeURIComponent(token), {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text })
+      const res = await fetch("/api/text", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Drop-Token": token },
+        body: JSON.stringify({ text })
       });
       if (res.ok) { $("txtIn").value = ""; setStatus(T.sentTxt, true); refresh(); }
       else setStatus(T.err, false);
     } catch { setStatus(T.err, false); }
   };
+  async function downloadFile(f) {
+    try {
+      const res = await fetch("/api/file/" + encodeURIComponent(f.id), {
+        headers: { "X-Drop-Token": token }
+      });
+      if (!res.ok) { setStatus(T.err, false); return; }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch { setStatus(T.err, false); }
+  }
   async function refresh() {
     if (document.hidden) return;
     try {
-      const res = await fetch("/api/state?t=" + encodeURIComponent(token));
+      const res = await fetch("/api/state", { headers: { "X-Drop-Token": token } });
       if (!res.ok) return;
       const data = await res.json();
       const fl = $("fileList"); fl.textContent = "";
@@ -633,10 +728,9 @@ const LAN_WEB_HTML: &str = r#"<!doctype html>
           const t = document.createElement("div"); t.className = "title"; t.textContent = f.name;
           const s = document.createElement("div"); s.className = "sub"; s.textContent = fmt(f.size || 0);
           info.appendChild(t); info.appendChild(s);
-          const a = document.createElement("a"); a.className = "dl"; a.textContent = T.dl;
-          a.href = "/api/file/" + encodeURIComponent(f.id) + "?t=" + encodeURIComponent(token);
-          a.download = f.name;
-          row.appendChild(info); row.appendChild(a); fl.appendChild(row);
+          const b = document.createElement("button"); b.type = "button"; b.className = "dl"; b.textContent = T.dl;
+          b.onclick = () => downloadFile(f);
+          row.appendChild(info); row.appendChild(b); fl.appendChild(row);
         }
       }
       const tl = $("txtList"); tl.textContent = "";
@@ -674,15 +768,28 @@ struct LanConnCtx {
     shared_files: Arc<Mutex<Vec<DropSharedFile>>>,
     shared_texts: Arc<Mutex<Vec<(String, String, i64)>>>,
     recent: Arc<Mutex<Vec<DropReceivedItem>>>,
+    auth_failures: Arc<Mutex<HashMap<IpAddr, (u32, Instant)>>>,
+    uploaded_bytes: Arc<AtomicU64>,
+    uploaded_files: Arc<AtomicUsize>,
 }
 
-fn handle_lan_client(mut stream: TcpStream, ctx: &LanConnCtx) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+fn handle_lan_client(mut stream: TcpStream, peer_ip: IpAddr, ctx: &LanConnCtx) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
 
+    if is_auth_blocked(&ctx.auth_failures, peer_ip) {
+        write_http_response(&mut stream, "429 Too Many Requests", "text/plain; charset=utf-8", b"Too many attempts");
+        return;
+    }
+
+    let head_start = Instant::now();
     let mut buf = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
     let head_end = loop {
+        if head_start.elapsed() >= LAN_HEAD_DEADLINE {
+            write_http_response(&mut stream, "408 Request Timeout", "text/plain", b"Header timeout");
+            return;
+        }
         match stream.read(&mut chunk) {
             Ok(0) | Err(_) => return,
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
@@ -695,6 +802,7 @@ fn handle_lan_client(mut stream: TcpStream, ctx: &LanConnCtx) {
             return;
         }
     };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
 
     let body_start = head_end + 4;
     let head_str = String::from_utf8_lossy(&buf[..head_end]).into_owned();
@@ -709,6 +817,14 @@ fn handle_lan_client(mut stream: TcpStream, ctx: &LanConnCtx) {
         None => (target, ""),
     };
     let query = parse_query(query_str);
+
+    // Serve the static shell without requiring the token so `#t=<token>` never
+    // leaves the browser in plaintext HTTP request lines. All /api/* routes
+    // strictly require the token.
+    if method == "GET" && path == "/" {
+        write_http_response(&mut stream, "200 OK", "text/html; charset=utf-8", LAN_WEB_HTML.as_bytes());
+        return;
+    }
 
     let mut header_token = String::new();
     let mut content_length: u64 = 0;
@@ -728,9 +844,11 @@ fn handle_lan_client(mut stream: TcpStream, ctx: &LanConnCtx) {
         query.get("t").map(String::as_str).unwrap_or("")
     };
     if !constant_time_eq(provided_token, &ctx.token) {
+        let _ = check_and_record_auth_fail(&ctx.auth_failures, peer_ip, true);
         write_http_response(&mut stream, "403 Forbidden", "text/plain; charset=utf-8", b"Invalid token");
         return;
     }
+    check_and_record_auth_fail(&ctx.auth_failures, peer_ip, false);
 
     if let Ok(mut last) = ctx.last_activity.lock() {
         *last = Instant::now();
@@ -814,10 +932,17 @@ fn handle_lan_client(mut stream: TcpStream, ctx: &LanConnCtx) {
             write_http_json(&mut stream, "413 Payload Too Large", &serde_json::json!({ "error": "invalid_size" }));
             return;
         }
+        let prev_files = ctx.uploaded_files.load(Ordering::Relaxed);
+        let prev_bytes = ctx.uploaded_bytes.load(Ordering::Relaxed);
+        if prev_files >= LAN_MAX_SESSION_FILES
+            || prev_bytes.saturating_add(content_length) > LAN_MAX_SESSION_BYTES
+        {
+            write_http_json(&mut stream, "429 Too Many Requests", &serde_json::json!({ "error": "session_quota_exceeded" }));
+            return;
+        }
         let raw_name = query.get("name").map(String::as_str).unwrap_or("upload.bin");
         let safe_name = sanitize_upload_filename(raw_name);
         let dir = downloads_dir();
-        let dest = unique_dest_path(&dir, &safe_name);
         let tmp_dest = dir.join(format!(
             ".kiro_tmp_{}_{}",
             NEXT_ITEM_ID.fetch_add(1, Ordering::Relaxed),
@@ -859,11 +984,41 @@ fn handle_lan_client(mut stream: TcpStream, ctx: &LanConnCtx) {
         }
         let _ = out.flush();
         drop(out);
-        if fs::rename(&tmp_dest, &dest).is_err() {
+        // Reserve destination atomically to prevent concurrent same-name overwrites.
+        let dest = {
+            let mut chosen = None;
+            let (stem, ext) = match safe_name.rsplit_once('.') {
+                Some((s, e)) if !s.is_empty() => (s, format!(".{e}")),
+                _ => (safe_name.as_str(), String::new()),
+            };
+            for i in 0..1000u32 {
+                let candidate = if i == 0 {
+                    dir.join(&safe_name)
+                } else {
+                    dir.join(format!("{stem} ({i}){ext}"))
+                };
+                match fs::hard_link(&tmp_dest, &candidate) {
+                    Ok(_) => {
+                        chosen = Some(candidate);
+                        break;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(_) => break,
+                }
+            }
+            chosen.unwrap_or_else(|| unique_dest_path(&dir, &safe_name))
+        };
+        let hard_linked = dest.exists();
+        if hard_linked {
             let _ = fs::remove_file(&tmp_dest);
+        } else if fs::rename(&tmp_dest, &dest).is_err() {
+            let _ = fs::remove_file(&tmp_dest);
+            let _ = fs::remove_file(&dest);
             write_http_json(&mut stream, "500 Internal Server Error", &serde_json::json!({ "error": "save_failed" }));
             return;
         }
+        ctx.uploaded_files.fetch_add(1, Ordering::Relaxed);
+        ctx.uploaded_bytes.fetch_add(content_length, Ordering::Relaxed);
 
         let item = DropReceivedItem {
             id: format!("lan-f-{}", NEXT_ITEM_ID.fetch_add(1, Ordering::Relaxed)),
@@ -938,8 +1093,7 @@ fn handle_lan_client(mut stream: TcpStream, ctx: &LanConnCtx) {
 // LAN Tauri Commands (FREE for everyone)
 // ---------------------------------------------------------------------------
 
-#[tauri::command]
-pub fn phone_drop_start_lan(app: AppHandle) -> Result<LanSessionInfo, String> {
+fn start_lan_inner(app: AppHandle) -> Result<LanSessionInfo, String> {
     {
         let guard = lan_store().lock().map_err(|_| "lock_error".to_string())?;
         if let Some(ref existing) = *guard {
@@ -960,7 +1114,7 @@ pub fn phone_drop_start_lan(app: AppHandle) -> Result<LanSessionInfo, String> {
         .port();
     let lan_ip = detect_lan_ip().to_string();
     let token = hex_encode(&random_bytes::<16>()?);
-    let url = format!("http://{lan_ip}:{port}/?t={token}");
+    let url = format!("http://{lan_ip}:{port}/#t={token}");
     let qr_svg = render_qr_svg(&url)?;
 
     let stop = Arc::new(AtomicBool::new(false));
@@ -989,6 +1143,7 @@ pub fn phone_drop_start_lan(app: AppHandle) -> Result<LanSessionInfo, String> {
     }
 
     let app_for_thread = app.clone();
+    let per_ip_conns: Arc<Mutex<HashMap<IpAddr, usize>>> = Arc::new(Mutex::new(HashMap::new()));
     let ctx = Arc::new(LanConnCtx {
         app,
         token,
@@ -997,6 +1152,9 @@ pub fn phone_drop_start_lan(app: AppHandle) -> Result<LanSessionInfo, String> {
         shared_files,
         shared_texts,
         recent,
+        auth_failures: Arc::new(Mutex::new(HashMap::new())),
+        uploaded_bytes: Arc::new(AtomicU64::new(0)),
+        uploaded_files: Arc::new(AtomicUsize::new(0)),
     });
 
     std::thread::Builder::new()
@@ -1015,17 +1173,42 @@ pub fn phone_drop_start_lan(app: AppHandle) -> Result<LanSessionInfo, String> {
                 }
                 match listener.accept() {
                     Ok((stream, addr)) => {
-                        if !is_lan_ip(addr.ip()) {
+                        let peer_ip = addr.ip();
+                        if !is_lan_ip(peer_ip) || is_auth_blocked(&ctx.auth_failures, peer_ip) {
+                            continue;
+                        }
+                        let ip_allowed = per_ip_conns
+                            .lock()
+                            .map(|mut map| {
+                                let count = map.entry(peer_ip).or_insert(0);
+                                if *count >= LAN_MAX_CONNS_PER_IP {
+                                    false
+                                } else {
+                                    *count += 1;
+                                    true
+                                }
+                            })
+                            .unwrap_or(false);
+                        if !ip_allowed {
                             continue;
                         }
                         if LAN_ACTIVE_CONNS.fetch_add(1, Ordering::SeqCst) >= LAN_MAX_CONNS {
                             LAN_ACTIVE_CONNS.fetch_sub(1, Ordering::SeqCst);
+                            if let Ok(mut map) = per_ip_conns.lock() {
+                                if let Some(count) = map.get_mut(&peer_ip) {
+                                    if *count <= 1 { map.remove(&peer_ip); } else { *count -= 1; }
+                                }
+                            }
                             continue;
                         }
+                        let guard = ActiveConnGuard {
+                            ip: peer_ip,
+                            per_ip: Arc::clone(&per_ip_conns),
+                        };
                         let c = Arc::clone(&ctx);
                         std::thread::spawn(move || {
-                            handle_lan_client(stream, &c);
-                            LAN_ACTIVE_CONNS.fetch_sub(1, Ordering::SeqCst);
+                            let _guard = guard;
+                            handle_lan_client(stream, peer_ip, &c);
                         });
                     }
                     Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -1062,6 +1245,13 @@ pub fn phone_drop_start_lan(app: AppHandle) -> Result<LanSessionInfo, String> {
 }
 
 #[tauri::command]
+pub async fn phone_drop_start_lan(app: AppHandle) -> Result<LanSessionInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || start_lan_inner(app))
+        .await
+        .map_err(|e| format!("lan_start_task: {e}"))?
+}
+
+#[tauri::command]
 pub fn phone_drop_stop_lan(app: AppHandle) {
     let mut removed = false;
     if let Ok(mut guard) = lan_store().lock() {
@@ -1077,7 +1267,7 @@ pub fn phone_drop_stop_lan(app: AppHandle) {
 
 #[tauri::command]
 pub fn phone_drop_lan_add_files(app: AppHandle, paths: Vec<String>) -> Result<LanSessionInfo, String> {
-    let _ = phone_drop_start_lan(app)?;
+    let _ = start_lan_inner(app)?;
     let guard = lan_store().lock().map_err(|_| "lock_error".to_string())?;
     let Some(ref session) = *guard else {
         return Err("lan_not_active".to_string());
@@ -1126,7 +1316,7 @@ pub fn phone_drop_lan_send_text(app: AppHandle, text: String) -> Result<LanSessi
     if trimmed.len() > LAN_MAX_TEXT_BYTES {
         return Err("text_too_large".to_string());
     }
-    let _ = phone_drop_start_lan(app)?;
+    let _ = start_lan_inner(app)?;
     let guard = lan_store().lock().map_err(|_| "lock_error".to_string())?;
     let Some(ref session) = *guard else {
         return Err("lan_not_active".to_string());
@@ -1230,6 +1420,8 @@ fn spawn_cloud_poller(
     tauri::async_runtime::spawn(async move {
         let Ok(client) = cloud_http() else { return };
         let state_url = format!("{DROP_WORKER_BASE}/v1/drop/room/{room_id}/state");
+        let max_blob_bytes = (CLOUD_MAX_FILE_BYTES as usize).saturating_add(128);
+        let mut retry_counts: HashMap<String, u8> = HashMap::new();
         while !stop.load(Ordering::Relaxed) && !crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
             let sleep_ms = if crate::power_mode::battery_lite() { 4500 } else { 2500 };
             tokio::time::sleep(Duration::from_millis(sleep_ms)).await;
@@ -1261,66 +1453,117 @@ fn spawn_cloud_poller(
             let Ok(state) = resp.json::<CloudStateReply>().await else { continue };
 
             for item in state.items {
-                if item.from != "phone" {
+                if item.from != "phone" || !is_valid_drop_id(&item.id) {
                     continue;
                 }
-                let is_new = seen_ids
+                let already_seen = seen_ids
                     .lock()
-                    .map(|mut s| s.insert(item.id.clone()))
+                    .map(|s| s.contains(&item.id))
                     .unwrap_or(false);
-                if !is_new {
+                if already_seen {
                     continue;
                 }
 
-                let Ok(iv_vec) = URL_SAFE_NO_PAD.decode(&item.iv_b64) else { continue };
+                let Ok(iv_vec) = URL_SAFE_NO_PAD.decode(&item.iv_b64) else {
+                    if let Ok(mut s) = seen_ids.lock() { s.insert(item.id.clone()); }
+                    continue;
+                };
                 if iv_vec.len() != 12 {
+                    if let Ok(mut s) = seen_ids.lock() { s.insert(item.id.clone()); }
                     continue;
                 }
                 let mut iv = [0u8; 12];
                 iv.copy_from_slice(&iv_vec);
 
                 let blob_url = format!("{DROP_WORKER_BASE}/v1/drop/room/{room_id}/blob/{}", item.id);
-                let Ok(blob_resp) = client
+                let blob_resp = client
                     .get(&blob_url)
                     .header("X-Drop-Token", &room_token)
                     .send()
-                    .await
-                else {
-                    continue;
-                };
-                if !blob_resp.status().is_success() {
-                    continue;
-                }
-                let Ok(cipher) = blob_resp.bytes().await else { continue };
-                let Ok(plain) = aes_decrypt(&aes_key, &iv, &cipher) else { continue };
-
-                if item.kind == "clip" {
-                    let Ok(text) = String::from_utf8(plain) else { continue };
-                    let text = text.trim().to_string();
-                    if text.is_empty() {
+                    .await;
+                let mut blob_resp = match blob_resp {
+                    Ok(r) if r.status().is_success() => r,
+                    _ => {
+                        let tries = retry_counts.entry(item.id.clone()).or_insert(0);
+                        *tries = tries.saturating_add(1);
+                        if *tries >= 3 {
+                            if let Ok(mut s) = seen_ids.lock() { s.insert(item.id.clone()); }
+                        }
                         continue;
                     }
-                    // Guard against echoing this text right back to the cloud room.
-                    if let Ok(mut guard) = last_remote_clip().lock() {
-                        *guard = Some((text.clone(), Instant::now()));
+                };
+                if blob_resp.content_length().is_some_and(|n| n as usize > max_blob_bytes) {
+                    if let Ok(mut s) = seen_ids.lock() { s.insert(item.id.clone()); }
+                    continue;
+                }
+                let mut cipher = Vec::new();
+                let mut too_big = false;
+                let mut read_err = false;
+                loop {
+                    match blob_resp.chunk().await {
+                        Ok(Some(c)) => {
+                            if cipher.len() + c.len() > max_blob_bytes {
+                                too_big = true;
+                                break;
+                            }
+                            cipher.extend_from_slice(&c);
+                        }
+                        Ok(None) => break,
+                        Err(_) => {
+                            read_err = true;
+                            break;
+                        }
                     }
-                    #[cfg(kiro_windows)]
-                    unsafe {
-                        let _ = crate::clipboard::write_clipboard_unicode(&text);
+                }
+                if too_big {
+                    if let Ok(mut s) = seen_ids.lock() { s.insert(item.id.clone()); }
+                    continue;
+                }
+                if read_err {
+                    let tries = retry_counts.entry(item.id.clone()).or_insert(0);
+                    *tries = tries.saturating_add(1);
+                    if *tries >= 3 {
+                        if let Ok(mut s) = seen_ids.lock() { s.insert(item.id.clone()); }
                     }
-                    let ev = DropReceivedItem {
-                        id: item.id,
-                        kind: "text".to_string(),
-                        name: text.chars().take(48).collect(),
-                        path: None,
-                        text: Some(text),
-                        size: item.size,
-                        from: "phone".to_string(),
-                        mode: "cloud".to_string(),
-                        timestamp_ms: item.created_at,
+                    continue;
+                }
+                let Ok(plain) = aes_decrypt(&aes_key, &iv, &cipher) else {
+                    if let Ok(mut s) = seen_ids.lock() { s.insert(item.id.clone()); }
+                    continue;
+                };
+
+                let mut processed = false;
+                if item.kind == "clip" {
+                    let Ok(text) = String::from_utf8(plain) else {
+                        if let Ok(mut s) = seen_ids.lock() { s.insert(item.id.clone()); }
+                        continue;
                     };
-                    push_recent(&recent, ev.clone());
-                    let _ = app.emit("phone-drop-event", &ev);
+                    let text = text.trim().to_string();
+                    if text.is_empty() {
+                        processed = true;
+                    } else {
+                        if let Ok(mut guard) = last_remote_clip().lock() {
+                            *guard = Some((text.clone(), Instant::now()));
+                        }
+                        #[cfg(kiro_windows)]
+                        unsafe {
+                            let _ = crate::clipboard::write_clipboard_unicode(&text);
+                        }
+                        let ev = DropReceivedItem {
+                            id: item.id.clone(),
+                            kind: "text".to_string(),
+                            name: text.chars().take(48).collect(),
+                            path: None,
+                            text: Some(text),
+                            size: item.size,
+                            from: "phone".to_string(),
+                            mode: "cloud".to_string(),
+                            timestamp_ms: item.created_at,
+                        };
+                        push_recent(&recent, ev.clone());
+                        let _ = app.emit("phone-drop-event", &ev);
+                        processed = true;
+                    }
                 } else if item.kind == "file" {
                     let mut filename = "kiro-file".to_string();
                     if let Ok(meta_cipher) = URL_SAFE_NO_PAD.decode(&item.enc_meta_b64) {
@@ -1333,12 +1576,17 @@ fn spawn_cloud_poller(
                             }
                         }
                     }
-                    let dir = downloads_dir();
-                    let dest = unique_dest_path(&dir, &filename);
                     let plain_len = plain.len() as u64;
-                    if fs::write(&dest, &plain).is_ok() {
+                    let fname_clone = filename.clone();
+                    let write_res = tauri::async_runtime::spawn_blocking(move || {
+                        let dir = downloads_dir();
+                        let dest = unique_dest_path(&dir, &fname_clone);
+                        fs::write(&dest, &plain).map(|_| dest)
+                    })
+                    .await;
+                    if let Ok(Ok(dest)) = write_res {
                         let ev = DropReceivedItem {
-                            id: item.id,
+                            id: item.id.clone(),
                             kind: "file".to_string(),
                             name: dest
                                 .file_name()
@@ -1353,6 +1601,21 @@ fn spawn_cloud_poller(
                         };
                         push_recent(&recent, ev.clone());
                         let _ = app.emit("phone-drop-event", &ev);
+                        processed = true;
+                    }
+                } else {
+                    processed = true;
+                }
+                if processed {
+                    retry_counts.remove(&item.id);
+                    if let Ok(mut s) = seen_ids.lock() {
+                        s.insert(item.id);
+                    }
+                } else {
+                    let tries = retry_counts.entry(item.id.clone()).or_insert(0);
+                    *tries = tries.saturating_add(1);
+                    if *tries >= 3 {
+                        if let Ok(mut s) = seen_ids.lock() { s.insert(item.id); }
                     }
                 }
             }
@@ -1362,6 +1625,7 @@ fn spawn_cloud_poller(
 
 #[tauri::command]
 pub async fn phone_drop_start_cloud(app: AppHandle) -> Result<CloudSessionInfo, String> {
+    let _start_guard = cloud_start_lock().lock().await;
     {
         if let Ok(guard) = cloud_store().lock() {
             if let Some(ref existing) = *guard {
@@ -1395,11 +1659,20 @@ pub async fn phone_drop_start_cloud(app: AppHandle) -> Result<CloudSessionInfo, 
         .await
         .map_err(|e| format!("cloud_parse_error: {e}"))?;
 
+    if !is_valid_drop_id(&created.room_id) {
+        return Err("cloud_invalid_room_id".to_string());
+    }
+    let share_base = if created.share_base_url.starts_with(DROP_WORKER_BASE) {
+        created.share_base_url.as_str()
+    } else {
+        return Err("cloud_invalid_share_url".to_string());
+    };
+
     let aes_key = random_bytes::<32>()?;
     let key_b64 = URL_SAFE_NO_PAD.encode(aes_key);
     let share_url = format!(
         "{}{}?t={}#k={}",
-        created.share_base_url, created.room_id, created.room_token, key_b64
+        share_base, created.room_id, created.room_token, key_b64
     );
     let qr_svg = render_qr_svg(&share_url)?;
 
@@ -1441,11 +1714,12 @@ pub async fn phone_drop_start_cloud(app: AppHandle) -> Result<CloudSessionInfo, 
 }
 
 #[tauri::command]
-pub async fn phone_drop_stop_cloud() -> Result<(), String> {
+pub async fn phone_drop_stop_cloud(app: AppHandle) -> Result<(), String> {
     CLOUD_LIVE_CLIPBOARD.store(false, Ordering::Relaxed);
     let removed = cloud_store().lock().ok().and_then(|mut g| g.take());
     if let Some(session) = removed {
         session.stop.store(true, Ordering::Relaxed);
+        let _ = app.emit("phone-drop-cloud-closed", ());
         if let Ok(client) = cloud_http() {
             let _ = client
                 .delete(format!("{DROP_WORKER_BASE}/v1/drop/room/{}", session.room_id))

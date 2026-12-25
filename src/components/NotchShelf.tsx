@@ -95,6 +95,8 @@ type ShelfCallbacks = {
 
 export function useShelf(windowLabel: string, enabled: boolean, persist: boolean, cb: ShelfCallbacks) {
   const [items, setItems] = useState<ShelfItem[]>(() => (persist ? readSaved() : []));
+  const itemsRef = useRef<ShelfItem[]>(items);
+  itemsRef.current = items;
   const [dropActive, setDropActive] = useState(false);
   const [dropConvertible, setDropConvertible] = useState(false);
   const [dropZone, setDropZone] = useState<"shelf" | "convert">("shelf");
@@ -376,25 +378,19 @@ export function useShelf(windowLabel: string, enabled: boolean, persist: boolean
   }, [enabled, windowLabel, add, openConvertSession, resolveZone]);
 
   const remove = useCallback((id: string) => {
-    let cleanupPath: string | null = null;
-    setItems((prev) => {
-      const target = prev.find((i) => i.id === id);
-      if (target?.tempConverted && target.path) {
-        cleanupPath = target.path;
-      }
-      return prev.filter((i) => i.id !== id);
-    });
+    const target = itemsRef.current.find((i) => i.id === id);
+    const cleanupPath = target?.tempConverted && target.path ? target.path : null;
+    setItems((prev) => prev.filter((i) => i.id !== id));
     if (cleanupPath) {
       invoke("shelf_cleanup_temp", { paths: [cleanupPath] }).catch(() => {});
     }
   }, []);
 
   const clear = useCallback(() => {
-    let tempPaths: string[] = [];
-    setItems((prev) => {
-      tempPaths = prev.filter((i) => i.tempConverted && i.path).map((i) => i.path as string);
-      return [];
-    });
+    const tempPaths = itemsRef.current
+      .filter((i) => i.tempConverted && i.path)
+      .map((i) => i.path as string);
+    setItems([]);
     if (tempPaths.length > 0) {
       invoke("shelf_cleanup_temp", { paths: tempPaths }).catch(() => {});
     }

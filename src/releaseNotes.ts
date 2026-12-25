@@ -12,6 +12,10 @@
  * old behaviour (the published release body), so this file is never required.
  */
 export const RELEASE_NOTES: Record<string, Record<string, string[]>> = {
+  "1.20.41": {
+    en: ["Bug fixes."],
+    tr: ["Hata düzeltmeleri."],
+  },
   "1.20.40": {
     en: [
       "Kiro Drop (QR phone transfer): send and receive files or text between PC and phone over free local Wi-Fi, plus Lifetime Cloud E2EE rooms with Live Universal Clipboard.",

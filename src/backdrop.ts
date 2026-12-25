@@ -60,6 +60,9 @@ function showBackdrop(root: HTMLElement) {
 
 // Asks whether an app window is behind the notch or dock, whichever this window draws.
 async function checkCovered(root: HTMLElement) {
+  if (document.hidden) return;
+  const idleState = (window as unknown as { __kiroIdleState?: { frozen?: boolean } }).__kiroIdleState;
+  if (idleState?.frozen) return;
   const r = document.querySelector<HTMLElement>(".kiro, .dock")?.getBoundingClientRect();
   if (!r || r.width < 1 || r.height < 1) return;
   const rect = { x: r.x, y: r.y, width: r.width, height: r.height };
@@ -105,6 +108,6 @@ export async function applyBackdrop(root: HTMLElement, style: string) {
   root.style.setProperty("--backdrop-bottom", `calc(100% + ${px(r.y + r.h - d.windowY - d.windowHeight)})`);
   loaded = true;
   showBackdrop(root);
-  watch ??= setVisibleInterval(() => checkCovered(root), 600);
+  watch ??= setVisibleInterval(() => checkCovered(root), 1200);
   checkCovered(root);
 }

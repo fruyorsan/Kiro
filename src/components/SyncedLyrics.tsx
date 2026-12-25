@@ -1,7 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useT } from "../i18n";
-import { setVisibleInterval } from "../hooks/visibleInterval";
 
 export interface LyricLine {
   time_ms: number;
@@ -186,7 +185,10 @@ export function SyncedLyrics({
 
     if (!isPlaying) return;
 
-    const id = setVisibleInterval(() => {
+    let timeoutId: number | undefined;
+    let alive = true;
+    const scheduleNext = () => {
+      if (!alive || document.hidden) return;
       const tickNow = Date.now();
       const pos = getCurrentPos();
       const idx = findActiveIdx(lines, pos);
@@ -195,9 +197,27 @@ export function SyncedLyrics({
         if (idx === prev.idx) return prev;
         return { idx, anchorPosMs: pos, epoch: prev.epoch };
       });
-    }, 50);
+      const nextLine = lines[idx + 1];
+      const delta = nextLine ? nextLine.time_ms - pos : 1500;
+      const delay = Math.max(50, Math.min(2000, delta + 15));
+      timeoutId = window.setTimeout(scheduleNext, delay);
+    };
+    const onVis = () => {
+      if (!document.hidden && alive) {
+        if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+        scheduleNext();
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    const firstNext = lines[nextIdx + 1];
+    const firstDelay = firstNext ? Math.max(50, Math.min(2000, firstNext.time_ms - currentPos + 15)) : 1500;
+    timeoutId = window.setTimeout(scheduleNext, firstDelay);
 
-    return () => clearInterval(id);
+    return () => {
+      alive = false;
+      document.removeEventListener("visibilitychange", onVis);
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+    };
   }, [data, songKey, positionMs, positionUpdatedAt, durationMs, isPlaying]);
 
   if (loading) {

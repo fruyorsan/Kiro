@@ -348,7 +348,6 @@ pub fn setup_taskbar_hook() {
         use windows::Win32::UI::Accessibility::SetWinEventHook;
         use windows::Win32::UI::WindowsAndMessaging::{EVENT_OBJECT_SHOW, EVENT_OBJECT_LOCATIONCHANGE, WINEVENT_OUTOFCONTEXT};
 
-        // Hook both "Show" and "Location Change" (happen when maximizing/switching apps)
         let _show_hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(taskbar_event_proc), 0, 0, WINEVENT_OUTOFCONTEXT);
         let _loc_hook = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(taskbar_event_proc), 0, 0, WINEVENT_OUTOFCONTEXT);
     }
@@ -505,6 +504,77 @@ pub fn setup_thumbnail_capture(_app_handle: AppHandle) {
     }
 }
 
+fn thumb_worker_tx() -> &'static std::sync::mpsc::SyncSender<(isize, bool)> {
+    static TX: OnceLock<std::sync::mpsc::SyncSender<(isize, bool)>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<(isize, bool)>(8);
+        std::thread::Builder::new()
+            .name("kiro-thumb".into())
+            .spawn(move || {
+                while let Ok((hwnd_raw, no_wgc)) = rx.recv() {
+                    if SHUTTING_DOWN.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    if crate::perf::active() {
+                        continue;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(if no_wgc { 200 } else { 150 }));
+                    let hwnd = HWND(hwnd_raw as *mut _);
+                    unsafe {
+                        use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, IsIconic, IsWindow};
+                        if !IsWindow(Some(hwnd)).as_bool() || IsIconic(hwnd).as_bool() {
+                            continue;
+                        }
+                        if no_wgc {
+                            if crate::utils::is_window_fullscreen(hwnd) {
+                                continue;
+                            }
+                            let mut text = [0u16; 2];
+                            if GetWindowTextW(hwnd, &mut text) == 0 {
+                                continue;
+                            }
+                        }
+                    }
+                    let min_age = if no_wgc { 2000 } else { 300 };
+                    if let Some(cache) = crate::state::THUMBNAIL_CACHE.get() {
+                        if let Ok(guard) = cache.lock() {
+                            if let Some((_, ts)) = guard.get(&hwnd_raw) {
+                                if crate::utils::get_now_ms() - ts < min_age {
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                    let now = crate::utils::get_now_ms();
+                    if no_wgc && now - LAST_THUMB_CAPTURE_MS.load(Ordering::Relaxed) < 700 {
+                        continue;
+                    }
+                    LAST_THUMB_CAPTURE_MS.store(now, Ordering::Relaxed);
+                    let img = if no_wgc {
+                        crate::utils::capture_hwnd_to_base64_no_wgc(hwnd, 480, 300)
+                    } else {
+                        crate::utils::capture_hwnd_to_base64(hwnd, 480, 300)
+                    };
+                    if let Some(img) = img {
+                        if let Some(cache) = crate::state::THUMBNAIL_CACHE.get() {
+                            if let Ok(mut guard) = cache.lock() {
+                                guard.insert(hwnd_raw, (img, crate::utils::get_now_ms()));
+                                if guard.len() > 15 {
+                                    use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+                                    guard.retain(|&k, _| {
+                                        unsafe { IsWindow(Some(HWND(k as *mut _))).as_bool() }
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            .ok();
+        tx
+    })
+}
+
 unsafe extern "system" fn focus_event_proc(
     _hook: windows::Win32::UI::Accessibility::HWINEVENTHOOK,
     _event: u32,
@@ -515,8 +585,6 @@ unsafe extern "system" fn focus_event_proc(
     _ms_event_time: u32,
 ) {
     if hwnd.0.is_null() { return; }
-    // Foreground moved — e.g. Snipping Tool opened/closed or got minimised.
-    // Auto performance mode: skip thumbnail/icon work while a fullscreen app runs.
     if crate::perf::active() { return; }
     CAPTURE_RECHECK.store(true, Ordering::Relaxed);
     use windows::Win32::UI::WindowsAndMessaging::{IsWindow, GetWindowLongW, GWL_EXSTYLE, WS_EX_TOOLWINDOW};
@@ -537,72 +605,11 @@ unsafe extern "system" fn focus_event_proc(
         }
     }
 
-    // Keep the focused window's thumbnail warm so a later minimized one has a cached image.
-    std::thread::spawn(move || {
-        use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, IsIconic, IsWindow};
-
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        let hwnd = HWND(hwnd_raw as *mut _);
-        unsafe {
-            if !IsWindow(Some(hwnd)).as_bool() || IsIconic(hwnd).as_bool() { return; }
-        }
-
-        // Skip fullscreen windows (games, video players): capturing them can hitch.
-        if crate::utils::is_window_fullscreen(hwnd) { return; }
-
-        let mut text = [0u16; 2];
-        unsafe {
-            if GetWindowTextW(hwnd, &mut text) == 0 { return; }
-        }
-
-        // Refresh at most once per window every two seconds
-        if let Some(cache) = crate::state::THUMBNAIL_CACHE.get() {
-            if let Ok(guard) = cache.lock() {
-                if let Some((_, ts)) = guard.get(&hwnd_raw) {
-                    if crate::utils::get_now_ms() - ts < 2000 { return; }
-                }
-            }
-        }
-
-        if THUMB_CAPTURE_IN_FLIGHT.swap(true, Ordering::Relaxed) { return; }
-        let _guard = ThumbnailCaptureGuard;
-
-        // Global throttle. Alt-tabbing through several windows fires one of
-        // these threads per window; without this every one of them would take a
-        // screenshot, which is exactly what made the screen flash while
-        // switching. Only the window the user actually lands on gets captured.
-        let now = crate::utils::get_now_ms();
-        let last = LAST_THUMB_CAPTURE_MS.load(Ordering::Relaxed);
-        if now - last < 700 {
-            return;
-        }
-        LAST_THUMB_CAPTURE_MS.store(now, Ordering::Relaxed);
-
-        // Warm the cache with the border-free path only: the focused window is
-        // on screen, so PrintWindow succeeds, and this is the exact capture that
-        // used to flash the Windows 11 yellow capture border on every alt-tab.
-        if let Some(img) = crate::utils::capture_hwnd_to_base64_no_wgc(hwnd, 480, 300) {
-            if let Some(cache) = crate::state::THUMBNAIL_CACHE.get() {
-                if let Ok(mut guard) = cache.lock() {
-                    guard.insert(hwnd_raw, (img, crate::utils::get_now_ms()));
-                }
-            }
-        }
-    });
+    let _ = thumb_worker_tx().try_send((hwnd_raw, true));
 }
-
-static THUMB_CAPTURE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
 /// Last time any window thumbnail was captured, used to throttle capture storms.
 static LAST_THUMB_CAPTURE_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
-
-struct ThumbnailCaptureGuard;
-
-impl Drop for ThumbnailCaptureGuard {
-    fn drop(&mut self) {
-        THUMB_CAPTURE_IN_FLIGHT.store(false, Ordering::Relaxed);
-    }
-}
 
 unsafe extern "system" fn thumbnail_capture_proc(
     _hook: windows::Win32::UI::Accessibility::HWINEVENTHOOK,
@@ -638,36 +645,7 @@ unsafe extern "system" fn thumbnail_capture_proc(
     if len == 0 { return; }
 
     let hwnd_raw = hwnd.0 as isize;
-
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(150));
-
-        // Skip if another capture refreshed this window very recently
-        if let Some(cache) = crate::state::THUMBNAIL_CACHE.get() {
-            if let Ok(guard) = cache.lock() {
-                if let Some((_, ts)) = guard.get(&hwnd_raw) {
-                    if crate::utils::get_now_ms() - ts < 300 {
-                        return;
-                    }
-                }
-            }
-        }
-
-        let hwnd = HWND(hwnd_raw as *mut _);
-        if let Some(img) = crate::utils::capture_hwnd_to_base64(hwnd, 480, 300) {
-            if let Some(cache) = crate::state::THUMBNAIL_CACHE.get() {
-                if let Ok(mut guard) = cache.lock() {
-                    guard.insert(hwnd_raw, (img, crate::utils::get_now_ms()));
-                    if guard.len() > 15 {
-                        use windows::Win32::UI::WindowsAndMessaging::IsWindow;
-                        guard.retain(|&k, _| {
-                            unsafe { IsWindow(Some(HWND(k as *mut _))).as_bool() }
-                        });
-                    }
-                }
-            }
-        }
-    });
+    let _ = thumb_worker_tx().try_send((hwnd_raw, false));
 }
 
 unsafe extern "system" fn taskbar_event_proc(
@@ -1056,6 +1034,14 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
             let mut last_volume: f32 = -1.0;
             let mut last_sessions_json = String::new();
             let mut last_muted: bool = false;
+            // Seed initial volume/mute without waking the fullscreen overlay at startup.
+            if let Some(ref aev) = audio_endpoint_volume {
+                if let (Ok(vol), Ok(muted)) = (aev.GetMasterVolumeLevelScalar(), aev.GetMute()) {
+                    last_volume = vol;
+                    last_muted = muted.into();
+                    crate::state::CURRENT_VOLUME.store((vol * 100.0) as u32, Ordering::Relaxed);
+                }
+            }
 
             // Only hide the native flyout when our overlay replaces it.
             let hide_osd = |overlay_key: &str| {
@@ -1386,6 +1372,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
         let mut last_brightness = first.ok().and_then(|res| res.first().map(|b| b.current_brightness as u32)).unwrap_or(50);
         CURRENT_BRIGHTNESS.store(last_brightness, Ordering::Relaxed);
         loop {
+            if SHUTTING_DOWN.load(Ordering::Relaxed) { break; }
             if get_now_ms() - LAST_BRIGHTNESS_CHANGE.load(Ordering::Relaxed) < 2000 { std::thread::sleep(std::time::Duration::from_millis(500)); continue; }
             if let Ok(results) = wmi_con.query::<WmiMonitorBrightness>() {
                 if let Some(b) = results.first() {
@@ -1393,13 +1380,14 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                     if brightness != last_brightness { last_brightness = brightness; CURRENT_BRIGHTNESS.store(brightness, Ordering::Relaxed); wake_overlay(&handle_brightness); let _ = handle_brightness.emit("brightness-change", BrightnessChangeEvent { brightness }); }
                 }
             }
-            // A WMI query is not free. With a fullscreen app in front the
-            // brightness is almost always being driven by the game itself and
-            // our overlay is hidden, so query far less often.
-            let poll = if supported {
-                if crate::perf::active() { 6000 } else { 1500 }
-            } else {
+            let poll = if !supported {
                 30_000
+            } else if crate::perf::active() {
+                6000
+            } else if crate::idle_freeze::active() || crate::power_mode::battery_lite() {
+                5000
+            } else {
+                1500
             };
             std::thread::sleep(std::time::Duration::from_millis(poll));
         }
@@ -1507,8 +1495,10 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                     && IsWindowVisible(raw_foreground).as_bool();
                 if raw_foreground != last_raw_fg_hwnd {
                     last_raw_fg_hwnd = raw_foreground;
-                    last_raw_fg_shell = raw_foreground_visible
-                        && is_windows_shell_launcher_window(raw_foreground);
+                    // Cache shell-launcher identity regardless of momentary visibility
+                    // so Start Menu / SearchHost becoming visible on the next tick is
+                    // still detected.
+                    last_raw_fg_shell = is_windows_shell_launcher_window(raw_foreground);
                 }
                 let raw_is_shell_launcher = raw_foreground_visible && last_raw_fg_shell;
 
@@ -1921,6 +1911,8 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
             // up this often while one owns the screen.
             let tick_ms = if crate::perf::active() {
                 500
+            } else if crate::idle_freeze::active() {
+                900
             } else if crate::power_mode::battery_lite() {
                 400
             } else {
@@ -2369,15 +2361,18 @@ fn repair_after_show_desktop(app: &AppHandle) {
     crate::desktop_widgets::restore_visible(app);
 }
 
-/// Schedule the Show Desktop repair. The first pass lands with the animation,
-/// the later ones catch a surface that went blank while it settled.
+static SHOW_DESKTOP_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Schedule the Show Desktop repair. Overlapping desktop clicks cancel earlier
+/// passes so clicking wallpaper repeatedly never spams DWM rebuilds.
 fn schedule_show_desktop_repair(app: &AppHandle) {
+    let gen = SHOW_DESKTOP_GEN.fetch_add(1, Ordering::Relaxed) + 1;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         crate::diagnostics::log("show desktop: restoring dock/notch surfaces");
         for delay in [120u64, 650, 1_300] {
             tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
-            if SHUTTING_DOWN.load(Ordering::Relaxed) {
+            if SHUTTING_DOWN.load(Ordering::Relaxed) || SHOW_DESKTOP_GEN.load(Ordering::Relaxed) != gen {
                 return;
             }
             repair_after_show_desktop(&app);
@@ -3099,14 +3094,15 @@ fn volume_mixer_physical_rect_cached() -> Option<(i32, i32, i32, i32)> {
 /// open. This closes the card once the cursor is off it.
 fn setup_volume_mixer_watchdog(app_handle: AppHandle) {
     std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_millis(200));
         if SHUTTING_DOWN.load(Ordering::Relaxed) {
-            continue;
+            break;
         }
-        // While a fullscreen game owns the screen game_boost has hidden the
-        // dock and notch, so there is no edge UI to watch. Perf mode alone is
-        // not enough: manual performance mode leaves them visible, and freezing
-        // the hit test there left a visible but unclickable dock.
+        let has_mixer = crate::state::VOLUME_MIXER_RECT.lock().ok().and_then(|g| *g).is_some();
+        let sleep_ms = 200u64;
+        std::thread::sleep(Duration::from_millis(sleep_ms));
+        if SHUTTING_DOWN.load(Ordering::Relaxed) {
+            break;
+        }
         if hit_test_suspended(crate::perf::active(), crate::game_boost::active()) {
             std::thread::sleep(Duration::from_millis(1_000));
             continue;
@@ -3115,7 +3111,6 @@ fn setup_volume_mixer_watchdog(app_handle: AppHandle) {
         if unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt) }.is_err() {
             continue;
         }
-        // The hook goes silent over elevated windows (Task Manager), so a stale click-through state would block them.
         if pt.x != MOUSE_X.load(Ordering::Relaxed) || pt.y != MOUSE_Y.load(Ordering::Relaxed) {
             MOUSE_X.store(pt.x, Ordering::Relaxed);
             MOUSE_Y.store(pt.y, Ordering::Relaxed);
@@ -3124,9 +3119,7 @@ fn setup_volume_mixer_watchdog(app_handle: AppHandle) {
                 worker.unpark();
             }
         }
-        let has_mixer = crate::state::VOLUME_MIXER_RECT.lock().ok().and_then(|g| *g).is_some();
         if !has_mixer {
-            std::thread::sleep(Duration::from_millis(250));
             continue;
         }
         let Some((rx, ry, rw, rh)) = volume_mixer_physical_rect_for(&app_handle) else {
@@ -4343,7 +4336,6 @@ pub fn trigger_app_scan() {
 
                                         if is_launchable_entry(&name, &path) {
                                             let icon = if abs_item.is_null() { None } else { crate::utils::icon_from_absolute_pidl(abs_item) };
-                                            // AUMIDs have no exe, storing the id here would make exe matching claim any browser window.
                                             let executable = if path.contains('\\') || path.contains('/') {
                                                 std::path::Path::new(&path).file_name().and_then(|n| n.to_str()).map(|s| s.to_string())
                                             } else {
@@ -5380,6 +5372,9 @@ unsafe extern "system" fn display_monitor_proc(
         WM_POWERBROADCAST => {
             let pw = wparam.0 as u32;
             if pw == PBT_APMPOWERSTATUSCHANGE || pw == PBT_APMRESUMESUSPEND {
+                if let Some(app_handle) = DISPLAY_MONITOR_HANDLE.get() {
+                    crate::power_mode::refresh_power_mode(app_handle);
+                }
                 let now = get_now_ms();
                 let last = LAST_DISPLAY_CHANGE_MS.load(Ordering::Relaxed);
                 if now - last > 1000 {

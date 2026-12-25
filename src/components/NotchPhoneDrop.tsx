@@ -131,9 +131,13 @@ export function NotchPhoneDrop({
       if (statusTimerRef.current) window.clearTimeout(statusTimerRef.current);
       if (copyUrlTimerRef.current) window.clearTimeout(copyUrlTimerRef.current);
       if (copyItemTimerRef.current) window.clearTimeout(copyItemTimerRef.current);
-      if (pickerTimerRef.current) window.clearTimeout(pickerTimerRef.current);
+      if (pickerTimerRef.current) {
+        window.clearTimeout(pickerTimerRef.current);
+        pickerTimerRef.current = undefined;
+        onPickerOpenChange?.(false);
+      }
     };
-  }, []);
+  }, [onPickerOpenChange]);
 
   const flashStatus = useCallback((msg: string) => {
     setStatus(msg);

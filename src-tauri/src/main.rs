@@ -188,7 +188,7 @@ fn main() {
             open_notepad_window,
             notes_load,
             notes_save,
-            notes_export,
+            notes_export_dialog,
             open_tray_window,
             open_tray_at_cursor,
             open_tray_from_button,
@@ -541,9 +541,7 @@ fn main() {
             clipboard::start_worker(app.handle().clone());
             notifications::start_worker(app.handle().clone());
             desktop_widgets::restore_on_startup(app.handle());
-            // The pet and overlay windows start hidden and are only shown when
-            // active (pet follower, splash, or volume/brightness OSD). Suspend
-            // their WebView2s after startup finishes so idle renderers sleep.
+            // Overlay starts hidden and is parked after splash/startup settles.
             {
                 let ah = app.handle().clone();
                 std::thread::spawn(move || {
@@ -674,17 +672,19 @@ fn main() {
             // Support hook: `KIRO_DEBUG_OPEN=calendar|settings|notepad` opens
             // that panel a few seconds after startup, so a user who reports
             // "the window does not open" can be diagnosed without a click.
-            if let Ok(target) = std::env::var("KIRO_DEBUG_OPEN") {
-                let ah = app.handle().clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_secs(3));
-                    match target.as_str() {
-                        "calendar" => crate::commands::open_calendar_window(ah),
-                        "settings" => crate::commands::open_settings_window(ah),
-                        "notepad" => crate::commands::open_notepad_window(ah),
-                        _ => {}
-                    }
-                });
+            if cfg!(debug_assertions) {
+                if let Ok(target) = std::env::var("KIRO_DEBUG_OPEN") {
+                    let ah = app.handle().clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_secs(3));
+                        match target.as_str() {
+                            "calendar" => crate::commands::open_calendar_window(ah),
+                            "settings" => crate::commands::open_settings_window(ah),
+                            "notepad" => crate::commands::open_notepad_window(ah),
+                            _ => {}
+                        }
+                    });
+                }
             }
             Ok(())
         })

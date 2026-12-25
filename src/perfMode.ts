@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { subscribeSettings } from "./hooks/useSettingsSync";
 
 let styleEl: HTMLStyleElement | null = null;
 let pauseAnimations = true;
@@ -154,9 +155,9 @@ export function initPerfMode(pauseAnimationsForWindow = true) {
     gameCompat = !!event.payload;
   });
 
-  const unlistenSettings = listen<{ key: string; value: any }>("settings-changed", (event) => {
-    if (event.payload.key === "kiro-fps-boost-throttled") {
-      manualEngaged = event.payload.value === true || event.payload.value === "true";
+  const offSettings = subscribeSettings((key, value) => {
+    if (key === "kiro-fps-boost-throttled") {
+      manualEngaged = value === true || value === "true";
       updateEffectiveMode();
     }
   });
@@ -191,7 +192,7 @@ export function initPerfMode(pauseAnimationsForWindow = true) {
   return () => {
     unlistenPerf.then((off) => off()).catch(() => {});
     unlistenGameCompat.then((off) => off()).catch(() => {});
-    unlistenSettings.then((off) => off()).catch(() => {});
+    offSettings();
     unlistenPower.then((off) => off()).catch(() => {});
   };
 }

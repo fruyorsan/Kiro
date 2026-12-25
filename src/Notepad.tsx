@@ -1,7 +1,6 @@
 import { StrictMode, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
-import { save } from "@tauri-apps/plugin-dialog";
 import { FilePlus2, ImagePlus, Save, Trash2, X } from "lucide-react";
 import { WindowControls } from "./components/WindowControls";
 import { initTheme } from "./theme";
@@ -222,16 +221,11 @@ function NotepadWindow() {
     if (!note) return;
     try {
       const safe = titleOf(note, t("notepad.untitled")).replace(/[\\/:*?"<>|]/g, "_");
-      const path = await save({
-        defaultPath: `${safe}.txt`,
-        filters: [
-          { name: "Text", extensions: ["txt"] },
-          { name: "Markdown", extensions: ["md"] },
-        ],
+      const saved = await invoke<boolean>("notes_export_dialog", {
+        defaultName: safe,
+        content: note.text,
       });
-      if (!path) return;
-      await invoke("notes_export", { path, content: note.text });
-      flash(t("notepad.exported"));
+      if (saved) flash(t("notepad.exported"));
     } catch {
       flash(t("notepad.error"));
     }

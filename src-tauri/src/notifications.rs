@@ -173,6 +173,8 @@ pub fn start_worker(app: AppHandle) {
                 let listener = UserNotificationListener::Current().ok();
                 let mut seen_winrt: HashSet<u32> = HashSet::new();
                 let mut winrt_primed = false;
+                let mut winrt_next_check_ms: i64 = 0;
+                let mut winrt_allowed = false;
                 let mut recent_uia: HashMap<String, i64> = HashMap::new();
                 // Lazily instantiate UIAutomation only if a visible toast actually needs fallback reading.
                 let mut uia: Option<IUIAutomation> = None;
@@ -180,7 +182,11 @@ pub fn start_worker(app: AppHandle) {
                 let mut last_toast_checked_ms: i64 = 0;
 
                 while !crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
-                    let poll_ms = if crate::idle_freeze::active() { 3_000 } else { 1_500 };
+                    let poll_ms = if crate::idle_freeze::active() || crate::power_mode::battery_lite() {
+                        4_500
+                    } else {
+                        1_500
+                    };
                     std::thread::sleep(std::time::Duration::from_millis(poll_ms));
                     if crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
                         break;
@@ -194,8 +200,14 @@ pub fn start_worker(app: AppHandle) {
 
                     let mut handled_by_winrt = false;
                     if let Some(ref l) = listener {
-                        if l.GetAccessStatus().ok() == Some(UserNotificationListenerAccessStatus::Allowed)
-                        {
+                        let now_ms = crate::utils::get_now_ms();
+                        if now_ms >= winrt_next_check_ms {
+                            winrt_allowed = l.GetAccessStatus().ok()
+                                == Some(UserNotificationListenerAccessStatus::Allowed);
+                            // Re-check Denied/Unspecified only every 5 minutes instead of every 1.5s.
+                            winrt_next_check_ms = now_ms + if winrt_allowed { 10_000 } else { 300_000 };
+                        }
+                        if winrt_allowed {
                             handled_by_winrt = true;
                             if let Ok(op) = l.GetNotificationsAsync(NotificationKinds::Toast) {
                                 if let Ok(list) = op.get() {

@@ -6,6 +6,7 @@ import {
   type ComponentType,
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { subscribeSettings, loadSettingsCached } from "./useSettingsSync";
 import { listen } from "@tauri-apps/api/event";
 import {
   Sun,
@@ -151,7 +152,7 @@ function lastIpLocation(): ResolvedLocation | null {
 export async function resolveLocation(): Promise<ResolvedLocation | null> {
   // 1. Check saved coordinates from settings or localStorage
   try {
-    const settings = (await invoke("load_settings").catch(() => ({}))) as Record<
+    const settings = (await loadSettingsCached().catch(() => ({}))) as Record<
       string,
       any
     >;
@@ -282,6 +283,10 @@ export function useWeather(enabled: boolean) {
           setCityName(location.city);
           localStorage.setItem("kiro-weather-city", location.city);
         }
+        // If temp unit changed while this fetch was in flight, re-fetch right away.
+        if (tempUnitRef.current !== unitAtStart) {
+          void doFetch(true);
+        }
       } catch (e) {
         console.warn("Weather fetch failed:", e);
         if (!showStaleOnError && import.meta.env.DEV) {
@@ -297,21 +302,25 @@ export function useWeather(enabled: boolean) {
 
   // Load cached values from Tauri settings on mount
   useEffect(() => {
-    invoke("load_settings")
+    let alive = true;
+    loadSettingsCached()
       .then((settings: any) => {
-        const cachedTemp =
-          settings["kiro-weather-cached-temp"] ??
-          localStorage.getItem("kiro-weather-cached-temp");
-        if (cachedTemp !== undefined && cachedTemp !== null && String(cachedTemp).trim() !== "") {
-          const n = Number(cachedTemp);
-          if (Number.isFinite(n)) setTemperature(n);
-        }
-        const cachedCond =
-          settings["kiro-weather-cached-condition"] ??
-          localStorage.getItem("kiro-weather-cached-condition");
-        if (cachedCond) {
-          setWeatherCondition(String(cachedCond));
-          setWeatherIcon(() => getWeatherIcon(String(cachedCond)));
+        if (!alive) return;
+        if (lastFetchedUnitRef.current === null) {
+          const cachedTemp =
+            settings["kiro-weather-cached-temp"] ??
+            localStorage.getItem("kiro-weather-cached-temp");
+          if (cachedTemp !== undefined && cachedTemp !== null && String(cachedTemp).trim() !== "") {
+            const n = Number(cachedTemp);
+            if (Number.isFinite(n)) setTemperature(n);
+          }
+          const cachedCond =
+            settings["kiro-weather-cached-condition"] ??
+            localStorage.getItem("kiro-weather-cached-condition");
+          if (cachedCond) {
+            setWeatherCondition(String(cachedCond));
+            setWeatherIcon(() => getWeatherIcon(String(cachedCond)));
+          }
         }
         const savedUnit =
           settings["kiro-temp-unit"] ?? localStorage.getItem("kiro-temp-unit");
@@ -326,32 +335,18 @@ export function useWeather(enabled: boolean) {
         }
       })
       .catch(() => {});
+    return () => {
+      alive = false;
+    };
   }, []);
 
-  // Listen for temp unit changes
+  // Listen for temp unit changes via shared settings bus
   useEffect(() => {
-    const unlisten = listen<{ key: string; value: any }>(
-      "settings-changed",
-      (event) => {
-        const { key, value } = event.payload;
-        if (key === "kiro-temp-unit") {
-          setTempUnit(String(value));
-        }
-      },
-    );
-    const unlistenExternal = listen<{ key: string; value: any }>(
-      "settings-external-changed",
-      (event) => {
-        const { key, value } = event.payload;
-        if (key === "kiro-temp-unit") {
-          setTempUnit(String(value));
-        }
-      },
-    );
-    return () => {
-      unlisten.then((fn) => fn());
-      unlistenExternal.then((fn) => fn());
-    };
+    return subscribeSettings((key, value) => {
+      if (key === "kiro-temp-unit" && value != null) {
+        setTempUnit(String(value));
+      }
+    });
   }, []);
 
   // Listen for instant refresh from Settings (direct Tauri event with coords)
@@ -379,25 +374,21 @@ export function useWeather(enabled: boolean) {
     };
   }, [enabled, doFetch]);
 
-  // Listen for city changes from Settings. The saved coordinates are read again on every refresh.
+  // Listen for city changes from Settings via shared settings bus.
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const unlisten = listen<{ key: string; value: any }>(
-      "settings-changed",
-      (event) => {
-        const { key, value } = event.payload;
-        if (key === "kiro-weather-city") {
-          setCityName(String(value || ""));
-        }
-        if (key === "kiro-weather-city" || key === "kiro-weather-lat" || key === "kiro-weather-lon") {
-          clearTimeout(timer);
-          timer = setTimeout(() => doFetch(false), 250);
-        }
-      },
-    );
+    const off = subscribeSettings((key, value) => {
+      if (key === "kiro-weather-city") {
+        setCityName(String(value || ""));
+      }
+      if (key === "kiro-weather-city" || key === "kiro-weather-lat" || key === "kiro-weather-lon") {
+        clearTimeout(timer);
+        timer = setTimeout(() => doFetch(false), 250);
+      }
+    });
     return () => {
       clearTimeout(timer);
-      unlisten.then((fn) => fn());
+      off();
     };
   }, [doFetch]);
 

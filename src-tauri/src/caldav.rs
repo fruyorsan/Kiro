@@ -18,12 +18,40 @@ pub struct Creds {
     pub password: String,
 }
 
+fn canonical_origin(raw_url: &str) -> Option<String> {
+    let url = normalize_base(raw_url).ok()?;
+    let host = url.host_str()?.to_ascii_lowercase();
+    let port = url.port().map(|p| format!(":{p}")).unwrap_or_default();
+    Some(format!("{}://{host}{port}", url.scheme()))
+}
+
 fn entry(username: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new(KEYRING_SERVICE, username).map_err(|e| e.to_string())
 }
 
-fn load_password(username: &str) -> Option<String> {
-    entry(username).ok()?.get_password().ok()
+fn entry_for(url: &str, username: &str) -> Result<keyring::Entry, String> {
+    if let Some(origin) = canonical_origin(url) {
+        return keyring::Entry::new(KEYRING_SERVICE, &format!("{origin}|{username}"))
+            .map_err(|e| e.to_string());
+    }
+    entry(username)
+}
+
+fn load_password(url: &str, username: &str) -> Option<String> {
+    if let Ok(e) = entry_for(url, username) {
+        if let Ok(pw) = e.get_password() {
+            return Some(pw);
+        }
+    }
+    // Migrate legacy username-only keyring entry into origin-bound entry.
+    let legacy = entry(username).ok()?;
+    let pw = legacy.get_password().ok()?;
+    if let Ok(scoped) = entry_for(url, username) {
+        if scoped.set_password(&pw).is_ok() {
+            let _ = legacy.delete_credential();
+        }
+    }
+    Some(pw)
 }
 
 fn configured(app: &AppHandle) -> Option<(String, String)> {
@@ -35,12 +63,12 @@ fn configured(app: &AppHandle) -> Option<(String, String)> {
 
 pub fn stored_credentials(app: &AppHandle) -> Option<Creds> {
     let (url, username) = configured(app)?;
-    let password = load_password(&username)?;
+    let password = load_password(&url, &username)?;
     Some(Creds { url, username, password })
 }
 
 pub fn is_connected(app: &AppHandle) -> bool {
-    configured(app).map(|(_, user)| load_password(&user).is_some()).unwrap_or(false)
+    configured(app).map(|(url, user)| load_password(&url, &user).is_some()).unwrap_or(false)
 }
 
 pub fn error_chain(e: &dyn std::error::Error) -> String {
@@ -97,11 +125,16 @@ fn validate_same_authority(base: &Url, target: &Url) -> Result<(), String> {
         if th.ends_with(&format!(".{bh}")) {
             return Ok(());
         }
-        // Allow sibling host under the same parent domain (e.g. p42-caldav.icloud.com from caldav.icloud.com)
-        if let Some((_, parent)) = bh.split_once('.') {
-            if parent.contains('.') && th.ends_with(&format!(".{parent}")) {
-                return Ok(());
-            }
+        // Only allow sibling hosts for explicitly allowlisted multi-host CalDAV
+        // providers (Apple iCloud: `caldav.icloud.com` -> `p42-caldav.icloud.com`).
+        // Generic `parent.contains('.')` allowed bypassing multi-label public suffixes
+        // such as `.co.uk`, `.com.tr`, `.github.io`, or `.duckdns.org`.
+        const MULTI_HOST_SUFFIXES: [&str; 1] = ["icloud.com"];
+        if MULTI_HOST_SUFFIXES
+            .iter()
+            .any(|suffix| bh.ends_with(&format!(".{suffix}")) && th.ends_with(&format!(".{suffix}")))
+        {
+            return Ok(());
         }
     }
     Err("Refusing to send CalDAV credentials to a different server.".to_string())
@@ -410,12 +443,23 @@ fn parse_report(xml: &str, calendar: &str, color: &Option<String>) -> Result<Vec
 }
 
 pub async fn fetch_all(creds: &Creds) -> Result<(Vec<CalInfo>, Vec<CalEvent>), String> {
+    let base = normalize_base(&creds.url)?;
+    let base_for_redirect = base.clone();
+    let policy = reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= 5 {
+            return attempt.stop();
+        }
+        if validate_same_authority(&base_for_redirect, attempt.url()).is_err() {
+            return attempt.stop();
+        }
+        attempt.follow()
+    });
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .user_agent("Kiro")
+        .redirect(policy)
         .build()
         .map_err(|e| e.to_string())?;
-    let base = normalize_base(&creds.url)?;
     let home = discover_home(&client, creds, &base).await?;
     let calendars = list_calendars(&client, creds, &home).await?;
     if calendars.is_empty() {
@@ -468,14 +512,18 @@ pub async fn caldav_connect(
     })
     .await?;
 
+    let prev_url = crate::utils::get_setting_str(&app, "kiro-caldav-url").unwrap_or_default();
     if let Some(previous) = crate::utils::get_setting_str(&app, "kiro-caldav-username") {
-        if previous != username {
-            if let Ok(old) = entry(&previous) {
+        if previous != username || canonical_origin(&prev_url) != canonical_origin(&url) {
+            if let Ok(old) = entry_for(&prev_url, &previous) {
                 let _ = old.delete_credential();
+            }
+            if let Ok(old_legacy) = entry(&previous) {
+                let _ = old_legacy.delete_credential();
             }
         }
     }
-    entry(&username)?
+    entry_for(&url, &username)?
         .set_password(&password)
         .map_err(|e| format!("Couldn't save the password to Windows Credential Manager: {}", e))?;
 
@@ -502,7 +550,11 @@ pub async fn caldav_connect(
 
 #[tauri::command]
 pub fn caldav_disconnect(app: AppHandle) -> Result<calendar_sync::CalendarState, String> {
+    let url = crate::utils::get_setting_str(&app, "kiro-caldav-url").unwrap_or_default();
     if let Some(username) = crate::utils::get_setting_str(&app, "kiro-caldav-username") {
+        if let Ok(e) = entry_for(&url, &username) {
+            let _ = e.delete_credential();
+        }
         if let Ok(e) = entry(&username) {
             let _ = e.delete_credential();
         }
@@ -631,5 +683,7 @@ END:VCALENDAR&#13;
         assert!(validate_same_authority(&base, &Url::parse("http://caldav.icloud.com/123/").unwrap()).is_err());
         assert!(validate_same_authority(&base, &Url::parse("https://attacker.example/steal").unwrap()).is_err());
         assert!(validate_same_authority(&base, &Url::parse("https://caldav.icloud.com:8443/123/").unwrap()).is_err());
+        let uk = Url::parse("https://cal.co.uk/dav/").unwrap();
+        assert!(validate_same_authority(&uk, &Url::parse("https://attacker.co.uk/dav/").unwrap()).is_err());
     }
 }

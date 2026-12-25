@@ -30,6 +30,7 @@ fn http_client() -> Result<&'static reqwest::Client, String> {
     }
     let built = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| format!("http_client_error: {e}"))?;
     let _ = PACK_HTTP_CLIENT.set(built);
@@ -215,34 +216,34 @@ const ALLOWED_PACK_HOSTS: [&str; 2] = [
 
 pub fn normalize_server_url(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim().trim_end_matches('/');
-    let host_part = if let Some(rest) = trimmed.strip_prefix("https://") {
-        rest
-    } else if cfg!(debug_assertions) {
-        if let Some(rest) = trimmed.strip_prefix("http://localhost:") {
-            if rest.is_empty() || !rest.split('/').next().unwrap_or("").chars().all(|c| c.is_ascii_digit()) {
-                return Err("invalid_pack_server_url".to_string());
-            }
-            return Ok(trimmed.to_string());
-        } else if let Some(rest) = trimmed.strip_prefix("http://127.0.0.1:") {
-            if rest.is_empty() || !rest.split('/').next().unwrap_or("").chars().all(|c| c.is_ascii_digit()) {
-                return Err("invalid_pack_server_url".to_string());
-            }
-            return Ok(trimmed.to_string());
-        } else if trimmed == "http://localhost" || trimmed == "http://127.0.0.1" {
-            return Ok(trimmed.to_string());
-        } else {
-            return Err("invalid_pack_server_url".to_string());
-        }
-    } else {
-        return Err("invalid_pack_server_url".to_string());
-    };
-    let authority = host_part.split('/').next().unwrap_or("").to_ascii_lowercase();
-    let host_only = authority.split(':').next().unwrap_or("");
-    if host_only.is_empty() || (!host_only.contains('.') && !host_only.starts_with("localhost")) {
+    let url = reqwest::Url::parse(trimmed).map_err(|_| "invalid_pack_server_url".to_string())?;
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
         return Err("invalid_pack_server_url".to_string());
     }
-    if !cfg!(debug_assertions) && !ALLOWED_PACK_HOSTS.contains(&host_only) {
-        return Err("untrusted_pack_server_host".to_string());
+    let Some(host) = url.host_str() else {
+        return Err("invalid_pack_server_url".to_string());
+    };
+    let host_lower = host.to_ascii_lowercase();
+    match url.scheme() {
+        "https" => {
+            if !cfg!(debug_assertions) {
+                if url.port().is_some() || !ALLOWED_PACK_HOSTS.contains(&host_lower.as_str()) {
+                    return Err("untrusted_pack_server_host".to_string());
+                }
+            } else if !host_lower.contains('.') && host_lower != "localhost" {
+                return Err("invalid_pack_server_url".to_string());
+            }
+        }
+        "http" if cfg!(debug_assertions) => {
+            if host_lower != "localhost" && host_lower != "127.0.0.1" {
+                return Err("invalid_pack_server_url".to_string());
+            }
+        }
+        _ => return Err("invalid_pack_server_url".to_string()),
     }
     Ok(trimmed.to_string())
 }
@@ -502,6 +503,10 @@ mod tests {
         }
         assert!(normalize_server_url("https://").is_err());
         assert!(normalize_server_url("http://example.com").is_err());
+        assert!(normalize_server_url("https://packs.kiro.app:x@attacker.example").is_err());
+        assert!(normalize_server_url("https://user@packs.kiro.app").is_err());
+        assert!(normalize_server_url("https://packs.kiro.app?x=1").is_err());
+        assert!(normalize_server_url("https://packs.kiro.app#frag").is_err());
     }
 
     #[test]

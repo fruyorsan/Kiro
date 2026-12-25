@@ -81,50 +81,75 @@ fn url_looks_public(url: &reqwest::Url) -> bool {
     true
 }
 
-async fn download_image_data_uri(url: &str) -> Option<String> {
-    const MAX_BYTES: usize = 12 * 1024 * 1024;
-    let parsed = reqwest::Url::parse(url).ok()?;
-    if !url_looks_public(&parsed) {
+async fn resolve_public_addr(url: &reqwest::Url) -> Option<(String, std::net::SocketAddr)> {
+    if !url_looks_public(url) {
         return None;
     }
-    let host_owned = parsed.host_str()?.to_string();
-    let port = parsed.port_or_known_default()?;
-    let addrs_ok = tauri::async_runtime::spawn_blocking(move || {
+    let host_owned = url.host_str()?.to_string();
+    let port = url.port_or_known_default()?;
+    let chosen = tauri::async_runtime::spawn_blocking(move || {
         use std::net::ToSocketAddrs;
         let Ok(addrs) = (host_owned.as_str(), port).to_socket_addrs() else {
-            return false;
+            return None;
         };
-        let mut saw_any = false;
+        let mut first: Option<std::net::SocketAddr> = None;
         for addr in addrs {
-            saw_any = true;
             if is_blocked_ip(addr.ip()) {
-                return false;
+                return None;
+            }
+            if first.is_none() {
+                first = Some(addr);
             }
         }
-        saw_any
+        first
     })
     .await
-    .unwrap_or(false);
-    if !addrs_ok {
-        return None;
-    }
-    let policy = reqwest::redirect::Policy::custom(|attempt| {
-        if attempt.previous().len() >= 5 || !url_looks_public(attempt.url()) {
-            return attempt.stop();
+    .ok()
+    .flatten()?;
+    Some((url.host_str()?.to_string(), chosen))
+}
+
+async fn download_image_data_uri(url: &str) -> Option<String> {
+    const MAX_BYTES: usize = 12 * 1024 * 1024;
+    const MAX_REDIRECTS: usize = 5;
+    const ALLOWED_IMAGE_MIMES: [&str; 6] = [
+        "image/png",
+        "image/jpeg",
+        "image/webp",
+        "image/gif",
+        "image/avif",
+        "image/bmp",
+    ];
+    let mut current = reqwest::Url::parse(url).ok()?;
+    let mut response = None;
+    for hop in 0..=MAX_REDIRECTS {
+        let (host, pinned) = resolve_public_addr(&current).await?;
+        let bare = host.trim_start_matches('[').trim_end_matches(']');
+        let mut builder = reqwest::Client::builder()
+            .timeout(Duration::from_secs(15))
+            .redirect(reqwest::redirect::Policy::none());
+        if bare.parse::<std::net::IpAddr>().is_err() {
+            builder = builder.resolve(&host, pinned);
         }
-        attempt.follow()
-    });
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .redirect(policy)
-        .build()
-        .ok()?;
-    let response = client
-        .get(parsed)
-        .header("accept", "image/avif,image/webp,image/png,image/jpeg,image/*")
-        .send()
-        .await
-        .ok()?;
+        let client = builder.build().ok()?;
+        let resp = client
+            .get(current.clone())
+            .header("accept", "image/avif,image/webp,image/png,image/jpeg,image/gif,image/bmp")
+            .send()
+            .await
+            .ok()?;
+        if resp.status().is_redirection() {
+            if hop >= MAX_REDIRECTS {
+                return None;
+            }
+            let loc = resp.headers().get(reqwest::header::LOCATION)?.to_str().ok()?;
+            current = current.join(loc).ok()?;
+            continue;
+        }
+        response = Some(resp);
+        break;
+    }
+    let mut response = response?;
     if !response.status().is_success() {
         return None;
     }
@@ -140,12 +165,18 @@ async fn download_image_data_uri(url: &str) -> Option<String> {
         .next()
         .unwrap_or("image/jpeg")
         .trim()
-        .to_string();
-    if !mime.starts_with("image/") {
+        .to_ascii_lowercase();
+    if !ALLOWED_IMAGE_MIMES.contains(&mime.as_str()) {
         return None;
     }
-    let bytes = response.bytes().await.ok()?;
-    if bytes.is_empty() || bytes.len() > MAX_BYTES {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if bytes.len() + chunk.len() > MAX_BYTES {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if bytes.is_empty() {
         return None;
     }
     use base64::Engine;

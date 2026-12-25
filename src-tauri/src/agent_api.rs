@@ -283,7 +283,21 @@ fn hook_entries(exe: &str) -> Vec<(&'static str, Option<&'static str>, serde_jso
             .iter()
             .map(|arg| if arg.contains(' ') { format!("\"{arg}\"") } else { (*arg).to_string() })
             .collect();
-        let command = format!("\"{exe}\" {}", quoted.join(" "));
+        let quote_exe = |raw: &str| -> String {
+            #[cfg(kiro_windows)]
+            {
+                raw.replace('"', "").replace('%', "%%")
+            }
+            #[cfg(not(kiro_windows))]
+            {
+                format!("'{}'", raw.replace('\'', "'\\''"))
+            }
+        };
+        let command = if cfg!(kiro_windows) {
+            format!("\"{}\" {}", quote_exe(exe), quoted.join(" "))
+        } else {
+            format!("{} {}", quote_exe(exe), quoted.join(" "))
+        };
         let mut entry = serde_json::json!({ "type": "command", "command": command });
         if let Some(timeout) = timeout {
             entry["timeout"] = timeout.into();

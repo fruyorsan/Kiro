@@ -53,8 +53,15 @@ function readView(): View {
   return "month";
 }
 
+const SAFE_CSS_COLOR_RE = /^(?:#[0-9a-f]{3,8}|(?:rgb|hsl)a?\([0-9.,%\s/]+\))$/i;
+function safeCssColor(raw: string | null | undefined, fallback: string): string {
+  if (!raw) return fallback;
+  const trimmed = raw.trim();
+  return SAFE_CSS_COLOR_RE.test(trimmed) ? trimmed : fallback;
+}
+
 function colorVar(e: CalEvent): React.CSSProperties {
-  return { ["--c" as string]: e.color ?? "var(--kiro-text, #fff)" };
+  return { ["--c" as string]: safeCssColor(e.color, "var(--kiro-text, #fff)") };
 }
 
 interface Props {
@@ -346,7 +353,7 @@ function MonthGrid({ anchor, today, events, connected, onPick }: MonthProps) {
               if (holiday && !outside) classes.push("holiday");
               if (sameDay(day, today)) classes.push("today");
               if (sameDay(day, anchor)) classes.push("selected");
-              const colors = Array.from(new Set(list.map((e) => e.color ?? "currentColor"))).slice(0, 3);
+              const colors = Array.from(new Set(list.map((e) => safeCssColor(e.color, "currentColor")))).slice(0, 3);
               return (
                 <button
                   key={index}

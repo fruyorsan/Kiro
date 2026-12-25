@@ -183,6 +183,14 @@ fn title_changed(raw: isize) {
     }
 }
 
+pub fn prune_dead_windows() {
+    if let Some(counts) = COUNTS.get() {
+        if let Ok(mut map) = counts.lock() {
+            map.retain(|&h, _| unsafe { IsWindow(Some(hwnd(h))) }.as_bool());
+        }
+    }
+}
+
 /// Windows that asked for attention and haven't been looked at yet.
 #[tauri::command]
 pub fn get_attention_windows() -> Vec<isize> {

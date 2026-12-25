@@ -819,6 +819,7 @@ function OverlayApp() {
   const hideWindowTimeoutRef = useRef<any>(null);
   const splashActiveRef = useRef(false);
   const mixerExpandedRef = useRef(false);
+  const edgeHoveredRef = useRef(false);
   const splashDoneRef = useRef(false);
   const splashPlayingRef = useRef(false);
   const updatingRef = useRef(false);
@@ -828,7 +829,7 @@ function OverlayApp() {
 
   const resetHideTimeout = useCallback(() => {
     // Stay pinned while the mixer is open, it closes on mouse leave via the edge-hover timeout.
-    if (mixerExpandedRef.current) return;
+    if (mixerExpandedRef.current || edgeHoveredRef.current) return;
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
     timeoutRef.current = setTimeout(() => {
       if (!splashActiveRef.current) setMode('idle');
@@ -856,6 +857,12 @@ function OverlayApp() {
       if (settings && settings["kiro-brightness-side"] !== undefined) setBrightnessSide(asSide(String(settings["kiro-brightness-side"]), "right"));
       if (settings && settings["kiro-volume-overlay-enabled"] !== undefined) {
         setVolumeOverlayEnabled(settings["kiro-volume-overlay-enabled"] !== false && settings["kiro-volume-overlay-enabled"] !== "false");
+      }
+      if (settings && settings["kiro-volume-edge-enabled"] !== undefined) {
+        setVolumeEdgeEnabled(settings["kiro-volume-edge-enabled"] !== false && settings["kiro-volume-edge-enabled"] !== "false");
+      }
+      if (settings && settings["kiro-brightness-edge-enabled"] !== undefined) {
+        setBrightnessEdgeEnabled(settings["kiro-brightness-edge-enabled"] !== false && settings["kiro-brightness-edge-enabled"] !== "false");
       }
     }).catch(console.error);
   }, []);
@@ -1036,6 +1043,7 @@ function OverlayApp() {
     });
 
     const volEdgePromise = listen<boolean>("volume-edge-hover", (event) => {
+      edgeHoveredRef.current = Boolean(event.payload);
       if (splashActiveRef.current || !volumeOverlayEnabled || !volumeEdgeEnabled || isGameCompatActive()) return;
       if (event.payload) {
         setMode('volume');
@@ -1056,6 +1064,7 @@ function OverlayApp() {
     });
 
     const brightEdgePromise = listen<boolean>("brightness-edge-hover", (event) => {
+      edgeHoveredRef.current = Boolean(event.payload);
       if (splashActiveRef.current || !brightnessOverlayEnabled || !brightnessEdgeEnabled || isGameCompatActive()) return;
       if (event.payload) {
         invoke<number>("get_brightness").then((value) => setBrightness(value)).catch(() => {});

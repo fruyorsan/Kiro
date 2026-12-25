@@ -1094,6 +1094,14 @@ async fn ask_gemini(
         .collect();
     parts.push(serde_json::json!({ "text": prompt }));
     let mut contents = vec![serde_json::json!({ "role": "user", "parts": parts })];
+    let valid_model = !model.is_empty()
+        && model.len() <= 128
+        && model
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+    if !valid_model {
+        return Err("Geçersiz Gemini model adı".to_string());
+    }
     let client = http_client()?;
     let url = if stream.is_some() {
         format!(

@@ -624,6 +624,66 @@ pub fn get_now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as i64
 }
 
+pub fn is_ai_key_setting(key: &str) -> bool {
+    key == "kiro-ai-key" || key.starts_with("kiro-ai-key-")
+}
+
+pub const AI_KEY_SETTINGS: [&str; 8] = [
+    "kiro-ai-key",
+    "kiro-ai-key-openai",
+    "kiro-ai-key-gemini",
+    "kiro-ai-key-openrouter",
+    "kiro-ai-key-groq",
+    "kiro-ai-key-deepseek",
+    "kiro-ai-key-mistral",
+    "kiro-ai-key-freebuff",
+];
+
+const AI_KEYRING_SERVICE: &str = "Kiro AI";
+
+pub fn save_ai_key_to_keyring(key: &str, value: &str) -> bool {
+    let Ok(entry) = keyring::Entry::new(AI_KEYRING_SERVICE, key) else {
+        return false;
+    };
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        let _ = entry.delete_credential();
+        return true;
+    }
+    entry.set_password(trimmed).is_ok()
+}
+
+pub fn load_ai_key_from_keyring(key: &str) -> Option<String> {
+    keyring::Entry::new(AI_KEYRING_SERVICE, key)
+        .ok()
+        .and_then(|e| e.get_password().ok())
+        .filter(|s| !s.trim().is_empty())
+}
+
+pub fn set_private_file_permissions(path: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
+pub fn set_private_dir_permissions(path: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
 /// Write a small state file through a unique sibling temp file + rename so a
 /// crash or a concurrent reader never observes a truncated file.
 pub fn write_text_atomic(path: &std::path::Path, content: &str) -> std::io::Result<()> {
@@ -637,6 +697,7 @@ pub fn write_text_atomic(path: &std::path::Path, content: &str) -> std::io::Resu
     ));
     let temp = std::path::PathBuf::from(temp);
     std::fs::write(&temp, content)?;
+    set_private_file_permissions(&temp);
     match std::fs::rename(&temp, path) {
         Ok(()) => Ok(()),
         Err(error) => {
@@ -666,14 +727,53 @@ pub fn read_settings_map(
 }
 
 /// Load settings.json into the in-memory cache. Call once at startup.
+/// Migrates any legacy plaintext AI API keys into the OS keychain and strips
+/// them from settings.json on disk.
 pub fn init_settings_cache(app: &tauri::AppHandle) {
     use tauri::Manager;
-    if let Some(path) = app.path().app_config_dir().ok().map(|p| p.join("settings.json")) {
-        if let Some(settings) = read_settings_map(&path) {
-            if let Ok(mut cache) = settings_cache().lock() {
-                *cache = settings;
+    let mut settings = std::collections::HashMap::new();
+    let settings_path = app.path().app_config_dir().ok().map(|p| p.join("settings.json"));
+    if let Some(ref path) = settings_path {
+        if let Some(loaded) = read_settings_map(path) {
+            settings = loaded;
+        }
+    }
+    let mut migrated = false;
+    let ai_keys_on_disk: Vec<(String, String)> = settings
+        .iter()
+        .filter_map(|(k, v)| {
+            if is_ai_key_setting(k) {
+                v.as_str().map(|s| (k.clone(), s.to_string()))
+            } else {
+                None
+            }
+        })
+        .collect();
+    for (k, v) in ai_keys_on_disk {
+        if !v.trim().is_empty() {
+            if save_ai_key_to_keyring(&k, &v) {
+                migrated = true;
+            }
+        } else {
+            migrated = true;
+        }
+    }
+    if migrated {
+        if let Some(ref path) = settings_path {
+            let mut disk_copy = settings.clone();
+            disk_copy.retain(|k, _| !is_ai_key_setting(k));
+            if let Ok(content) = serde_json::to_string(&disk_copy) {
+                let _ = write_text_atomic(path, &content);
             }
         }
+    }
+    for key in AI_KEY_SETTINGS {
+        if let Some(val) = load_ai_key_from_keyring(key) {
+            settings.insert(key.to_string(), serde_json::Value::String(val));
+        }
+    }
+    if let Ok(mut cache) = settings_cache().lock() {
+        *cache = settings;
     }
 }
 
@@ -1076,24 +1176,51 @@ fn capture_monitor_rgb(cursor_x: i32, cursor_y: i32) -> Option<(i32, i32, u32, u
     }
 }
 
+/// RAII guard balancing `CoInitializeEx` without uninitializing an apartment
+/// already initialized with a different mode (`RPC_E_CHANGED_MODE`).
+#[cfg(kiro_windows)]
+pub(crate) struct ComGuard(bool);
+
+#[cfg(kiro_windows)]
+impl ComGuard {
+    pub(crate) unsafe fn init_mta() -> Self {
+        let hr = windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_MULTITHREADED,
+        );
+        Self(hr.is_ok())
+    }
+}
+
+#[cfg(kiro_windows)]
+impl Drop for ComGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { windows::Win32::System::Com::CoUninitialize(); }
+        }
+    }
+}
+
 #[cfg(kiro_windows)]
 fn encode_rgb_jpeg_data_url(
-    rgb: Vec<u8>,
+    rgb: &[u8],
     width: u32,
     height: u32,
     max_width: u32,
     quality: u8,
 ) -> Option<String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let img = image::RgbImage::from_raw(width, height, rgb)?;
-        let dyn_img = image::DynamicImage::ImageRgb8(img);
-        let dyn_img = if dyn_img.width() > max_width {
-            let target_h = ((dyn_img.height() as f32 * (max_width as f32 / dyn_img.width() as f32))
-                .round() as u32)
-                .max(1);
-            dyn_img.resize_exact(max_width, target_h, image::imageops::FilterType::Triangle)
+        let img = image::ImageBuffer::<image::Rgb<u8>, &[u8]>::from_raw(width, height, rgb)?;
+        let dyn_img = if width > max_width {
+            let target_h = ((height as f32 * (max_width as f32 / width as f32)).round() as u32).max(1);
+            image::DynamicImage::ImageRgb8(image::imageops::resize(
+                &img,
+                max_width,
+                target_h,
+                image::imageops::FilterType::Triangle,
+            ))
         } else {
-            dyn_img
+            image::DynamicImage::ImageRgb8(image::RgbImage::from_raw(width, height, rgb.to_vec())?)
         };
         let mut buf = Vec::with_capacity(180_000);
         let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, quality);
@@ -1113,7 +1240,7 @@ fn encode_rgb_jpeg_data_url(
 /// "scan screen & ask" action.
 pub fn capture_screen_to_data_url(cursor_x: i32, cursor_y: i32, max_width: u32) -> Option<String> {
     let (_mx, _my, width, height, rgb) = capture_monitor_rgb(cursor_x, cursor_y)?;
-    encode_rgb_jpeg_data_url(rgb, width, height, max_width.clamp(320, 2048), 82)
+    encode_rgb_jpeg_data_url(&rgb, width, height, max_width.clamp(320, 2048), 82)
 }
 
 #[cfg(not(kiro_windows))]
@@ -1129,8 +1256,7 @@ pub fn capture_active_monitor_for_snip(
     cursor_y: i32,
 ) -> Option<(String, i32, i32, u32, u32)> {
     let (mx, my, width, height, rgb) = capture_monitor_rgb(cursor_x, cursor_y)?;
-    let preview_rgb = rgb.clone();
-    let preview = encode_rgb_jpeg_data_url(preview_rgb, width, height, 1600, 78)?;
+    let preview = encode_rgb_jpeg_data_url(&rgb, width, height, 1600, 78)?;
     if let Ok(mut guard) = SNIP_BUFFER.lock() {
         *guard = Some(CapturedMonitor { width, height, rgb });
     }

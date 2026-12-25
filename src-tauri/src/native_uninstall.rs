@@ -164,9 +164,22 @@ fn is_dedicated_install_dir(dir: &Path) -> bool {
     true
 }
 
+fn encode_ps_command(script: &str) -> String {
+    use base64::Engine;
+    let utf16_bytes: Vec<u8> = script
+        .encode_utf16()
+        .flat_map(|unit| unit.to_le_bytes())
+        .collect();
+    base64::engine::general_purpose::STANDARD.encode(utf16_bytes)
+}
+
 fn remove_dir_command(install_dir: &Path, run_once: &str) -> String {
     let dir = install_dir.to_string_lossy().replace('\'', "''");
-    let raw_dir = install_dir.to_string_lossy().replace('\'', "''");
+    let inner = format!(
+        "Remove-Item -LiteralPath '{dir}' -Recurse -Force -ErrorAction SilentlyContinue"
+    );
+    let inner_b64 = encode_ps_command(&inner);
+    let run_once_esc = run_once.replace('\'', "''");
     format!(
         "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
          for ($i = 0; $i -lt 40 -and (Test-Path -LiteralPath '{dir}'); $i++) {{ \
@@ -175,7 +188,7 @@ fn remove_dir_command(install_dir: &Path, run_once: &str) -> String {
          }}; \
          if (Test-Path -LiteralPath '{dir}') {{ \
            Add-Content (Join-Path $env:TEMP 'kiro-uninstall.log') ('Could not remove {dir}: ' + ($failed | Out-String)); \
-           New-ItemProperty -Path '{run_once}' -Name 'KiroCleanup' -Value ('powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command \"Remove-Item -LiteralPath ''{raw_dir}'' -Recurse -Force -ErrorAction SilentlyContinue\"') -Force -ErrorAction SilentlyContinue | Out-Null \
+           New-ItemProperty -Path '{run_once_esc}' -Name 'KiroCleanup' -Value 'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {inner_b64}' -Force -ErrorAction SilentlyContinue | Out-Null \
          }}",
         pid = std::process::id(),
     )
@@ -188,7 +201,11 @@ fn remove_app_files_command(install_dir: &Path, run_once: &str) -> String {
         .map(|f| install_dir.join(f).to_string_lossy().replace('\'', "''"))
         .collect();
     let files = paths.iter().map(|p| format!("'{p}'")).collect::<Vec<_>>().join(", ");
-    let ps_files = paths.iter().map(|p| format!("''{p}''")).collect::<Vec<_>>().join(",");
+    let inner = format!(
+        "Remove-Item -LiteralPath @({files}) -Force -ErrorAction SilentlyContinue"
+    );
+    let inner_b64 = encode_ps_command(&inner);
+    let run_once_esc = run_once.replace('\'', "''");
     format!(
         "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
          $files = @({files}); \
@@ -199,7 +216,7 @@ fn remove_app_files_command(install_dir: &Path, run_once: &str) -> String {
          }}; \
          if ((& $left).Count) {{ \
            Add-Content (Join-Path $env:TEMP 'kiro-uninstall.log') ('Could not remove Kiro files from {dir}: ' + ($failed | Out-String)); \
-           New-ItemProperty -Path '{run_once}' -Name 'KiroCleanup' -Value ('powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command \"Remove-Item -LiteralPath @({ps_files}) -Force -ErrorAction SilentlyContinue\"') -Force -ErrorAction SilentlyContinue | Out-Null \
+           New-ItemProperty -Path '{run_once_esc}' -Name 'KiroCleanup' -Value 'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {inner_b64}' -Force -ErrorAction SilentlyContinue | Out-Null \
          }}",
         pid = std::process::id(),
     )
@@ -243,9 +260,17 @@ pub fn run() {
         // Shared folder (e.g. D:\Apps): remove only Kiro's own files, never the folder
         remove_app_files_command(&install_dir, run_once)
     };
+    let ps_encoded = encode_ps_command(&ps_command);
     let spawn = |flags: u32| {
         std::process::Command::new("powershell")
-            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_command])
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-EncodedCommand",
+                &ps_encoded,
+            ])
             .current_dir(std::env::temp_dir())
             .creation_flags(flags)
             .spawn()
@@ -278,6 +303,17 @@ mod tests {
     #[test]
     fn drive_root_is_never_dedicated() {
         assert!(!is_dedicated_install_dir(Path::new(r"D:\")));
+    }
+
+    #[test]
+    fn run_once_uses_encoded_command_for_quoted_paths() {
+        let cmd = remove_dir_command(
+            Path::new(r"C:\Users\O'Brien\Kiro"),
+            r"HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce",
+        );
+        assert!(cmd.contains("-EncodedCommand "));
+        assert!(!cmd.contains("''C:\\Users\\O"));
+        assert!(cmd.contains("O''Brien"));
     }
 
     #[test]

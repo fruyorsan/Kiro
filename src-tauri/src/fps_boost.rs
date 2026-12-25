@@ -369,11 +369,20 @@ fn boostable(exe: &str) -> bool {
 /// a normal install location. Anything under the Windows folder is an OS
 /// component and must never get a graphics profile.
 fn profile_allowed(exe: &str) -> bool {
-    let lower = exe.to_ascii_lowercase();
-    if lower.contains("\\windows\\") || lower.contains("\\windowsapps\\") {
+    let candidate = std::path::Path::new(exe);
+    if !candidate.is_file() {
         return false;
     }
-    boostable(exe)
+    let normalized = candidate
+        .canonicalize()
+        .unwrap_or_else(|_| candidate.to_path_buf())
+        .to_string_lossy()
+        .replace('/', "\\")
+        .to_ascii_lowercase();
+    if normalized.contains("\\windows\\") || normalized.contains("\\windowsapps\\") {
+        return false;
+    }
+    boostable(&normalized)
 }
 
 /// Foreground check shared by the automatic performance mode and the native

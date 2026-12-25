@@ -1313,7 +1313,13 @@ pub unsafe fn run(seconds: f32, demo: bool, force: Option<bool>, app: Option<tau
     let mut last_theme = Instant::now();
     let mut frames = 0u32;
     let mut msg = MSG::default();
+    let mut prev_t: f32 = -1.0;
+    let mut prev_open = false;
+    let mut prev_dirty = true;
     loop {
+        if crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
+            break;
+        }
         while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
             if msg.message == WM_QUIT {
                 return;
@@ -1338,22 +1344,26 @@ pub unsafe fn run(seconds: f32, demo: bool, force: Option<bool>, app: Option<tau
             let mut s = s.borrow_mut();
             let st = match s.as_mut() {
                 Some(st) => st,
-                None => return (0.0, false, Ok(())),
+                None => return (0.0, false, false, Ok(())),
             };
+            let mut data_changed = prev_dirty;
             if last_quick.elapsed() >= Duration::from_millis(250) {
                 st.snap.refresh_media();
                 st.snap.refresh_quick();
                 last_quick = Instant::now();
+                data_changed = true;
             }
             if last_slow.elapsed() >= Duration::from_secs(1) {
                 st.snap.refresh_slow();
                 last_slow = Instant::now();
+                data_changed = true;
             }
             if last_theme.elapsed() >= Duration::from_secs(2) {
                 if let Some(a) = &st.app {
                     st.theme = load_theme(a);
                 }
                 last_theme = Instant::now();
+                data_changed = true;
             }
             let hovered = notch_hit(st.scale, &st.notch, pt.x, pt.y);
             let want_open = match st.force {
@@ -1362,17 +1372,30 @@ pub unsafe fn run(seconds: f32, demo: bool, force: Option<bool>, app: Option<tau
                 None => hovered,
             };
             st.notch.open = want_open;
+            let moving = st.notch.v.abs() > 1e-4
+                || (st.notch.t - if want_open { 1.0 } else { 0.0 }).abs() > 1e-4;
+            let animating = moving || (st.theme.snow && st.notch.t > 0.01) || demo;
             st.notch.step(dt, st.theme.snow);
+            let need_render = animating || data_changed || (st.notch.t - prev_t).abs() > 1e-4 || want_open != prev_open;
+            if !need_render {
+                return (st.notch.t, want_open, false, Ok(()));
+            }
             frames += 1;
             let WinState { gfx, notch, theme, snap, .. } = st;
             let r = gfx.render(notch, theme, snap);
-            (notch.t, want_open, r)
+            (notch.t, want_open, animating, r)
         });
-        let (t, want_open, r) = res;
+        let (t, want_open, animating, r) = res;
+        prev_t = t;
+        prev_open = want_open;
+        prev_dirty = false;
         if let Err(e) = r {
             crate::diagnostics::log(&format!("native notch: render error: {e:?}"));
             std::thread::sleep(Duration::from_millis(200));
             continue;
+        }
+        if !animating {
+            std::thread::sleep(Duration::from_millis(if crate::idle_freeze::active() { 150 } else { 33 }));
         }
 
         if last_log.elapsed() >= Duration::from_secs(2) {

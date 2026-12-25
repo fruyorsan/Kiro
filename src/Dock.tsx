@@ -15,7 +15,7 @@ import { useT } from './i18n';
 import { PlayIcon, PauseIcon, SkipBackIcon, SkipForwardIcon } from './icons';
 import { setVisibleInterval, setRegionInterval } from "./hooks/visibleInterval";
 import { appAttention } from "./attention";
-import { DockSearch, loadInstalledApps, normalizeSearchText } from "./components/DockSearch";
+import { DockSearch, normalizeSearchText } from "./components/DockSearch";
 import { useKiroLogo } from "./kiroLogo";
 // Deferred like the notch copy: the season layer does not delay the dock's
 // first frame, and the local chunk is evaluated right after mount.
@@ -130,16 +130,38 @@ function parseMenuShortcuts(val: string | null): DockMenuShortcut[] {
   }
 }
 
+const MAX_ICON_CACHE = 128;
 const solidIconCache = new Map<string, boolean>();
+let cornerCanvas: HTMLCanvasElement | null = null;
+let cornerCtx: CanvasRenderingContext2D | null = null;
+
+function setSolidCache(src: string, val: boolean) {
+  if (solidIconCache.size >= MAX_ICON_CACHE && !solidIconCache.has(src)) {
+    const oldest = solidIconCache.keys().next().value;
+    if (oldest !== undefined) solidIconCache.delete(oldest);
+  }
+  solidIconCache.set(src, val);
+}
+
+function setIconRefCache(map: Record<string, string>, key: string, val: string) {
+  const keys = Object.keys(map);
+  if (keys.length >= MAX_ICON_CACHE && !(key in map)) {
+    delete map[keys[0]];
+  }
+  map[key] = val;
+}
 
 function hasOpaqueCorners(img: HTMLImageElement): boolean {
   try {
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 16;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return false;
-    ctx.drawImage(img, 0, 0, 16, 16);
-    const data = ctx.getImageData(0, 0, 16, 16).data;
+    if (!cornerCanvas) {
+      cornerCanvas = document.createElement('canvas');
+      cornerCanvas.width = cornerCanvas.height = 16;
+      cornerCtx = cornerCanvas.getContext('2d', { willReadFrequently: true });
+    }
+    if (!cornerCtx) return false;
+    cornerCtx.clearRect(0, 0, 16, 16);
+    cornerCtx.drawImage(img, 0, 0, 16, 16);
+    const data = cornerCtx.getImageData(0, 0, 16, 16).data;
     return [[0, 0], [15, 0], [0, 15], [15, 15]].every(([x, y]) => data[(y * 16 + x) * 4 + 3] > 235);
   } catch {
     return false;
@@ -156,7 +178,7 @@ function DockAppIcon({ src, alt, kiro }: { src: string | undefined; alt: string;
       draggable={false}
       onLoad={(e) => {
         if (kiro || !src) return;
-        if (!solidIconCache.has(src)) solidIconCache.set(src, hasOpaqueCorners(e.currentTarget));
+        if (!solidIconCache.has(src)) setSolidCache(src, hasOpaqueCorners(e.currentTarget));
         setSolid(solidIconCache.get(src) ?? false);
       }}
     />
@@ -361,6 +383,8 @@ const Dock = memo(function Dock() {
   }, []);
 
   const [pinnedApps, setPinnedApps] = useState<AppInfo[]>([]);
+  const pinnedAppsRef = useRef<AppInfo[]>(pinnedApps);
+  pinnedAppsRef.current = pinnedApps;
   const [activeApps, setActiveApps] = useState<AppInfo[]>([]);
   const iconsRef = useRef<Record<string, string>>({});
   const [, setIconsTick] = useState(0); 
@@ -714,9 +738,9 @@ const Dock = memo(function Dock() {
       setDockSearchEnabled(searchEnabled === "true");
       setDockSearchNative(getVal("kiro-dock-search-native", "true") !== "false");
 
-      // Warm the launcher's app list while the user is still doing something
-      // else, so the first magnifier click is instant.
-      warmTimer = setTimeout(() => { loadInstalledApps().ready.catch(() => {}); }, 2500);
+      // Defer installed-app scanning until Dock Search / AddAppPopup opens
+      // so startup skips scanning & serializing hundreds of apps into RAM.
+      void warmTimer;
 
       const calendarEnabled = getVal("kiro-dock-calendar-enabled", "true");
       setDockCalendarEnabled(calendarEnabled === "true");
@@ -966,8 +990,8 @@ const Dock = memo(function Dock() {
       const icon = await invoke<string | null>('get_app_icon', { path, name: name || null, hwnd: hwnd || null });
       if (!dockAliveRef.current) return;
       if (icon) {
-        iconsRef.current[cacheKey] = icon;
-        if (!isHost) iconsRef.current[path] = icon;
+        setIconRefCache(iconsRef.current, cacheKey, icon);
+        if (!isHost) setIconRefCache(iconsRef.current, path, icon);
         scheduleIconsTick();
       } else {
         scheduleRetry();
@@ -1461,6 +1485,7 @@ const Dock = memo(function Dock() {
       const reordered = newKeys
         .map(key => pinnedApps.find(p => itemKey(p) === key))
         .filter((p): p is AppInfo => !!p);
+      pinnedAppsRef.current = reordered;
       setPinnedApps(reordered);
     }
   };
@@ -1468,7 +1493,7 @@ const Dock = memo(function Dock() {
   const handleDragEnd = () => {
     setIsDragging(false);
     setPressedApp(null);
-    invoke('save_pinned_apps', { apps: pinnedApps }).catch(console.error);
+    invoke('save_pinned_apps', { apps: pinnedAppsRef.current }).catch(console.error);
   };
 
   const handleUnpinnedReorder = (newPaths: string[]) => {
@@ -1489,6 +1514,7 @@ const Dock = memo(function Dock() {
       const reordered = newPinnedOrder
         .map(key => pinnedApps.find(p => itemKey(p) === key))
         .filter((p): p is AppInfo => !!p);
+      pinnedAppsRef.current = reordered;
       setPinnedApps(reordered);
     }
   };
@@ -1497,7 +1523,7 @@ const Dock = memo(function Dock() {
     setIsDragging(false);
     setPressedApp(null);
     if (app.is_pinned) {
-      invoke('save_pinned_apps', { apps: pinnedApps }).catch(console.error);
+      invoke('save_pinned_apps', { apps: pinnedAppsRef.current }).catch(console.error);
     }
   };
 
@@ -1570,6 +1596,7 @@ const Dock = memo(function Dock() {
     }
 
     if (hoveredApp && !isDragging && !contextMenu) {
+      let cancelled = false;
       const app = dockItems.find(a => itemKey(a) === hoveredApp);
       if (app && app.is_running) {
         const hwndsToCapture = app.all_hwnds || (app.hwnd ? [[app.hwnd, app.name]] : []);
@@ -1588,6 +1615,7 @@ const Dock = memo(function Dock() {
                 return { hwnd, title, image: "", lastFocused: 0 };
               })
             );
+            if (cancelled) return;
 
             const captured = results
               .filter((r): r is { hwnd: number, title: string, image: string, lastFocused: number } => r !== null)
@@ -1601,13 +1629,19 @@ const Dock = memo(function Dock() {
               setPreviewData(null);
             }
           } catch (e) {
-            console.error("Failed to capture thumbnails:", e);
-            setPreviewData(null);
+            if (!cancelled) {
+              console.error("Failed to capture thumbnails:", e);
+              setPreviewData(null);
+            }
           }
         }, previewDelay);
       } else {
         setPreviewData(null);
       }
+      return () => {
+        cancelled = true;
+        if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
+      };
     }
 
     return () => {
@@ -1671,10 +1705,17 @@ const Dock = memo(function Dock() {
       setMediaSessions([]);
       return;
     }
-    const refresh = () => invoke<AppMediaSession[]>('get_app_media_sessions').then(setMediaSessions).catch(() => {});
+    let alive = true;
+    const refresh = () =>
+      invoke<AppMediaSession[]>('get_app_media_sessions')
+        .then((s) => { if (alive) setMediaSessions(s); })
+        .catch(() => {});
     refresh();
     const timer = setVisibleInterval(refresh, 2000);
-    return () => clearInterval(timer);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
   }, [previewAppId]);
 
   const controlMedia = (e: React.MouseEvent, session: AppMediaSession, action: 'previous' | 'play_pause' | 'next') => {
@@ -1818,7 +1859,7 @@ const Dock = memo(function Dock() {
                       handleAppClick(startItem);
                     }}
                   >
-                    <img src={resolveStartIcon(startIcon, kiroLogo)} alt="Start" className={startIcon === "default" ? "kiro-icon-img" : "kiro-icon-img start-img"} style={startIcon.startsWith("custom:") ? { borderRadius: "8px" } : undefined} draggable={false} />
+                    <img src={resolveStartIcon(typeof startIcon === "string" ? startIcon : "default", kiroLogo)} alt="Start" className={startIcon === "default" ? "kiro-icon-img" : "kiro-icon-img start-img"} style={typeof startIcon === "string" && startIcon.startsWith("custom:") ? { borderRadius: "8px" } : undefined} draggable={false} />
                   </motion.div>
                 </motion.div>
               )}
@@ -2679,11 +2720,14 @@ function AddAppPopup({
   // Fetch icons in parallel and apply them as one batch, one at a time looked like the list
   // shifting. Boxes are fixed size and images fade in.
   const attemptedIconsRef = useRef<Set<string>>(new Set());
+  const listIconsRef = useRef<Record<string, string>>(listIcons);
+  listIconsRef.current = listIcons;
   useEffect(() => {
     let active = true;
-    const targets = flat.slice(0, 25).filter((a) => !listIcons[a.path] && !attemptedIconsRef.current.has(a.path));
+    const targets = flat.slice(0, 25).filter((a) => !listIconsRef.current[a.path] && !attemptedIconsRef.current.has(a.path));
     if (targets.length === 0) return;
     for (const app of targets) attemptedIconsRef.current.add(app.path);
+    const pendingPaths = targets.map((t) => t.path);
     Promise.all(
       targets.map(async (app) => {
         try {
@@ -2695,7 +2739,10 @@ function AddAppPopup({
         }
       })
     ).then((pairs) => {
-      if (!active) return;
+      if (!active) {
+        for (const p of pendingPaths) attemptedIconsRef.current.delete(p);
+        return;
+      }
       const batch: Record<string, string> = {};
       for (const [path, icon] of pairs) if (icon) batch[path] = icon;
       if (Object.keys(batch).length > 0) setListIcons((prev) => ({ ...prev, ...batch }));
@@ -2703,7 +2750,7 @@ function AddAppPopup({
     return () => {
       active = false;
     };
-  }, [flat, listIcons]);
+  }, [flat]);
 
   return (
     <div className="add-popup-anchor" style={{ zoom: scale, bottom }}>

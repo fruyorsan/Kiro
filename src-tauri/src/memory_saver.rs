@@ -113,6 +113,20 @@ pub fn system_idle_ms() -> i64 {
     }
 }
 
+fn is_kiro_webview_exe(exe_name: &str) -> bool {
+    let lower = exe_name.to_ascii_lowercase();
+    lower == "msedgewebview2.exe" || lower == "webview2.exe"
+}
+
+fn process_exe_name(entry: &PROCESSENTRY32W) -> String {
+    let len = entry
+        .szExeFile
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(entry.szExeFile.len());
+    String::from_utf16_lossy(&entry.szExeFile[..len])
+}
+
 fn tree_pids() -> Vec<u32> {
     let mut pids = Vec::with_capacity(8);
     let me = std::process::id();
@@ -126,7 +140,8 @@ fn tree_pids() -> Vec<u32> {
             return vec![me];
         }
 
-        let mut children: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
+        let mut children: std::collections::HashMap<u32, Vec<(u32, String)>> =
+            std::collections::HashMap::new();
         let mut entry = PROCESSENTRY32W {
             dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
             ..Default::default()
@@ -137,7 +152,7 @@ fn tree_pids() -> Vec<u32> {
                 children
                     .entry(entry.th32ParentProcessID)
                     .or_default()
-                    .push(entry.th32ProcessID);
+                    .push((entry.th32ProcessID, process_exe_name(&entry)));
                 if Process32NextW(snapshot, &mut entry).is_err() {
                     break;
                 }
@@ -145,13 +160,20 @@ fn tree_pids() -> Vec<u32> {
         }
         let _ = CloseHandle(snapshot);
 
+        // Only traverse Kiro's own WebView2 children. Apps launched from the
+        // dock via ShellExecuteW inherit kiro.exe as parent PID; trimming or
+        // lowering memory priority on them throttled user browsers, IDEs and games!
         let mut queue = std::collections::VecDeque::from([me]);
         while let Some(pid) = queue.pop_front() {
             pids.push(pid);
             if let Some(kids) = children.get(&pid) {
-                for &kid in kids {
-                    if kid != pid && !pids.contains(&kid) && queue.len() < 64 {
-                        queue.push_back(kid);
+                for (kid, exe) in kids {
+                    if *kid != pid
+                        && is_kiro_webview_exe(exe)
+                        && !pids.contains(kid)
+                        && queue.len() < 64
+                    {
+                        queue.push_back(*kid);
                     }
                 }
             }
@@ -343,6 +365,14 @@ fn prune_caches() {
             }
         }
     }
+    if let Some(map) = crate::state::FOCUS_TIMESTAMPS.get() {
+        if let Ok(mut guard) = map.lock() {
+            guard.retain(|&hwnd_raw, _| {
+                unsafe { IsWindow(Some(HWND(hwnd_raw as *mut _))).as_bool() }
+            });
+        }
+    }
+    crate::attention::prune_dead_windows();
 }
 
 fn ram_saver_enabled(app: &tauri::AppHandle) -> bool {
@@ -358,12 +388,15 @@ pub fn start_reclaim_worker(app: tauri::AppHandle) {
         .name("kiro-mem".into())
         .spawn(move || {
             let mut last_trim = 0i64;
-            let mut last_soft_pass = 0i64;
+            let mut soft_done = false;
             let mut last_forced_trim = 0i64;
             let mut backoff_ms = RETRIM_MS;
 
             loop {
                 std::thread::sleep(Duration::from_millis(1_000));
+                if crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
+                    break;
+                }
 
                 let now = crate::utils::get_now_ms();
 
@@ -389,47 +422,32 @@ pub fn start_reclaim_worker(app: tauri::AppHandle) {
                     || crate::state::OVERLAY_IN_SPLASH.load(Ordering::Relaxed);
 
                 if busy {
+                    soft_done = false;
                     mark_interaction();
                     continue;
                 }
 
                 let forced = TRIM_SOON.swap(false, Ordering::Relaxed);
-                // Never treat the first minutes after launch as idle just because
-                // the OS-wide last-input clock was already old when Kiro started
-                // (autostart at login, or launching it without touching the mouse
-                // afterwards). Without this cap a fresh session was deep-trimmed
-                // 8 s after launch - before the first hover - and the renderer had
-                // to fault its pages back in exactly when the notch was opened.
                 let uptime = now.saturating_sub(STARTED_AT_MS.load(Ordering::Relaxed));
                 let idle = system_idle_ms().min(uptime);
 
                 if !forced && idle < SETTLE_MS {
-                    // The user is back at the keyboard. Drop back to the base
-                    // interval so the next idle stretch trims promptly again.
+                    soft_done = false;
                     backoff_ms = RETRIM_MS;
                     continue;
                 }
 
-                // Only evict working-set pages after genuine long idle (DEEP_IDLE_MS).
-                // On short breaks or forced trims while the user is still active
-                // (e.g. closing a widget or Settings), only prune caches and lower
-                // priority to LOW so the shared WebView2 GPU/notch/dock pages stay
-                // warm in RAM and hovering never causes a page-fault freeze.
                 if idle < DEEP_IDLE_MS {
                     if forced {
                         if now.saturating_sub(last_forced_trim) < FORCED_COOLDOWN_MS {
                             continue;
                         }
                         last_forced_trim = now;
-                        // The user is still at the PC (a HUD just hid, Settings or a
-                        // widget just closed). Only drop dead caches; lowering the
-                        // whole tree to LOW here made every next interaction race a
-                        // background restore thread for no memory win.
                         prune_caches();
                         continue;
                     }
-                    if now.saturating_sub(last_soft_pass) >= SETTLE_MS {
-                        last_soft_pass = now;
+                    if !soft_done {
+                        soft_done = true;
                         prune_caches();
                         let pids = tree_pids();
                         set_tree_priority_pids_level(&pids, MEMORY_PRIORITY_LOW);
@@ -468,4 +486,20 @@ pub fn start_reclaim_worker(app: tauri::AppHandle) {
             }
         })
         .ok();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_kiro_webview_exe;
+
+    #[test]
+    fn tree_filter_only_allows_webview2() {
+        assert!(is_kiro_webview_exe("msedgewebview2.exe"));
+        assert!(is_kiro_webview_exe("MSEDGEWEBVIEW2.EXE"));
+        assert!(is_kiro_webview_exe("webview2.exe"));
+        assert!(!is_kiro_webview_exe("chrome.exe"));
+        assert!(!is_kiro_webview_exe("Code.exe"));
+        assert!(!is_kiro_webview_exe("cs2.exe"));
+        assert!(!is_kiro_webview_exe("explorer.exe"));
+    }
 }

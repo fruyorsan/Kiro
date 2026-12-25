@@ -53,12 +53,23 @@ pub struct ConvertRequest {
 }
 
 fn temp_base_dir() -> PathBuf {
+    #[cfg(unix)]
+    {
+        if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache").join("kiro")))
+        {
+            return dir.join(TEMP_SUBDIR);
+        }
+    }
     std::env::temp_dir().join(TEMP_SUBDIR)
 }
 
 fn create_run_dir() -> Result<PathBuf, String> {
     let base = temp_base_dir();
     fs::create_dir_all(&base).map_err(|e| format!("Failed to create temp directory: {e}"))?;
+    crate::utils::set_private_dir_permissions(&base);
     prune_stale_temp(&base);
     let ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -67,6 +78,7 @@ fn create_run_dir() -> Result<PathBuf, String> {
     let seq = RUN_COUNTER.fetch_add(1, Ordering::Relaxed);
     let dir = base.join(format!("{ms}-{seq}"));
     fs::create_dir_all(&dir).map_err(|e| format!("Failed to create staging folder: {e}"))?;
+    crate::utils::set_private_dir_permissions(&dir);
     Ok(dir)
 }
 
@@ -342,6 +354,24 @@ pub fn inspect_files(paths: &[String]) -> ShelfFileInfo {
     }
 }
 
+fn open_image_bounded(path: &Path) -> Result<DynamicImage, String> {
+    const MAX_INPUT_BYTES: u64 = 64 * 1024 * 1024;
+    let meta = fs::metadata(path).map_err(|e| format!("Failed to inspect {}: {e}", path.display()))?;
+    if meta.len() > MAX_INPUT_BYTES {
+        return Err(format!("Image too large (>64 MB): {}", path.display()));
+    }
+    let mut reader = image::ImageReader::open(path)
+        .map_err(|e| format!("Failed to open {}: {e}", path.display()))?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(12_000);
+    limits.max_image_height = Some(12_000);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    reader.limits(limits);
+    reader
+        .decode()
+        .map_err(|e| format!("Failed to decode {}: {e}", path.display()))
+}
+
 pub fn convert_files(req: &ConvertRequest) -> Result<Vec<ConvertedFile>, String> {
     let valid_paths: Vec<PathBuf> = req
         .paths
@@ -363,8 +393,7 @@ pub fn convert_files(req: &ConvertRequest) -> Result<Vec<ConvertedFile>, String>
         let mut total_orig: u64 = 0;
         for path in &valid_paths {
             total_orig = total_orig.saturating_add(fs::metadata(path).map(|m| m.len()).unwrap_or(0));
-            let decoded = image::open(path)
-                .map_err(|e| format!("Failed to open {}: {e}", path.display()))?;
+            let decoded = open_image_bounded(path)?;
             images.push(apply_resize(decoded, req.scale_pct, req.max_dim));
         }
 
@@ -392,8 +421,7 @@ pub fn convert_files(req: &ConvertRequest) -> Result<Vec<ConvertedFile>, String>
     let mut results = Vec::with_capacity(valid_paths.len());
     for path in &valid_paths {
         let orig_bytes = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-        let decoded = image::open(path)
-            .map_err(|e| format!("Failed to open {}: {e}", path.display()))?;
+        let decoded = open_image_bounded(path)?;
         let img = apply_resize(decoded, req.scale_pct, req.max_dim);
         let stem = sanitize_stem(path);
         let src_ext = ext_lower(path);

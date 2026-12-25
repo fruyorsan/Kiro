@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { resolveLocation } from "./useWeather";
 import { setVisibleInterval } from "./visibleInterval";
+import { subscribeSettings } from "./useSettingsSync";
 import { computePrayerTimes, nextPrayer, type PrayerKey } from "../prayerTimes";
 
 export interface PrayerState {
@@ -17,24 +18,32 @@ export function usePrayerTimes(enabled: boolean): PrayerState {
   useEffect(() => {
     if (!enabled) return;
     let alive = true;
+    let seq = 0;
+    let debounceTimer: ReturnType<typeof setTimeout> | undefined;
     const refreshLoc = () => {
+      const mySeq = ++seq;
       resolveLocation()
         .then((l) => {
-          if (alive && l) setLoc({ lat: l.lat, lon: l.lon });
+          if (alive && mySeq === seq && l) setLoc({ lat: l.lat, lon: l.lon });
         })
         .catch(() => {});
     };
+    const scheduleRefresh = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(refreshLoc, 100);
+    };
     refreshLoc();
-    const unlistenRefresh = listen("weather-refresh", refreshLoc);
-    const unlistenSetting = listen<{ key: string; value: unknown }>("settings-changed", (e) => {
-      if (e.payload.key === "kiro-weather-lat" || e.payload.key === "kiro-weather-lon") {
-        refreshLoc();
+    const unlistenRefresh = listen("weather-refresh", scheduleRefresh);
+    const offSettings = subscribeSettings((key) => {
+      if (key === "kiro-weather-lat" || key === "kiro-weather-lon") {
+        scheduleRefresh();
       }
     });
     return () => {
       alive = false;
+      if (debounceTimer) clearTimeout(debounceTimer);
       unlistenRefresh.then((fn) => fn());
-      unlistenSetting.then((fn) => fn());
+      offSettings();
     };
   }, [enabled]);
 

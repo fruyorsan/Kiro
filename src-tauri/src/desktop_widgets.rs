@@ -524,24 +524,28 @@ pub async fn desktop_widget_toggle(app: AppHandle, id: String) -> Result<Desktop
     if widget_spec(&id).is_none() {
         return Err(format!("Unknown widget: {id}"));
     }
-    let (next_state, spawn_placement, should_destroy) = {
+    let app_for_io = app.clone();
+    let id_for_io = id.clone();
+    let (next_state, spawn_placement, should_destroy) = tauri::async_runtime::spawn_blocking(move || {
         let _guard = state_lock().lock().map_err(|e| e.to_string())?;
-        let mut state = load_state(&app);
-        if state.enabled.iter().any(|e| e == &id) {
-            state.enabled.retain(|e| e != &id);
-            save_state(&app, &state)?;
-            (state, None, true)
+        let mut state = load_state(&app_for_io);
+        if state.enabled.iter().any(|e| e == &id_for_io) {
+            state.enabled.retain(|e| e != &id_for_io);
+            save_state(&app_for_io, &state)?;
+            Ok::<_, String>((state, None, true))
         } else {
             let placement = state
                 .positions
-                .entry(id.clone())
-                .or_insert_with(|| default_position_for(&app, &id))
+                .entry(id_for_io.clone())
+                .or_insert_with(|| default_position_for(&app_for_io, &id_for_io))
                 .clone();
-            state.enabled.push(id.clone());
-            save_state(&app, &state)?;
-            (state, Some(placement), false)
+            state.enabled.push(id_for_io.clone());
+            save_state(&app_for_io, &state)?;
+            Ok::<_, String>((state, Some(placement), false))
         }
-    };
+    })
+    .await
+    .map_err(|e| e.to_string())??;
 
     if should_destroy {
         if let Some(w) = app.get_webview_window(&label_for(&id)) {

@@ -243,11 +243,18 @@ const SHELL_SPRING = { type: "spring", stiffness: 400, damping: 40 } as const;
 // Timer chime, synthesized with Web Audio so there's no asset. The context is made on the
 // Start click so autoplay lets it play when the timer ends.
 let timerChimeCtx: AudioContext | null = null;
+let timerChimeSuspendId: number | undefined;
 
 const getTimerChimeCtx = (): AudioContext | null => {
   try {
     if (!timerChimeCtx) timerChimeCtx = new AudioContext();
     if (timerChimeCtx.state === "suspended") timerChimeCtx.resume().catch(() => {});
+    if (timerChimeSuspendId) window.clearTimeout(timerChimeSuspendId);
+    timerChimeSuspendId = window.setTimeout(() => {
+      if (timerChimeCtx && timerChimeCtx.state === "running") {
+        timerChimeCtx.suspend().catch(() => {});
+      }
+    }, 3000);
     return timerChimeCtx;
   } catch {
     return null;
@@ -595,6 +602,13 @@ function App() {
     return initTheme({ backdrop: true });
   }, []);
 
+  const freshInstallRef = useRef<boolean>((() => {
+    try {
+      return localStorage.getItem("kiro-first-run") === null;
+    } catch {
+      return false;
+    }
+  })());
   const [time, setTime] = useState("");
   const [dualTime, setDualTime] = useState("");
   const [dualDayShift, setDualDayShift] = useState(0);
@@ -2155,8 +2169,7 @@ function App() {
       setWhatsNewVersion(current);
       const seen = localStorage.getItem("kiro-whats-new-version");
       if (seen === current) return;
-      const freshInstall = localStorage.getItem("kiro-first-run") === null;
-      if (freshInstall) {
+      if (freshInstallRef.current) {
         // First launch ever: record the version and never show anything.
         markWhatsNewSeen(current);
         return;
@@ -2700,7 +2713,9 @@ function App() {
     invoke<number>("get_brightness").then(setCurrentBrightness).catch(() => { });
 
     const interval = setVisibleInterval(() => {
-      invoke<boolean>("get_battery_saver_state").then(setBatterySaverEnabled).catch(() => { });
+      if (localStorage.getItem("kiro-has-battery") !== "false") {
+        invoke<boolean>("get_battery_saver_state").then(setBatterySaverEnabled).catch(() => { });
+      }
     }, 15000);
     return () => clearInterval(interval);
   }, []);
@@ -2784,8 +2799,10 @@ function App() {
 
   // Native Windows Media Controls - Listen for updates from background worker
   useEffect(() => {
+    let alive = true;
+    let gotLive = false;
     const applyMedia = (info: MediaInfo | null | undefined) => {
-      if (!info) return;
+      if (!alive || !info) return;
       const prev = mediaInfoRef.current;
       const prevArt = prev.artwork?.[0];
       const nextArt = info.artwork?.[0];
@@ -2822,10 +2839,16 @@ function App() {
         setAlbumArtUrl(null);
       }
     };
-    const unlisten = listen<MediaInfo>("media-update", (event) => applyMedia(event.payload));
-    invoke<MediaInfo | null>("get_media_info").then(applyMedia).catch(() => { });
+    const unlisten = listen<MediaInfo>("media-update", (event) => {
+      gotLive = true;
+      applyMedia(event.payload);
+    });
+    invoke<MediaInfo | null>("get_media_info")
+      .then((m) => { if (!gotLive) applyMedia(m); })
+      .catch(() => { });
 
     return () => {
+      alive = false;
       unlisten.then(fn => fn());
     };
   }, []);
@@ -2833,13 +2856,16 @@ function App() {
   // Media controls via Tauri commands
   /* Unused saveAndBroadcast removed to fix TS build error */
   const togglePlayPause = useCallback(async () => {
+    const before = mediaInfoRef.current.is_playing;
     try {
       await invoke("media_play_pause");
-      setIsPlaying(!isPlaying);
+      if (mediaInfoRef.current.is_playing === before) {
+        setIsPlaying(!before);
+      }
     } catch (e) {
       console.error("Failed to toggle play/pause:", e);
     }
-  }, [isPlaying]);
+  }, []);
 
 
   const skipNext = useCallback(async () => {
@@ -2962,18 +2988,26 @@ function App() {
   }, []);
 
   const openStoreWindow = useCallback(async () => {
+    let off: (() => void) | null = null;
+    let timer: number | undefined;
     try {
       let sent = false;
-      const off = await listen("settings-ready", () => {
+      off = await listen("settings-ready", () => {
         if (sent) return;
         sent = true;
         void emit("settings-navigate", "store");
-        off();
+        off?.();
+        off = null;
       });
       await invoke("open_settings_window");
       void emit("settings-navigate", "store");
-      window.setTimeout(() => off(), 4000);
+      timer = window.setTimeout(() => {
+        off?.();
+        off = null;
+      }, 4000);
     } catch (e) {
+      if (timer) window.clearTimeout(timer);
+      off?.();
       console.error("Failed to open store window:", e);
     }
   }, []);
@@ -3460,19 +3494,27 @@ function App() {
 
   // Sync desktop widgets state & Keep Awake state from backend.
   useEffect(() => {
+    let alive = true;
+    let gotLive = false;
     invoke<DesktopWidgetsState>("desktop_widgets_list")
-      .then((s) => { if (s) setDesktopWidgets(s); })
+      .then((s) => { if (alive && !gotLive && s) setDesktopWidgets(s); })
       .catch(() => {});
     invoke<boolean>("get_keep_awake")
       .then((on) => {
+        if (!alive) return;
         setKeepAwake(!!on);
         setKeepAwakeStage(on ? 1 : 0);
       })
       .catch(() => {});
     const unlisten = listen<DesktopWidgetsState>("desktop-widgets-changed", (e) => {
+      if (!alive) return;
+      gotLive = true;
       if (e.payload) setDesktopWidgets(e.payload);
     });
-    return () => { unlisten.then((f) => f()); };
+    return () => {
+      alive = false;
+      unlisten.then((f) => f());
+    };
   }, []);
 
   // Auto-clear power confirmation when leaving page 2 or after 4s.

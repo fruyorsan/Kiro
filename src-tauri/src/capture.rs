@@ -12,9 +12,48 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
 };
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
-use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess};
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
+
+std::thread_local! {
+    static D3D_CACHE: std::cell::RefCell<Option<(ID3D11Device, ID3D11DeviceContext, IDirect3DDevice)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+unsafe fn get_or_create_d3d() -> Option<(ID3D11Device, ID3D11DeviceContext, IDirect3DDevice)> {
+    D3D_CACHE.with(|cell| {
+        if let Some(ref cached) = *cell.borrow() {
+            return Some(cached.clone());
+        }
+        let mut device = None;
+        let mut context = None;
+        D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_HARDWARE,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            Some(&mut context),
+        )
+        .ok()?;
+        let device: ID3D11Device = device?;
+        let context: ID3D11DeviceContext = context?;
+        let dxgi: IDXGIDevice = device.cast().ok()?;
+        let d3d: IDirect3DDevice = CreateDirect3D11DeviceFromDXGIDevice(&dxgi).ok()?.cast().ok()?;
+        let triple = (device, context, d3d);
+        *cell.borrow_mut() = Some(triple.clone());
+        Some(triple)
+    })
+}
+
+unsafe fn clear_d3d_cache() {
+    D3D_CACHE.with(|cell| {
+        *cell.borrow_mut() = None;
+    });
+}
 
 /// Set once `SetIsBorderRequired(false)` is refused. Without the border-free
 /// capability every capture attempt would flash a yellow frame, so the API is
@@ -35,7 +74,7 @@ pub fn capture_window_bgra(hwnd: HWND) -> Option<(Vec<u8>, u32, u32)> {
         return None;
     }
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let _com = crate::utils::ComGuard::init_mta();
         if !GraphicsCaptureSession::IsSupported().ok()? {
             return None;
         }
@@ -46,26 +85,15 @@ pub fn capture_window_bgra(hwnd: HWND) -> Option<(Vec<u8>, u32, u32)> {
             return None;
         }
 
-        let mut device = None;
-        let mut context = None;
-        D3D11CreateDevice(
-            None,
-            D3D_DRIVER_TYPE_HARDWARE,
-            HMODULE::default(),
-            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-            None,
-            D3D11_SDK_VERSION,
-            Some(&mut device),
-            None,
-            Some(&mut context),
-        )
-        .ok()?;
-        let device: ID3D11Device = device?;
-        let context: ID3D11DeviceContext = context?;
-        let dxgi: IDXGIDevice = device.cast().ok()?;
-        let d3d: IDirect3DDevice = CreateDirect3D11DeviceFromDXGIDevice(&dxgi).ok()?.cast().ok()?;
+        let (device, context, d3d) = get_or_create_d3d()?;
 
-        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&d3d, DirectXPixelFormat::B8G8R8A8UIntNormalized, 1, size).ok()?;
+        let pool = match Direct3D11CaptureFramePool::CreateFreeThreaded(&d3d, DirectXPixelFormat::B8G8R8A8UIntNormalized, 1, size) {
+            Ok(p) => p,
+            Err(_) => {
+                clear_d3d_cache();
+                return None;
+            }
+        };
         let session = pool.CreateCaptureSession(&item).ok()?;
         let _ = session.SetIsCursorCaptureEnabled(false);
         // Windows 11 draws a bright yellow border around every captured window.

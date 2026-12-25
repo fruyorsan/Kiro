@@ -54,7 +54,8 @@ fn query_os_power() -> (bool, bool) {
     if unsafe { GetSystemPowerStatus(&mut status) }.is_err() {
         return (false, false);
     }
-    let no_battery = status.BatteryFlag == 128;
+    let no_battery = status.BatteryFlag == 128
+        || (status.BatteryFlag == 255 && status.BatteryLifePercent == 255);
     let on_bat = !no_battery && status.ACLineStatus == 0;
     let saver = status.SystemStatusFlag == 1;
     (on_bat, saver)
@@ -130,7 +131,7 @@ pub fn init(app: &AppHandle) {
     std::thread::Builder::new()
         .name("kiro-power".into())
         .spawn(move || loop {
-            std::thread::sleep(Duration::from_secs(15));
+            std::thread::sleep(Duration::from_secs(60));
             if crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
                 break;
             }

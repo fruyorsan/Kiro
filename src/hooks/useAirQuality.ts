@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { resolveLocation } from "./useWeather";
 import { setVisibleInterval } from "./visibleInterval";
+import { subscribeSettings } from "./useSettingsSync";
 
 /**
  * Air quality for the notch, from the same free Open-Meteo service the weather
@@ -103,14 +105,17 @@ export function useAirQuality(enabled: boolean) {
     if (!enabled) return;
 
     let cancelled = false;
+    let seq = 0;
+    let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 
     const refresh = async () => {
       if (!enabledRef.current) return;
+      const mySeq = ++seq;
       try {
         const location = await resolveLocation();
-        if (!location || cancelled) return;
+        if (!location || cancelled || mySeq !== seq) return;
         const next = await fetchAirQuality(location.lat, location.lon);
-        if (cancelled) return;
+        if (cancelled || mySeq !== seq) return;
         setState(next);
         writeCache(next);
       } catch {
@@ -118,11 +123,25 @@ export function useAirQuality(enabled: boolean) {
       }
     };
 
+    const scheduleRefresh = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => void refresh(), 150);
+    };
+
     void refresh();
     const interval = setVisibleInterval(() => void refresh(), REFRESH_INTERVAL_MS);
+    const unlistenRefresh = listen("weather-refresh", scheduleRefresh);
+    const offSettings = subscribeSettings((key) => {
+      if (key === "kiro-weather-lat" || key === "kiro-weather-lon" || key === "kiro-weather-city") {
+        scheduleRefresh();
+      }
+    });
     return () => {
       cancelled = true;
+      if (debounceTimer) clearTimeout(debounceTimer);
       clearInterval(interval);
+      unlistenRefresh.then((fn) => fn());
+      offSettings();
     };
   }, [enabled]);
 

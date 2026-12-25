@@ -494,7 +494,7 @@ export function Pet() {
   }, [uiMode, backToFollow]);
 
   const sendPrompt = useCallback(
-    async (rawPrompt?: string, overrideShot?: string | null, overrideSel?: string | null) => {
+    async (rawPrompt?: string, overrideShot?: string | null, overrideSel?: string | null, isRetry = false) => {
       if (busy) return;
       const useShot = overrideShot !== undefined ? overrideShot : shot;
       const useSel = overrideSel !== undefined ? overrideSel : selectedText;
@@ -505,19 +505,21 @@ export function Pet() {
       const finalPrompt = buildContextualPrompt(
         messages,
         typed || t.defaultShotPrompt,
-        rawPrompt !== undefined ? null : useSel
+        isRetry || rawPrompt === undefined ? useSel : null
       );
 
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: msgIdRef.current++,
-          role: "user",
-          text: userDisplay,
-          hasImage: !!useShot,
-          hasSelection: !!useSel && rawPrompt === undefined,
-        },
-      ]);
+      if (!isRetry) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: msgIdRef.current++,
+            role: "user",
+            text: userDisplay,
+            hasImage: !!useShot,
+            hasSelection: !!useSel && rawPrompt === undefined,
+          },
+        ]);
+      }
       setDraft("");
       setError("");
       setStreamAnswer("");
@@ -652,6 +654,9 @@ export function Pet() {
         });
         setSnipData(null);
         setSnipStart(null);
+        if (modeRef.current !== "snip") {
+          return;
+        }
         setSnipCur(null);
         setShot(cropped);
         setError("");
@@ -1052,7 +1057,7 @@ export function Pet() {
                         <button
                           type="button"
                           className="pet-msg-tool-btn"
-                          onClick={() => void sendPrompt(lastPrompt.prompt, lastPrompt.image, lastPrompt.sel)}
+                          onClick={() => void sendPrompt(lastPrompt.prompt, lastPrompt.image, lastPrompt.sel, true)}
                           disabled={busy}
                         >
                           <RotateCcw size={10} />

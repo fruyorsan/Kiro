@@ -526,9 +526,9 @@ export function useSettings() {
     "kiro-dock-mode": (v) => setDockMode(normalizeMode(String(v), "smart")),
     "kiro-notch-mode": (v) => setNotchMode(normalizeMode(String(v), "fixed")),
     "kiro-dock-monitor-mode": (v) => setDockMonitorMode(v as MonitorMode),
-    "kiro-dock-monitor-id": setDockMonitorId,
+    "kiro-dock-monitor-id": (v) => setDockMonitorId(v == null ? "" : String(v)),
     "kiro-notch-monitor-mode": (v) => setNotchMonitorMode(v as MonitorMode),
-    "kiro-notch-monitor-id": setNotchMonitorId,
+    "kiro-notch-monitor-id": (v) => setNotchMonitorId(v == null ? "" : String(v)),
     "kiro-dock-mode-by-monitor": (v) => { try { setDockModeByMonitor(JSON.parse(v)); } catch {} },
     "kiro-notch-mode-by-monitor": (v) => { try { setNotchModeByMonitor(JSON.parse(v)); } catch {} },
     "kiro-dock-enabled": setDockEnabled,
@@ -543,7 +543,7 @@ export function useSettings() {
     "kiro-dock-recycle-enabled": setDockRecycle,
     "kiro-dock-drives": (v) => setDockDrives(parseDrives(v)),
     "kiro-dock-icon-only": setDockIconOnly,
-    "kiro-start-icon": setStartIcon,
+    "kiro-start-icon": (v) => setStartIcon(v == null ? "" : String(v)),
     "kiro-dock-adaptive": setDockAdaptive,
     "kiro-dock-desktop-persist": (v) => setDockDesktopPersist(v !== false && v !== "false"),
     "kiro-notch-position": (v) => setNotchPosition(v === "bottom-right" ? "bottom-right" : "top"),
@@ -655,12 +655,16 @@ export function useSettings() {
       return;
     }
 
+    let cancelled = false;
+    const controller = new AbortController();
     const timeout = setTimeout(async () => {
       try {
         const res = await fetch(
-          `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityQuery)}&count=5&language=en&format=json`
+          `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityQuery)}&count=5&language=en&format=json`,
+          { signal: controller.signal }
         );
         const data = await res.json();
+        if (cancelled) return;
         if (data.results && data.results.length > 0) {
           setCitySearchResults(
             data.results.map((r: any) => ({
@@ -675,11 +679,15 @@ export function useSettings() {
           setCitySearchResults([]);
         }
       } catch {
-        setCitySearchResults([]);
+        if (!cancelled) setCitySearchResults([]);
       }
     }, 300);
 
-    return () => clearTimeout(timeout);
+    return () => {
+      cancelled = true;
+      controller.abort();
+      clearTimeout(timeout);
+    };
   }, [cityQuery, cityName]);
 
   // ── Update checker ──

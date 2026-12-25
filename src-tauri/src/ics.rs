@@ -149,26 +149,127 @@ pub fn ics_detect(url: String) -> Option<Detection> {
     })
 }
 
-async fn download(url: &Url) -> Result<String, String> {
-    let host = url.host_str().unwrap_or("the server").to_string();
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .user_agent("Kiro")
-        .build()
-        .map_err(|e| e.to_string())?;
-    let resp = client
-        .get(url.clone())
-        .header("Accept", "text/calendar, */*")
-        .send()
-        .await
-        .map_err(|e| {
-            let detail = error_chain(&e);
-            if e.is_timeout() {
-                "The server took too long to respond.".to_string()
-            } else {
-                format!("Couldn't reach {}: {}", host, detail)
+fn is_forbidden_ics_ip(ip: std::net::IpAddr, allow_local: bool) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            if v4.is_link_local() || v4.is_unspecified() || v4.is_multicast() || v4.is_broadcast() {
+                return true;
             }
-        })?;
+            if !allow_local && (v4.is_loopback() || v4.is_private()) {
+                return true;
+            }
+            false
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_forbidden_ics_ip(std::net::IpAddr::V4(mapped), allow_local);
+            }
+            let seg0 = v6.segments()[0];
+            if v6.is_unspecified() || v6.is_multicast() || (seg0 & 0xffc0) == 0xfe80 {
+                return true;
+            }
+            if !allow_local && (v6.is_loopback() || (seg0 & 0xfe00) == 0xfc00) {
+                return true;
+            }
+            false
+        }
+    }
+}
+
+fn is_explicit_local_url(url: &Url) -> bool {
+    let Some(host) = url.host_str() else { return false };
+    let lower = host.to_ascii_lowercase();
+    if lower == "localhost" || lower.ends_with(".local") {
+        return true;
+    }
+    let bare = lower.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => v4.is_private() || v4.is_loopback(),
+            std::net::IpAddr::V6(v6) => v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00,
+        };
+    }
+    false
+}
+
+async fn resolve_ics_addr(url: &Url, allow_local: bool) -> Result<(String, std::net::SocketAddr), String> {
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("Only http, https and webcal links are supported.".to_string());
+    }
+    let host = url.host_str().ok_or_else(|| "That doesn't look like a valid link.".to_string())?.to_string();
+    let lower = host.to_ascii_lowercase();
+    if !allow_local && (lower == "localhost" || lower.ends_with(".localhost") || lower.ends_with(".local")) {
+        return Err("Blocked calendar host address.".to_string());
+    }
+    let port = url.port_or_known_default().ok_or_else(|| "That doesn't look like a valid link.".to_string())?;
+    let host_lookup = host.clone();
+    let chosen = tauri::async_runtime::spawn_blocking(move || {
+        use std::net::ToSocketAddrs;
+        let addrs = (host_lookup.as_str(), port).to_socket_addrs().map_err(|_| "Couldn't resolve calendar server.".to_string())?;
+        let mut first: Option<std::net::SocketAddr> = None;
+        for addr in addrs {
+            if is_forbidden_ics_ip(addr.ip(), allow_local) {
+                return Err("Blocked calendar host address.".to_string());
+            }
+            if first.is_none() {
+                first = Some(addr);
+            }
+        }
+        first.ok_or_else(|| "Couldn't resolve calendar server.".to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok((host, chosen))
+}
+
+async fn download(url: &Url) -> Result<String, String> {
+    const MAX_REDIRECTS: usize = 5;
+    let host = url.host_str().unwrap_or("the server").to_string();
+    let initial_is_local = is_explicit_local_url(url);
+    let mut current = url.clone();
+    let mut resp_opt = None;
+    for hop in 0..=MAX_REDIRECTS {
+        // Never let a public URL redirect into loopback or private LAN addresses.
+        let allow_local = hop == 0 && initial_is_local;
+        let (hop_host, pinned) = resolve_ics_addr(&current, allow_local).await?;
+        let bare = hop_host.trim_start_matches('[').trim_end_matches(']');
+        let mut builder = reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .user_agent("Kiro")
+            .redirect(reqwest::redirect::Policy::none());
+        if bare.parse::<std::net::IpAddr>().is_err() {
+            builder = builder.resolve(&hop_host, pinned);
+        }
+        let client = builder.build().map_err(|e| e.to_string())?;
+        let resp = client
+            .get(current.clone())
+            .header("Accept", "text/calendar, */*")
+            .send()
+            .await
+            .map_err(|e| {
+                let detail = error_chain(&e);
+                if e.is_timeout() {
+                    "The server took too long to respond.".to_string()
+                } else {
+                    format!("Couldn't reach {}: {}", host, detail)
+                }
+            })?;
+        if resp.status().is_redirection() {
+            if hop >= MAX_REDIRECTS {
+                return Err("Too many redirects.".to_string());
+            }
+            let loc = resp
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .ok_or_else(|| "Invalid redirect response.".to_string())?;
+            current = current.join(loc).map_err(|_| "Invalid redirect URL.".to_string())?;
+            continue;
+        }
+        resp_opt = Some(resp);
+        break;
+    }
+    let mut resp = resp_opt.ok_or_else(|| "Too many redirects.".to_string())?;
     let status = resp.status();
     match status.as_u16() {
         200..=299 => {}
@@ -179,9 +280,12 @@ async fn download(url: &Url) -> Result<String, String> {
     if resp.content_length().map(|n| n as usize > MAX_BYTES).unwrap_or(false) {
         return Err("That calendar file is too large.".to_string());
     }
-    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
-    if bytes.len() > MAX_BYTES {
-        return Err("That calendar file is too large.".to_string());
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+        if bytes.len() + chunk.len() > MAX_BYTES {
+            return Err("That calendar file is too large.".to_string());
+        }
+        bytes.extend_from_slice(&chunk);
     }
     let text = String::from_utf8_lossy(&bytes).into_owned();
     if !text.contains("BEGIN:VCALENDAR") {

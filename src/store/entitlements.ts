@@ -172,7 +172,19 @@ export async function loadLicenses(): Promise<void> {
     }
     rawLicenses = list;
     notify();
-    if (list.length > 0) void refreshLicenses();
+    // Only the primary `main` window (or `settings`) runs automatic Polar
+    // re-validation & pack sync at startup so secondary windows (dock, pet,
+    // overlay, widgets) don't duplicate network storms.
+    const winLabel = (() => {
+      try {
+        const p = (window.location.pathname || "").toLowerCase();
+        if (p.includes("dock") || p.includes("overlay") || p.includes("pet") || p.includes("widget") || p.includes("calendar") || p.includes("notepad")) {
+          return "secondary";
+        }
+      } catch { /* ignore */ }
+      return "primary";
+    })();
+    if (list.length > 0 && winLabel === "primary") void refreshLicenses();
   } finally {
     loaded = true;
   }
@@ -565,7 +577,11 @@ export async function refreshLicenses(): Promise<RefreshResult> {
       next.push(entry.orig);
     }
   }
-  if (dropped > 0 || reactivated > 0 || next.length !== rawLicenses.length) {
+  const checkedAtAdvanced = next.some((lic, i) => {
+    const prev = rawLicenses[i];
+    return !prev || prev.key !== lic.key || prev.checkedAt !== lic.checkedAt;
+  });
+  if (dropped > 0 || reactivated > 0 || next.length !== rawLicenses.length || checkedAtAdvanced) {
     await persist(next);
     if (dropped > 0) {
       void pruneUnentitledPacks(getEntitlements());

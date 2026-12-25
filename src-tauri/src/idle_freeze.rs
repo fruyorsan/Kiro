@@ -233,9 +233,6 @@ fn set_active(app: &AppHandle, on: bool) {
                 continue;
             }
             let _ = win.eval(&script);
-            // Keep always-on notch/dock and visible desktop widgets warm so
-            // hovering or returning never stalls on flushed WebView2 caches or
-            // forced DevTools GC pauses.
             if !always_on && !is_widget {
                 set_memory_level(win, true);
                 if should_gc {
@@ -279,11 +276,12 @@ pub fn init(app: &AppHandle) {
             let started_at = crate::utils::get_now_ms();
             loop {
                 std::thread::sleep(Duration::from_millis(TICK_MS));
+                if crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
+                    break;
+                }
 
-                if !enabled(&app)
-                    || crate::utils::get_now_ms().saturating_sub(started_at) < STARTUP_GRACE_MS
-                    || crate::perf::active()
-                {
+                let uptime = crate::utils::get_now_ms().saturating_sub(started_at);
+                if !enabled(&app) || uptime < STARTUP_GRACE_MS || crate::perf::active() {
                     set_active(&app, false);
                     continue;
                 }
@@ -293,18 +291,15 @@ pub fn init(app: &AppHandle) {
                     continue;
                 }
 
-                // System-wide input idle is the source of truth: hovering or
-                // scrolling a browser does not touch Kiro, but it does keep
-                // this clock below the threshold. Do not fold in the memory
-                // saver's `LAST_INTERACTION_MS`: that worker refreshes it every
-                // second while the cursor rests near a hot edge or the desktop
-                // is in front, which is exactly when the user is away.
                 let idle_threshold = if crate::power_mode::battery_lite() {
                     45_000
                 } else {
                     ENTER_IDLE_MS
                 };
-                set_active(&app, crate::memory_saver::system_idle_ms() >= idle_threshold);
+                // Cap by process uptime so autostart or freshly launched sessions
+                // never freeze 10s after boot due to an old OS last-input timestamp.
+                let idle = crate::memory_saver::system_idle_ms().min(uptime);
+                set_active(&app, idle >= idle_threshold);
             }
         })
         .ok();

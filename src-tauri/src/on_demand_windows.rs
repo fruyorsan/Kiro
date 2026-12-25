@@ -70,6 +70,9 @@ fn building_flag(label: &str) -> Option<&'static AtomicBool> {
 }
 
 fn debug_log(msg: &str) {
+    if !cfg!(debug_assertions) {
+        return;
+    }
     let Ok(path) = std::env::var("KIRO_WINDOW_DEBUG") else {
         return;
     };
@@ -245,6 +248,48 @@ fn present(win: &WebviewWindow) {
             }
         }
     }
+}
+
+pub const PET: &str = "pet";
+static PET_BUILDING: AtomicBool = AtomicBool::new(false);
+
+/// Creates the `pet` WebView2 lazily on first use instead of eagerly booting
+/// a 4th renderer at startup. Safe to call repeatedly.
+pub fn ensure_pet(app: &AppHandle) -> Option<WebviewWindow> {
+    if let Some(win) = app.get_webview_window(PET) {
+        return Some(win);
+    }
+    if PET_BUILDING.swap(true, Ordering::SeqCst) {
+        return None;
+    }
+    let built = WebviewWindowBuilder::new(app, PET, WebviewUrl::App("pet.html".into()))
+        .title("Kiro Pet")
+        .inner_size(1.0, 1.0)
+        .decorations(false)
+        .transparent(true)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .closable(false)
+        .always_on_top(true)
+        .visible_on_all_workspaces(true)
+        .focused(false)
+        .skip_taskbar(true)
+        .shadow(false)
+        .visible(false)
+        .build()
+        .ok();
+    if let Some(ref win) = built {
+        #[cfg(kiro_windows)]
+        {
+            let _ = win.set_ignore_cursor_events(true);
+            if let Ok(hwnd) = win.hwnd() {
+                crate::active_look::keep_active_look(hwnd);
+            }
+        }
+    }
+    PET_BUILDING.store(false, Ordering::SeqCst);
+    built
 }
 
 /// Release a hidden WebView2 (e.g. the pet follow window) so it stops holding

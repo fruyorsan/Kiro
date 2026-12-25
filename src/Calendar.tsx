@@ -64,8 +64,15 @@ function readHidden(): Set<string> {
   }
 }
 
+const SAFE_CSS_COLOR_RE = /^(?:#[0-9a-f]{3,8}|(?:rgb|hsl)a?\([0-9.,%\s/]+\))$/i;
+function safeCssColor(raw: string | null | undefined, fallback: string): string {
+  if (!raw) return fallback;
+  const trimmed = raw.trim();
+  return SAFE_CSS_COLOR_RE.test(trimmed) ? trimmed : fallback;
+}
+
 function colorStyle(e: CalEvent): React.CSSProperties {
-  return { ["--c" as string]: e.color ?? "var(--kiro-text, #fff)" };
+  return { ["--c" as string]: safeCssColor(e.color, "var(--kiro-text, #fff)") };
 }
 
 function CalendarWindow() {
@@ -189,7 +196,7 @@ function CalendarWindow() {
           <ul className="cw-sources">
             {state.calendars.map((c) => {
               const off = hidden.has(c.name);
-              const color = c.color ?? "var(--kiro-text, #fff)";
+              const color = safeCssColor(c.color, "var(--kiro-text, #fff)");
               return (
                 <li key={c.name}>
                   <button onClick={() => toggleCalendar(c.name)} className={off ? "off" : ""}>
@@ -393,7 +400,7 @@ export function MonthView({ anchor, today, events, time, onSelect, onOpen }: Mon
               compact = true;
             }
           }
-          const colors = Array.from(new Set(list.map((e) => e.color ?? "currentColor"))).slice(0, 4);
+          const colors = Array.from(new Set(list.map((e) => safeCssColor(e.color, "currentColor")))).slice(0, 4);
 
           const cell = (
             <div

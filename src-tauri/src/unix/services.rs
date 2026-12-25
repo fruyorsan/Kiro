@@ -375,18 +375,20 @@ pub fn watch_window_input(app: AppHandle) {
                         // the window was shown, the frontend reported its
                         // rectangle, and the input region was accepted without
                         // taking the GTK loop down.
-                        if let Ok(path) = std::env::var("KIRO_WINDOW_DEBUG") {
-                            use std::io::Write;
-                            if let Ok(mut f) = std::fs::OpenOptions::new()
-                                .create(true)
-                                .append(true)
-                                .open(path)
-                            {
-                                let _ = writeln!(
-                                    f,
-                                    "notch: click-through for {label} ({} rects)",
-                                    shape.len()
-                                );
+                        if cfg!(debug_assertions) {
+                            if let Ok(path) = std::env::var("KIRO_WINDOW_DEBUG") {
+                                use std::io::Write;
+                                if let Ok(mut f) = std::fs::OpenOptions::new()
+                                    .create(true)
+                                    .append(true)
+                                    .open(path)
+                                {
+                                    let _ = writeln!(
+                                        f,
+                                        "notch: click-through for {label} ({} rects)",
+                                        shape.len()
+                                    );
+                                }
                             }
                         }
                     }

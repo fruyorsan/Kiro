@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import en from "./locales/en.json";
 
 type Messages = Record<string, string>;
@@ -68,7 +67,7 @@ function loadIfNeeded(lang: string) {
 const STORAGE_KEY = "kiro-language";
 const listeners = new Set<() => void>();
 
-// The settings window writes the language through save_setting, which emits a
+import { subscribeSettings } from "./hooks/useSettingsSync";
 // Tauri event. Windows do not share WebView2's in-memory localStorage, so the
 // `storage` event alone leaves the notch/dock in the old language until a
 // restart. Follow the event here and re-render every subscribed component.
@@ -85,12 +84,9 @@ function applyExternalLanguage(value: unknown) {
   listeners.forEach((l) => l());
 }
 
-listen<{ key: string; value: unknown }>("settings-changed", (event) => {
-  if (event.payload?.key === STORAGE_KEY) applyExternalLanguage(event.payload.value);
-}).catch(() => {});
-listen<{ key: string; value: unknown }>("settings-external-changed", (event) => {
-  if (event.payload?.key === STORAGE_KEY) applyExternalLanguage(event.payload.value);
-}).catch(() => {});
+subscribeSettings((key, value) => {
+  if (key === STORAGE_KEY) applyExternalLanguage(value);
+});
 
 function readPreference(): string {
   try {

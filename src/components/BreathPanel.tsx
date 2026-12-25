@@ -90,6 +90,15 @@ function saveTodayStats(sessions: number, seconds: number) {
 }
 
 let audioCtx: AudioContext | null = null;
+let audioSuspendTimer: number | undefined;
+function scheduleAudioSuspend(delayMs: number) {
+  if (audioSuspendTimer) window.clearTimeout(audioSuspendTimer);
+  audioSuspendTimer = window.setTimeout(() => {
+    if (audioCtx && audioCtx.state === "running") {
+      audioCtx.suspend().catch(() => {});
+    }
+  }, delayMs);
+}
 function getAudioCtx(): AudioContext | null {
   try {
     if (!audioCtx) {
@@ -100,6 +109,7 @@ function getAudioCtx(): AudioContext | null {
     if (audioCtx.state === "suspended") {
       audioCtx.resume().catch(() => {});
     }
+    scheduleAudioSuspend(3000);
     return audioCtx;
   } catch {
     return null;

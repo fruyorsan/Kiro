@@ -917,9 +917,37 @@ pub fn open_dock_extra(target: String) -> Result<(), String> {
     std::process::Command::new("explorer.exe").arg(path).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+fn is_launcher_window(label: &str) -> bool {
+    label == "main" || label.starts_with("main-") || label == "dock" || label.starts_with("dock-") || label == "settings" || label == "pet"
+}
+
+fn is_safe_launch_path(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with("\\\\") || trimmed.starts_with("//") {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("shell:") || lower.starts_with("ms-settings:") || trimmed.starts_with("::{") {
+        return true;
+    }
+    if trimmed.get(2..).is_some_and(|r| r.contains(':')) {
+        return false;
+    }
+    if let Some(colon_pos) = trimmed.find(':') {
+        let is_drive = colon_pos == 1 && trimmed.as_bytes()[0].is_ascii_alphabetic();
+        if !is_drive {
+            return false;
+        }
+    }
+    true
+}
+
 #[cfg(kiro_windows)]
 #[tauri::command]
 pub async fn open_app(app: AppHandle, window: Window, app_name: String, args: Option<String>) {
+    if !is_launcher_window(window.label()) {
+        return;
+    }
     if app_name == "start" {
         toggle_start_menu();
         return;
@@ -978,7 +1006,10 @@ pub async fn open_app(app: AppHandle, window: Window, app_name: String, args: Op
 /// Starts another instance of an app. Running PWAs go through their Start Menu
 /// shortcut so the new window belongs to the web app.
 #[tauri::command]
-pub async fn launch_new_instance(app_path: String, app_name: Option<String>, args: Option<String>) {
+pub async fn launch_new_instance(window: Window, app_path: String, app_name: Option<String>, args: Option<String>) {
+    if !is_launcher_window(window.label()) {
+        return;
+    }
     tauri::async_runtime::spawn_blocking(move || {
         if app_path == "start" {
             return;
@@ -1065,6 +1096,10 @@ fn resolve_helper_target(path: &str) -> Option<String> {
 #[cfg(kiro_windows)]
 /// Opens a path, shortcut or shell app id through the shell.
 fn launch_path(path: &str, args: Option<&str>) {
+    if !is_safe_launch_path(path) {
+        crate::diagnostics::log("blocked unsafe launch target");
+        return;
+    }
     // Shell ids can carry a known-folder prefix ({6D809377-...}\App\app.exe).
     let path = crate::utils::expand_known_folder_prefix(path);
     let resolved = resolve_helper_target(&path);
@@ -1179,7 +1214,13 @@ fn launch_path(path: &str, args: Option<&str>) {
 /// Opens a file with a specific application: what a file dropped onto a dock
 /// icon does. The path is quoted so a space in the file name survives.
 #[tauri::command]
-pub fn open_file_with(app_path: String, file_path: String) -> Result<(), String> {
+pub fn open_file_with(window: Window, app_path: String, file_path: String) -> Result<(), String> {
+    if !is_launcher_window(window.label()) {
+        return Err("unauthorized_window".into());
+    }
+    if !is_safe_launch_path(&app_path) || !is_safe_shelf_open_path(&file_path) {
+        return Err("invalid_or_blocked_path".into());
+    }
     let file = std::path::Path::new(&file_path);
     if !file.exists() {
         return Err(format!("File not found: {file_path}"));
@@ -1570,7 +1611,10 @@ pub async fn focus_window(hwnd: isize) {
 /// icon looked dead. This resolves the click in one place: a live window is
 /// focused, anything else is launched from its path.
 #[tauri::command]
-pub async fn activate_app(app: AppInfo) -> Result<(), String> {
+pub async fn activate_app(window: Window, app: AppInfo) -> Result<(), String> {
+    if !is_launcher_window(window.label()) {
+        return Err("unauthorized_window".into());
+    }
     if app.path == "start" {
         toggle_start_menu();
         return Ok(());
@@ -2236,7 +2280,7 @@ pub fn schedule_icon_cache_save(app: AppHandle) {
                     };
                     if !snapshot.is_empty() {
                         let _ = tauri::async_runtime::spawn_blocking(move || {
-                            let _ = std::fs::write(&cache_path, snapshot);
+                            let _ = crate::utils::write_text_atomic(&cache_path, &snapshot);
                         }).await;
                     }
                 }
@@ -2319,6 +2363,22 @@ fn icon_from_exe_neighbourhood(exe: &str) -> Option<String> {
 /// Disk cache of icon data URIs, read once per process. Parsing the ~1.5 MB
 /// JSON file used to run inside the first `get_app_icon` call on the async
 /// runtime; `preload_icon_cache` warms it on a worker thread instead.
+const MAX_ICON_CACHE_ENTRIES: usize = 256;
+
+#[cfg(kiro_windows)]
+fn insert_icon_cache(key: String, val: String) {
+    if let Some(cache) = ICON_CACHE.get() {
+        if let Ok(mut lock) = cache.lock() {
+            if lock.len() >= MAX_ICON_CACHE_ENTRIES && !lock.contains_key(&key) {
+                if let Some(evict) = lock.keys().next().cloned() {
+                    lock.remove(&evict);
+                }
+            }
+            lock.insert(key, val);
+        }
+    }
+}
+
 #[cfg(kiro_windows)]
 fn icon_cache(app: &AppHandle) -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
     let cache_dir = app.path().app_config_dir().unwrap_or_default();
@@ -2590,7 +2650,7 @@ pub async fn get_app_icon(app: AppHandle, path: String, name: Option<String>, hw
             }
 
             if let Some(icon) = icon_data {
-                if let Some(cache) = ICON_CACHE.get() { if let Ok(mut lock) = cache.lock() { lock.insert(ck_clone, icon.clone()); } }
+                insert_icon_cache(ck_clone, icon.clone());
                 return Some(icon);
             }
 
@@ -2626,7 +2686,7 @@ pub async fn get_app_icon(app: AppHandle, path: String, name: Option<String>, hw
 
             if actual_path.to_lowercase().starts_with("shell:") {
                 if let Some(icon) = crate::utils::icon_from_parsing_name(&actual_path) {
-                    if let Some(cache) = ICON_CACHE.get() { if let Ok(mut lock) = cache.lock() { lock.insert(ck_clone, icon.clone()); } }
+                    insert_icon_cache(ck_clone, icon.clone());
                     return Some(icon);
                 }
             }
@@ -2643,7 +2703,7 @@ pub async fn get_app_icon(app: AppHandle, path: String, name: Option<String>, hw
                     base64_icon = icon_from_exe_neighbourhood(&actual_path);
                 }
                 if let Some(ref base64) = base64_icon {
-                    if let Some(cache) = ICON_CACHE.get() { if let Ok(mut lock) = cache.lock() { lock.insert(ck_clone, base64.clone()); } }
+                    insert_icon_cache(ck_clone, base64.clone());
                 }
                 Some(base64_icon)
             } else { None }
@@ -2764,46 +2824,42 @@ fn repair_pinned_targets(apps: &mut [AppInfo]) -> bool {
 #[cfg(kiro_windows)]
 #[tauri::command]
 pub async fn load_pinned_apps(app: AppHandle) -> Vec<AppInfo> {
-    let cfg_dir = app.path().app_config_dir().unwrap_or_default();
-    let path = cfg_dir.join("pinned_apps.json");
-    let synced_marker = cfg_dir.join("taskbar_pins_synced");
+    tauri::async_runtime::spawn_blocking(move || {
+        let cfg_dir = app.path().app_config_dir().unwrap_or_default();
+        let path = cfg_dir.join("pinned_apps.json");
+        let synced_marker = cfg_dir.join("taskbar_pins_synced");
 
-    if !synced_marker.exists() {
-        let imported = tauri::async_runtime::spawn_blocking(import_taskbar_pins).await.ok().flatten();
-        if let Some(imported) = imported {
-            if !imported.is_empty() {
-                let _ = save_pinned_apps(app.clone(), imported.clone());
-                let _ = std::fs::write(&synced_marker, b"1");
-                return imported;
+        if !synced_marker.exists() {
+            if let Some(imported) = import_taskbar_pins() {
+                if !imported.is_empty() {
+                    let _ = save_pinned_apps(app.clone(), imported.clone());
+                    let _ = std::fs::write(&synced_marker, b"1");
+                    return imported;
+                }
             }
         }
-    }
 
-    if let Ok(content) = std::fs::read_to_string(&path) {
-        if let Ok(mut apps) = serde_json::from_str::<Vec<AppInfo>>(&content) {
-            // A pin whose exe was deleted (uninstalled app) is dead weight and
-            // looks like a phantom icon in the dock. Prune it on load.
-            let pruned = prune_missing_pins(&mut apps);
-            // Pins created before the helper-process fix store a helper exe
-            // (Steam's window belongs to steamwebhelper.exe). Repair them once
-            // so an existing pin starts working without re-pinning.
-            let repaired = repair_pinned_targets(&mut apps);
-            // A path that went through a double JSON round-trip keeps doubled
-            // separators; it launches but no icon or string lookup matches it.
-            let normalized = normalize_pinned_paths(&mut apps);
-            if pruned || repaired || normalized {
-                let _ = save_pinned_apps(app.clone(), apps.clone());
+        if let Ok(content) = std::fs::read_to_string(&path) {
+            if let Ok(mut apps) = serde_json::from_str::<Vec<AppInfo>>(&content) {
+                let pruned = prune_missing_pins(&mut apps);
+                let repaired = repair_pinned_targets(&mut apps);
+                let normalized = normalize_pinned_paths(&mut apps);
+                if pruned || repaired || normalized {
+                    let _ = save_pinned_apps(app.clone(), apps.clone());
+                }
+                return apps;
             }
-            return apps;
         }
-    }
 
-    vec![
-        AppInfo { name: "File Explorer".into(), path: "C:\\Windows\\explorer.exe".into(), icon: None, is_running: false, hwnd: None, executable: Some("explorer.exe".into()), all_hwnds: None, args: None },
-        AppInfo { name: "Microsoft Edge".into(), path: "msedge".into(), icon: None, is_running: false, hwnd: None, executable: Some("msedge.exe".into()), all_hwnds: None, args: None },
-        AppInfo { name: "Notepad".into(), path: "notepad.exe".into(), icon: None, is_running: false, hwnd: None, executable: Some("notepad.exe".into()), all_hwnds: None, args: None },
-        AppInfo { name: "Settings".into(), path: "kiro-settings".into(), icon: None, is_running: false, hwnd: None, executable: None, all_hwnds: None, args: None },
-    ]
+        vec![
+            AppInfo { name: "File Explorer".into(), path: "C:\\Windows\\explorer.exe".into(), icon: None, is_running: false, hwnd: None, executable: Some("explorer.exe".into()), all_hwnds: None, args: None },
+            AppInfo { name: "Microsoft Edge".into(), path: "msedge".into(), icon: None, is_running: false, hwnd: None, executable: Some("msedge.exe".into()), all_hwnds: None, args: None },
+            AppInfo { name: "Notepad".into(), path: "notepad.exe".into(), icon: None, is_running: false, hwnd: None, executable: Some("notepad.exe".into()), all_hwnds: None, args: None },
+            AppInfo { name: "Settings".into(), path: "kiro-settings".into(), icon: None, is_running: false, hwnd: None, executable: None, all_hwnds: None, args: None },
+        ]
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[cfg(kiro_windows)]
@@ -2831,69 +2887,82 @@ pub async fn clear_icon_cache(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+fn decode_image_bounded(bytes: &[u8]) -> Result<image::DynamicImage, String> {
+    const MAX_RAW_BYTES: usize = 32 * 1024 * 1024;
+    if bytes.len() > MAX_RAW_BYTES {
+        return Err("Image is too large".into());
+    }
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| format!("Invalid image: {}", e))?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(12_000);
+    limits.max_image_height = Some(12_000);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    reader.limits(limits);
+    reader.decode().map_err(|e| format!("Invalid image: {}", e))
+}
+
 #[tauri::command]
 pub async fn set_custom_icon(app: AppHandle, cache_key: String, icon_data: String) -> Result<String, String> {
-    use base64::Engine;
-    use image::GenericImageView;
+    tauri::async_runtime::spawn_blocking(move || {
+        use base64::Engine;
+        use image::GenericImageView;
 
-    // Validate and decode the base64 data URI
-    let b64_str = if icon_data.starts_with("data:") {
-        icon_data.split(',').nth(1).ok_or("Invalid data URI")?
-    } else {
-        &icon_data
-    };
+        let b64_str = if icon_data.starts_with("data:") {
+            icon_data.split(',').nth(1).ok_or("Invalid data URI")?
+        } else {
+            &icon_data
+        };
+        if b64_str.len() > 44 * 1024 * 1024 {
+            return Err("Icon data is too large".into());
+        }
+        let raw_bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64_str)
+            .map_err(|e| format!("Invalid base64: {}", e))?;
+        let img = decode_image_bounded(&raw_bytes)?;
 
-    let raw_bytes = base64::engine::general_purpose::STANDARD
-        .decode(b64_str)
-        .map_err(|e| format!("Invalid base64: {}", e))?;
+        let (w, h) = img.dimensions();
+        if w < 16 || h < 16 {
+            return Err("Icon must be at least 16x16 pixels".into());
+        }
 
-    // Decode image to validate and get dimensions
-    let img = image::load_from_memory(&raw_bytes)
-        .map_err(|e| format!("Invalid image: {}", e))?;
+        let target = 256u32;
+        let final_img = if w > target || h > target {
+            let scaled = img.resize(target, target, image::imageops::FilterType::Lanczos3);
+            let (sw, sh) = scaled.dimensions();
+            let mut canvas = image::RgbaImage::new(target, target);
+            let ox = (target - sw) / 2;
+            let oy = (target - sh) / 2;
+            image::imageops::overlay(&mut canvas, &scaled, ox as i64, oy as i64);
+            image::DynamicImage::ImageRgba8(canvas)
+        } else {
+            img
+        };
 
-    let (w, h) = img.dimensions();
-    if w < 16 || h < 16 {
-        return Err("Icon must be at least 16x16 pixels".into());
-    }
+        let mut png_bytes: Vec<u8> = Vec::new();
+        final_img.write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png)
+            .map_err(|e| format!("Failed to encode PNG: {}", e))?;
 
-    // Resize to fit within 256x256 preserving aspect ratio, then center on transparent canvas
-    let target = 256u32;
-    let final_img = if w > target || h > target {
-        let scaled = img.resize(target, target, image::imageops::FilterType::Lanczos3);
-        let (sw, sh) = scaled.dimensions();
-        let mut canvas = image::RgbaImage::new(target, target);
-        let ox = (target - sw) / 2;
-        let oy = (target - sh) / 2;
-        image::imageops::overlay(&mut canvas, &scaled, ox as i64, oy as i64);
-        image::DynamicImage::ImageRgba8(canvas)
-    } else {
-        img
-    };
+        let icons_dir = get_custom_icons_dir(&app)?;
+        let filename = format!("{}.png", sanitize_filename(&cache_key));
+        let file_path = icons_dir.join(&filename);
+        std::fs::write(&file_path, &png_bytes).map_err(|e| e.to_string())?;
 
-    // Encode to PNG bytes
-    let mut png_bytes: Vec<u8> = Vec::new();
-    final_img.write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png)
-        .map_err(|e| format!("Failed to encode PNG: {}", e))?;
+        let manifest_path = icons_dir.join("custom_icons.json");
+        let mut manifest: std::collections::HashMap<String, String> = if let Ok(content) = std::fs::read_to_string(&manifest_path) {
+            serde_json::from_str(&content).unwrap_or_default()
+        } else {
+            std::collections::HashMap::new()
+        };
+        manifest.insert(sanitize_filename(&cache_key), cache_key);
+        let _ = crate::utils::write_text_atomic(&manifest_path, &serde_json::to_string(&manifest).unwrap_or_default());
 
-    // Save to custom_icons directory
-    let icons_dir = get_custom_icons_dir(&app)?;
-    let filename = format!("{}.png", sanitize_filename(&cache_key));
-    let file_path = icons_dir.join(&filename);
-    std::fs::write(&file_path, &png_bytes).map_err(|e| e.to_string())?;
-
-    // Update manifest mapping sanitized filename -> original cache key
-    let manifest_path = icons_dir.join("custom_icons.json");
-    let mut manifest: std::collections::HashMap<String, String> = if let Ok(content) = std::fs::read_to_string(&manifest_path) {
-        serde_json::from_str(&content).unwrap_or_default()
-    } else {
-        std::collections::HashMap::new()
-    };
-    manifest.insert(sanitize_filename(&cache_key), cache_key);
-    let _ = std::fs::write(&manifest_path, serde_json::to_string(&manifest).unwrap_or_default());
-
-    // Return the data URI for immediate use
-    let b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
-    Ok(format!("data:image/png;base64,{}", b64))
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
+        Ok(format!("data:image/png;base64,{}", b64))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -2968,11 +3037,14 @@ pub fn prepare_kiro_logo(icon_data: String) -> Result<String, String> {
     } else {
         &icon_data
     };
+    if b64_str.len() > 44 * 1024 * 1024 {
+        return Err("Image is too large".to_string());
+    }
     let raw_bytes = base64::engine::general_purpose::STANDARD
         .decode(b64_str)
         .map_err(|_| "Image could not be read".to_string())?;
 
-    let img = image::load_from_memory(&raw_bytes)
+    let img = decode_image_bounded(&raw_bytes)
         .map_err(|_| "Unsupported image. Use PNG, JPG or WEBP".to_string())?;
 
     let (w, h) = img.dimensions();
@@ -3011,10 +3083,13 @@ pub fn prepare_note_image(icon_data: String) -> Result<String, String> {
     } else {
         &icon_data
     };
+    if b64_str.len() > 44 * 1024 * 1024 {
+        return Err("Image is too large".to_string());
+    }
     let raw_bytes = base64::engine::general_purpose::STANDARD
         .decode(b64_str)
         .map_err(|_| "Image could not be read".to_string())?;
-    let img = image::load_from_memory(&raw_bytes)
+    let img = decode_image_bounded(&raw_bytes)
         .map_err(|_| "Unsupported image. Use PNG, JPG, WEBP or GIF".to_string())?;
 
     const MAX_EDGE: u32 = 1400;
@@ -3184,10 +3259,45 @@ pub fn notes_save(app: AppHandle, content: String) -> Result<(), String> {
     })
 }
 
-/// "Save as": writes one note to a location the user picked in the save dialog.
+/// "Save as": opens the native save dialog in Rust and writes one note.
 #[tauri::command]
-pub fn notes_export(path: String, content: String) -> Result<(), String> {
-    std::fs::write(path, content).map_err(|e| e.to_string())
+pub async fn notes_export_dialog(
+    app: AppHandle,
+    default_name: String,
+    content: String,
+) -> Result<bool, String> {
+    let safe_stem: String = default_name
+        .chars()
+        .take(80)
+        .map(|c| if matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() { '_' } else { c })
+        .collect();
+    let safe_stem = safe_stem.trim().trim_matches('.');
+    let file_name = if safe_stem.is_empty() {
+        "note.txt".to_string()
+    } else if safe_stem.to_ascii_lowercase().ends_with(".txt") || safe_stem.to_ascii_lowercase().ends_with(".md") {
+        safe_stem.to_string()
+    } else {
+        format!("{safe_stem}.txt")
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let picked = app
+            .dialog()
+            .file()
+            .set_title("Save note")
+            .set_file_name(&file_name)
+            .add_filter("Text", &["txt"])
+            .add_filter("Markdown", &["md"])
+            .blocking_save_file();
+        if let Some(path) = picked {
+            let path_buf = path.into_path().map_err(|e| e.to_string())?;
+            crate::utils::write_text_atomic(&path_buf, &content).map_err(|e| e.to_string())?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(kiro_windows)]
@@ -3633,8 +3743,15 @@ pub async fn start_pet_snip(app: AppHandle) -> Result<SnipStartPayload, String> 
         .unwrap_or(tauri::PhysicalPosition::new(100.0, 100.0));
     let cx = cursor.x.round() as i32;
     let cy = cursor.y.round() as i32;
-    let Some(win) = app.get_webview_window("pet") else {
-        return Err("Pet window unavailable".to_string());
+    let win = match app.get_webview_window("pet") {
+        Some(w) => w,
+        None => match crate::on_demand_windows::ensure_pet(&app) {
+            Some(w) => {
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                w
+            }
+            None => return Err("Pet window unavailable".to_string()),
+        },
     };
     PET_UI_MODE.store(5, std::sync::atomic::Ordering::SeqCst);
     crate::diagnostics::log(&format!("pet snip: start cursor=({cx},{cy})"));
@@ -4125,7 +4242,19 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
     use std::sync::atomic::{AtomicBool, Ordering};
     static RUNNING: AtomicBool = AtomicBool::new(false);
 
-    let Some(win) = app.get_webview_window("pet") else { return };
+    let win = match app.get_webview_window("pet") {
+        Some(w) => w,
+        None => {
+            let ah = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if crate::on_demand_windows::ensure_pet(&ah).is_some() {
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                    show_pet_follow(ah, duration_ms);
+                }
+            });
+            return;
+        }
+    };
     if RUNNING.swap(true, Ordering::SeqCst) {
         reset_pet_idle_deadline();
         return;
@@ -5014,6 +5143,11 @@ unsafe fn friendly_process_name(path: &str) -> String {
     }
     let name = friendly_process_name_uncached(path);
     if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= 256 && !guard.contains_key(path) {
+            if let Some(evict) = guard.keys().next().cloned() {
+                guard.remove(&evict);
+            }
+        }
         guard.insert(path.to_string(), name.clone());
     }
     name
@@ -5327,7 +5461,7 @@ fn keep_awake_tx() -> &'static std::sync::mpsc::Sender<bool> {
     static TX: std::sync::OnceLock<std::sync::mpsc::Sender<bool>> = std::sync::OnceLock::new();
     TX.get_or_init(|| {
         let (tx, rx) = std::sync::mpsc::channel::<bool>();
-        std::thread::Builder::new()
+        let spawned = std::thread::Builder::new()
             .name("kiro-caffeine".into())
             .spawn(move || {
                 use windows::Win32::System::Power::{
@@ -5343,8 +5477,10 @@ fn keep_awake_tx() -> &'static std::sync::mpsc::Sender<bool> {
                         let _ = SetThreadExecutionState(flags);
                     }
                 }
-            })
-            .expect("spawn kiro-caffeine thread");
+            });
+        if let Err(err) = spawned {
+            crate::diagnostics::log(&format!("failed to spawn kiro-caffeine thread: {err}"));
+        }
         tx
     })
 }
@@ -5823,37 +5959,58 @@ fn lock_settings() -> std::sync::MutexGuard<'static, ()> {
 /// write. Writing a sibling temp file and renaming it over the target makes the
 /// swap atomic on NTFS.
 fn write_settings_atomic(path: &std::path::Path, content: &str) -> std::io::Result<()> {
-    let temp = path.with_extension("json.tmp");
-    std::fs::write(&temp, content)?;
-    match std::fs::rename(&temp, path) {
-        Ok(()) => Ok(()),
-        Err(error) => {
-            let _ = std::fs::remove_file(&temp);
-            Err(error)
-        }
-    }
+    crate::utils::write_text_atomic(path, content)
 }
 
 pub fn save_setting_sync(app: AppHandle, key: String, value: serde_json::Value) -> Result<(), String> {
     let path = app.path().app_config_dir().map_err(|e| e.to_string())?.join("settings.json");
     if let Some(parent) = path.parent() { let _ = std::fs::create_dir_all(parent); }
+
+    let mut stored_in_keyring = false;
+    if crate::utils::is_ai_key_setting(&key) {
+        let key_str = value.as_str().unwrap_or("");
+        stored_in_keyring = crate::utils::save_ai_key_to_keyring(&key, key_str);
+    }
+
     // Hold the lock for the whole read-modify-write so concurrent saves queue up
     // instead of clobbering each other.
     let settings = {
         let _guard = lock_settings();
-        let mut settings = HashMap::new();
-        // Settings may have been hand-edited with a UTF-8 BOM; the helper strips
-        // it before parsing so a save does not reset every other key.
-        if let Some(existing) = crate::utils::read_settings_map(&path) { settings = existing; }
-        settings.insert(key.clone(), value);
-        let content = serde_json::to_string(&settings).map_err(|e| e.to_string())?;
+        let mut disk_settings = HashMap::new();
+        if let Some(existing) = crate::utils::read_settings_map(&path) {
+            disk_settings = existing;
+        }
+        if stored_in_keyring {
+            disk_settings.remove(&key);
+        } else {
+            disk_settings.insert(key.clone(), value.clone());
+        }
+        let content = serde_json::to_string(&disk_settings).map_err(|e| e.to_string())?;
         write_settings_atomic(&path, &content).map_err(|e| e.to_string())?;
-        settings
+
+        // Merge in-memory keyring-backed AI keys so callers read them seamlessly.
+        let mut mem_settings = disk_settings;
+        if let Some(cache) = crate::state::SETTINGS_CACHE.get() {
+            if let Ok(guard) = cache.lock() {
+                for (k, v) in guard.iter() {
+                    if crate::utils::is_ai_key_setting(k) && k != &key {
+                        mem_settings.entry(k.clone()).or_insert_with(|| v.clone());
+                    }
+                }
+            }
+        }
+        if !value.is_null() && !(crate::utils::is_ai_key_setting(&key) && value.as_str().is_some_and(|s| s.trim().is_empty())) {
+            mem_settings.insert(key.clone(), value.clone());
+        } else if crate::utils::is_ai_key_setting(&key) {
+            mem_settings.remove(&key);
+        }
+        mem_settings
     };
 
     crate::utils::replace_settings_cache(settings.clone());
 
-    let _ = app.emit("settings-changed", serde_json::json!({ "key": &key, "value": &settings[&key] }));
+    let emitted_value = settings.get(&key).cloned().unwrap_or(serde_json::Value::String(String::new()));
+    let _ = app.emit("settings-changed", serde_json::json!({ "key": &key, "value": emitted_value }));
 
     if key == "kiro-scale" {
         re_register_appbars(&app, &settings);
@@ -6259,43 +6416,62 @@ fn run_powercfg(args: &[&str]) -> bool {
 }
 
 #[cfg(kiro_windows)]
-/// Power mode overlay currently selected for AC power. Windows stores it in the
-/// registry and there is no documented getter, so read the value directly.
+/// Power mode overlay currently selected for AC power, read directly via
+/// RegGetValueW instead of spawning reg.exe.
 fn active_overlay_guid() -> Option<String> {
-    use std::os::windows::process::CommandExt;
-    let out = std::process::Command::new("reg")
-        .args([
-            "query",
-            r"HKLM\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes",
-            "/v",
-            "ActiveOverlayAcPowerScheme",
-        ])
-        .creation_flags(0x0800_0000)
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    text.split_whitespace()
-        .find(|t| t.len() == 36 && t.matches('-').count() == 4)
-        .map(|s| s.to_string())
+    use windows::Win32::System::Registry::{
+        RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
+    };
+    let subkey: Vec<u16> = r"SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let value: Vec<u16> = "ActiveOverlayAcPowerScheme"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut buf = [0u16; 128];
+    let mut size = (buf.len() * std::mem::size_of::<u16>()) as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            windows::core::PCWSTR(subkey.as_ptr()),
+            windows::core::PCWSTR(value.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr() as *mut core::ffi::c_void),
+            Some(&mut size),
+        )
+    };
+    if status.is_err() {
+        return None;
+    }
+    let len = (size as usize / std::mem::size_of::<u16>()).min(buf.len());
+    let text = String::from_utf16_lossy(&buf[..len]);
+    let trimmed = text.trim_end_matches('\0').trim();
+    if trimmed.len() == 36 && trimmed.matches('-').count() == 4 {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
 }
 
 #[cfg(kiro_windows)]
 #[tauri::command]
 pub async fn get_battery_saver_state() -> Result<bool, String> {
-    // The button state must match what Windows is actually doing: the power
-    // efficiency overlay is used while charging, energy saver while on battery.
-    if active_overlay_guid().as_deref() == Some(OVERLAY_BEST_EFFICIENCY) {
-        return Ok(true);
-    }
-    // Uses Windows Runtime PowerManager - no PowerShell required.
     tauri::async_runtime::spawn_blocking(|| {
+        if active_overlay_guid().as_deref() == Some(OVERLAY_BEST_EFFICIENCY) {
+            return Ok(true);
+        }
         let _com = unsafe { ComGuard::init_mta() };
         use windows::System::Power::{EnergySaverStatus, PowerManager};
         match PowerManager::EnergySaverStatus() {
             Ok(status) => Ok(status == EnergySaverStatus::On),
-            Err(_) => Ok(false), // No battery / not supported on this device
+            Err(_) => Ok(false),
         }
-    }).await.map_err(|e| e.to_string())?
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(kiro_windows)]
@@ -6358,12 +6534,15 @@ pub async fn has_battery() -> Result<bool, String> {
         let mut power = SYSTEM_POWER_STATUS::default();
         let power_ok = unsafe { GetSystemPowerStatus(&mut power) }.is_ok();
         let manager = PowerManager::BatteryStatus();
-        crate::diagnostics::log(&format!(
-            "battery: power_ok={power_ok} flag={} percent={} manager={:?}",
-            power.BatteryFlag,
-            power.BatteryLifePercent,
-            manager.as_ref().map(|s| s.0)
-        ));
+        static LOGGED_BATTERY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !LOGGED_BATTERY.swap(true, Ordering::Relaxed) {
+            crate::diagnostics::log(&format!(
+                "battery: power_ok={power_ok} flag={} percent={} manager={:?}",
+                power.BatteryFlag,
+                power.BatteryLifePercent,
+                manager.as_ref().map(|s| s.0)
+            ));
+        }
         if power_ok && (power.BatteryFlag == 128 || (power.BatteryFlag == 255 && power.BatteryLifePercent == 255)) {
             return Ok(false);
         }
@@ -7106,13 +7285,12 @@ pub fn get_system_accent_color() -> Result<String, String> {
 pub fn export_settings(app: AppHandle) -> Result<String, String> {
     let path = app.path().app_config_dir().map_err(|e| e.to_string())?.join("settings.json");
     if let Ok(raw) = std::fs::read_to_string(&path) {
-        // Export a clean document even if the stored file has a BOM: the BOM
-        // made `from_str` fail, so a hand-edited file could not be exported.
-        let content = raw.strip_prefix('\u{feff}').unwrap_or(&raw).to_string();
-        // Validate it's valid JSON before returning
-        let _settings: HashMap<String, serde_json::Value> =
-            serde_json::from_str(&content).map_err(|e| format!("Invalid settings file: {}", e))?;
-        Ok(content)
+        let content = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+        let mut settings: HashMap<String, serde_json::Value> =
+            serde_json::from_str(content).map_err(|e| format!("Invalid settings file: {}", e))?;
+        // Never export secrets, API keys, CalDAV credentials/URLs, or security toggles.
+        settings.retain(|k, _| !crate::diagnostics::is_export_blocked_key(k));
+        serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())
     } else {
         Err("No settings file found".into())
     }
@@ -7121,75 +7299,104 @@ pub fn export_settings(app: AppHandle) -> Result<String, String> {
 /// Opens native save dialog in Rust and exports settings directly to the chosen path
 #[tauri::command]
 pub async fn export_settings_dialog(app: AppHandle) -> Result<bool, String> {
-    let settings_json = export_settings(app.clone())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let settings_json = export_settings(app.clone())?;
+        let file_path = app
+            .dialog()
+            .file()
+            .set_title("Export Kiro Settings")
+            .set_file_name("kiro-settings.json")
+            .add_filter("JSON", &["json"])
+            .blocking_save_file();
 
-    let file_path = app
-        .dialog()
-        .file()
-        .set_title("Export Kiro Settings")
-        .set_file_name("kiro-settings.json")
-        .add_filter("JSON", &["json"])
-        .blocking_save_file();
-
-    if let Some(path) = file_path {
-        let path_buf = path.into_path().map_err(|e| e.to_string())?;
-        std::fs::write(&path_buf, settings_json).map_err(|e| format!("Failed to write settings: {}", e))?;
-        Ok(true)
-    } else {
-        Ok(false) // User cancelled dialog
-    }
+        if let Some(path) = file_path {
+            let path_buf = path.into_path().map_err(|e| e.to_string())?;
+            crate::utils::write_text_atomic(&path_buf, &settings_json)
+                .map_err(|e| format!("Failed to write settings: {}", e))?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Opens native file picker in Rust, validates content, and imports settings
 #[tauri::command]
 pub async fn import_settings_dialog(app: AppHandle) -> Result<bool, String> {
-    const MAX_SETTINGS_SIZE_BYTES: u64 = 2 * 1024 * 1024; // 2 MB limit
+    tauri::async_runtime::spawn_blocking(move || {
+        const MAX_SETTINGS_SIZE_BYTES: u64 = 2 * 1024 * 1024; // 2 MB limit
+        let file_path = app
+            .dialog()
+            .file()
+            .set_title("Import Kiro Settings")
+            .add_filter("JSON", &["json"])
+            .blocking_pick_file();
 
-    let file_path = app
-        .dialog()
-        .file()
-        .set_title("Import Kiro Settings")
-        .add_filter("JSON", &["json"])
-        .blocking_pick_file();
-
-    if let Some(path) = file_path {
-        let path_buf = path.into_path().map_err(|e| e.to_string())?;
-
-        let metadata = std::fs::metadata(&path_buf).map_err(|e| e.to_string())?;
-        if metadata.len() > MAX_SETTINGS_SIZE_BYTES {
-            return Err("Settings file is too large (maximum 2MB allowed)".into());
+        if let Some(path) = file_path {
+            let path_buf = path.into_path().map_err(|e| e.to_string())?;
+            let metadata = std::fs::metadata(&path_buf).map_err(|e| e.to_string())?;
+            if metadata.len() > MAX_SETTINGS_SIZE_BYTES {
+                return Err("Settings file is too large (maximum 2MB allowed)".into());
+            }
+            let content = std::fs::read_to_string(&path_buf).map_err(|e| format!("Failed to read file: {}", e))?;
+            import_settings(app, content)?;
+            Ok(true)
+        } else {
+            Ok(false)
         }
-
-        let content = std::fs::read_to_string(&path_buf).map_err(|e| format!("Failed to read file: {}", e))?;
-        import_settings(app, content)?;
-        Ok(true)
-    } else {
-        Ok(false) // User cancelled dialog
-    }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub fn import_settings(app: AppHandle, settings: String) -> Result<(), String> {
-    // A profile saved by Notepad / an editor with a BOM would otherwise be
-    // rejected as invalid JSON.
     let settings = settings.strip_prefix('\u{feff}').unwrap_or(&settings);
-    let imported: HashMap<String, serde_json::Value> =
+    let mut imported: HashMap<String, serde_json::Value> =
         serde_json::from_str(settings).map_err(|e| format!("Invalid JSON: {}", e))?;
+    // Refuse to let an imported settings profile inject/overwrite security-sensitive keys.
+    imported.retain(|k, _| !crate::diagnostics::is_export_blocked_key(k));
 
     let path = app.path().app_config_dir().map_err(|e| e.to_string())?.join("settings.json");
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
 
-    let content = serde_json::to_string_pretty(&imported).map_err(|e| e.to_string())?;
-    {
+    let (disk_merged, mem_merged) = {
         let _guard = lock_settings();
+        let mut disk_merged = HashMap::new();
+        // Preserve existing sensitive keys on disk (CalDAV, agent API, update channel, etc.).
+        if let Some(existing) = crate::utils::read_settings_map(&path) {
+            for (k, v) in existing {
+                if crate::diagnostics::is_export_blocked_key(&k) && !crate::utils::is_ai_key_setting(&k) {
+                    disk_merged.insert(k, v);
+                }
+            }
+        }
+        for (k, v) in &imported {
+            disk_merged.insert(k.clone(), v.clone());
+        }
+        let content = serde_json::to_string_pretty(&disk_merged).map_err(|e| e.to_string())?;
         write_settings_atomic(&path, &content).map_err(|e| e.to_string())?;
-    }
 
-    crate::utils::replace_settings_cache(imported.clone());
+        let mut mem_merged = disk_merged.clone();
+        if let Some(cache) = crate::state::SETTINGS_CACHE.get() {
+            if let Ok(guard) = cache.lock() {
+                for (k, v) in guard.iter() {
+                    if crate::utils::is_ai_key_setting(k) {
+                        mem_merged.entry(k.clone()).or_insert_with(|| v.clone());
+                    }
+                }
+            }
+        }
+        (disk_merged, mem_merged)
+    };
 
-    // Broadcast changes for every imported key so all windows re-sync
+    let _ = disk_merged;
+    crate::utils::replace_settings_cache(mem_merged);
+
     for (key, value) in &imported {
         let _ = app.emit("settings-changed", serde_json::json!({ "key": key, "value": value }));
     }
@@ -7278,19 +7485,26 @@ pub fn setup_settings_watcher(app: AppHandle) {
                             .lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner());
 
+                        let mut merged = new_settings;
+                        for (k, v) in cache.iter() {
+                            if crate::utils::is_ai_key_setting(k) && !merged.contains_key(k) {
+                                merged.insert(k.clone(), v.clone());
+                            }
+                        }
+
                         let mut changed = Vec::new();
-                        for (key, value) in &new_settings {
+                        for (key, value) in &merged {
                             if cache.get(key) != Some(value) {
                                 changed.push((key.clone(), value.clone()));
                             }
                         }
 
                         let removed: Vec<String> = cache.keys()
-                            .filter(|k| !new_settings.contains_key(*k))
+                            .filter(|k| !merged.contains_key(*k))
                             .cloned()
                             .collect();
 
-                        *cache = new_settings.clone();
+                        *cache = merged;
                         (changed, removed)
                     };
                     // Lock dropped - safe to emit without blocking save_setting
@@ -7522,10 +7736,21 @@ pub fn get_media_info() -> Option<MediaInfo> {
 }
 
 #[tauri::command]
-pub async fn shelf_text_preview(path: String) -> Option<String> {
+pub async fn shelf_text_preview(app: AppHandle, path: String) -> Option<String> {
+    if !is_safe_shelf_open_path(&path) {
+        return None;
+    }
+    let config_dir = app.path().app_config_dir().ok().and_then(|p| p.canonicalize().ok());
+    let data_dir = app.path().app_data_dir().ok().and_then(|p| p.canonicalize().ok());
     tauri::async_runtime::spawn_blocking(move || {
         use std::io::Read;
         let p = std::path::Path::new(&path);
+        let canon = p.canonicalize().ok()?;
+        if config_dir.as_ref().is_some_and(|d| canon.starts_with(d))
+            || data_dir.as_ref().is_some_and(|d| canon.starts_with(d))
+        {
+            return None;
+        }
         let ext = p.extension()?.to_str()?.to_ascii_lowercase();
         if !matches!(
             ext.as_str(),
@@ -7555,6 +7780,10 @@ fn is_safe_shelf_open_path(raw: &str) -> bool {
     if trimmed.is_empty() || trimmed.starts_with("\\\\") || trimmed.starts_with("//") {
         return false;
     }
+    // Block NTFS Alternate Data Streams (`C:\file.txt:stream`).
+    if trimmed.get(2..).is_some_and(|r| r.contains(':')) {
+        return false;
+    }
     // Block URI schemes (e.g. ms-settings:, http:, file:) while allowing Windows drive letters like C:\
     if let Some(colon_pos) = trimmed.find(':') {
         let is_drive = colon_pos == 1 && trimmed.as_bytes()[0].is_ascii_alphabetic();
@@ -7575,7 +7804,11 @@ pub async fn shelf_open(path: String) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn shelf_prune(paths: Vec<String>) -> Vec<String> {
-    paths.into_iter().filter(|p| std::path::Path::new(p).exists()).collect()
+    tauri::async_runtime::spawn_blocking(move || {
+        paths.into_iter().filter(|p| std::path::Path::new(p).exists()).collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -7612,10 +7845,19 @@ pub fn shelf_text_file(text: String) -> Option<String> {
         .map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' { c } else { '_' })
         .collect();
     let name = if name.trim().is_empty() { "note".to_string() } else { name.trim().to_string() };
+    #[cfg(unix)]
+    let dir = std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".cache").join("kiro")))
+        .unwrap_or_else(std::env::temp_dir)
+        .join("kiro-shelf");
+    #[cfg(not(unix))]
     let dir = std::env::temp_dir().join("kiro-shelf");
     std::fs::create_dir_all(&dir).ok()?;
+    crate::utils::set_private_dir_permissions(&dir);
     let path = dir.join(format!("{name}.txt"));
-    std::fs::write(&path, text).ok()?;
+    crate::utils::write_text_atomic(&path, &text).ok()?;
     Some(path.to_string_lossy().into_owned())
 }
 
@@ -7723,35 +7965,39 @@ fn agent_sound_files(state: &str) -> Vec<std::path::PathBuf> {
 
 #[tauri::command]
 pub async fn pick_agent_sound(app: AppHandle, state: String) -> Result<bool, String> {
-    const MAX_SOUND_BYTES: u64 = 3 * 1024 * 1024;
-    if !AGENT_SOUND_STATES.contains(&state.as_str()) {
-        return Err("Unknown state".into());
-    }
-    let Some(path) = app
-        .dialog()
-        .file()
-        .set_title("Choose a sound")
-        .add_filter("Audio", &["mp3", "wav", "ogg", "m4a"])
-        .blocking_pick_file()
-    else {
-        return Ok(false);
-    };
-    let path = path.into_path().map_err(|e| e.to_string())?;
-    if std::fs::metadata(&path).map_err(|e| e.to_string())?.len() > MAX_SOUND_BYTES {
-        return Err("Sound is too large (maximum 3MB)".into());
-    }
-    let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
-    if !["mp3", "wav", "ogg", "m4a"].contains(&ext.as_str()) {
-        return Err("Unsupported file type".into());
-    }
-    let dir = crate::agent_api::data_dir().ok_or("No data folder")?.join("sounds");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    for old in agent_sound_files(&state) {
-        let _ = std::fs::remove_file(old);
-    }
-    std::fs::copy(&path, dir.join(format!("{state}.{ext}"))).map_err(|e| e.to_string())?;
-    let _ = app.emit("agent-sound-changed", ());
-    Ok(true)
+    tauri::async_runtime::spawn_blocking(move || {
+        const MAX_SOUND_BYTES: u64 = 3 * 1024 * 1024;
+        if !AGENT_SOUND_STATES.contains(&state.as_str()) {
+            return Err("Unknown state".into());
+        }
+        let Some(path) = app
+            .dialog()
+            .file()
+            .set_title("Choose a sound")
+            .add_filter("Audio", &["mp3", "wav", "ogg", "m4a"])
+            .blocking_pick_file()
+        else {
+            return Ok(false);
+        };
+        let path = path.into_path().map_err(|e| e.to_string())?;
+        if std::fs::metadata(&path).map_err(|e| e.to_string())?.len() > MAX_SOUND_BYTES {
+            return Err("Sound is too large (maximum 3MB)".into());
+        }
+        let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
+        if !["mp3", "wav", "ogg", "m4a"].contains(&ext.as_str()) {
+            return Err("Unsupported file type".into());
+        }
+        let dir = crate::agent_api::data_dir().ok_or("No data folder")?.join("sounds");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        for old in agent_sound_files(&state) {
+            let _ = std::fs::remove_file(old);
+        }
+        std::fs::copy(&path, dir.join(format!("{state}.{ext}"))).map_err(|e| e.to_string())?;
+        let _ = app.emit("agent-sound-changed", ());
+        Ok(true)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -7764,17 +8010,22 @@ pub async fn reset_agent_sound(app: AppHandle, state: String) {
 
 #[tauri::command]
 pub async fn agent_sound_data(state: String) -> Option<String> {
-    use base64::Engine;
-    let path = agent_sound_files(&state).into_iter().next()?;
-    let mime = match path.extension()?.to_str()? {
-        "mp3" => "audio/mpeg",
-        "wav" => "audio/wav",
-        "ogg" => "audio/ogg",
-        "m4a" => "audio/mp4",
-        _ => return None,
-    };
-    let bytes = std::fs::read(path).ok()?;
-    Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+    tauri::async_runtime::spawn_blocking(move || {
+        use base64::Engine;
+        let path = agent_sound_files(&state).into_iter().next()?;
+        let mime = match path.extension()?.to_str()? {
+            "mp3" => "audio/mpeg",
+            "wav" => "audio/wav",
+            "ogg" => "audio/ogg",
+            "m4a" => "audio/mp4",
+            _ => return None,
+        };
+        let bytes = std::fs::read(path).ok()?;
+        Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[tauri::command]
@@ -7977,14 +8228,27 @@ pub fn licenses_load(app: AppHandle) -> Option<String> {
         .ok()
         .and_then(|entry| entry.get_password().ok())
         .filter(|value| !value.is_empty());
-    let from_file = license_fallback_path(&app)
-        .and_then(|path| std::fs::read_to_string(path).ok())
+    let from_file_raw = license_fallback_path(&app)
+        .and_then(|path| std::fs::read_to_string(path).ok());
+    let file_is_encrypted = from_file_raw
+        .as_deref()
+        .is_some_and(|raw| {
+            #[cfg(kiro_windows)]
+            { raw.starts_with(DPAPI_PREFIX) }
+            #[cfg(not(kiro_windows))]
+            { let _ = raw; true }
+        });
+    let from_file = from_file_raw
         .map(|raw| read_license_blob_text(&raw))
         .filter(|value| !value.is_empty());
 
     let result = match (&from_keychain, &from_file) {
         (Some(keychain), Some(file)) => {
-            if license_stamp(file) > license_stamp(keychain) { Some(file) } else { Some(keychain) }
+            if file_is_encrypted && license_stamp(file) > license_stamp(keychain) {
+                Some(file)
+            } else {
+                Some(keychain)
+            }
         }
         (Some(keychain), None) => Some(keychain),
         (None, Some(file)) => Some(file),
@@ -8051,7 +8315,8 @@ pub fn licenses_save(app: AppHandle, data: String) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    std::fs::write(&path, encode_license_fallback_blob(&blob)).map_err(|error| error.to_string())?;
+    crate::utils::write_text_atomic(&path, &encode_license_fallback_blob(&blob))
+        .map_err(|error| error.to_string())?;
     if let Ok(mut guard) = licenses_mem_cache().lock() {
         *guard = Some(Some(data));
     }

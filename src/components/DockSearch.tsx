@@ -426,11 +426,14 @@ export function DockSearch({ scale, bottom, pinned, running, onClose, onLaunch, 
 
   // Icons only for the rows on screen.
   const attemptedIconsRef = useRef<Set<string>>(new Set());
+  const iconsRef = useRef<Record<string, string>>(icons);
+  iconsRef.current = icons;
   useEffect(() => {
     let alive = true;
-    const wanted = results.filter((app) => !icons[app.path] && !attemptedIconsRef.current.has(app.path));
+    const wanted = results.filter((app) => !iconsRef.current[app.path] && !attemptedIconsRef.current.has(app.path));
     if (wanted.length === 0) return;
     for (const app of wanted) attemptedIconsRef.current.add(app.path);
+    const pendingPaths = wanted.map((w) => w.path);
     Promise.all(
       wanted.map(async (app) => {
         try {
@@ -441,7 +444,10 @@ export function DockSearch({ scale, bottom, pinned, running, onClose, onLaunch, 
         }
       })
     ).then((pairs) => {
-      if (!alive) return;
+      if (!alive) {
+        for (const p of pendingPaths) attemptedIconsRef.current.delete(p);
+        return;
+      }
       const batch: Record<string, string> = {};
       for (const [path, icon] of pairs) if (icon) batch[path] = icon;
       if (Object.keys(batch).length > 0) setIcons((prev) => ({ ...prev, ...batch }));
@@ -449,7 +455,7 @@ export function DockSearch({ scale, bottom, pinned, running, onClose, onLaunch, 
     return () => {
       alive = false;
     };
-  }, [results, icons]);
+  }, [results]);
 
   const copyMath = () => {
     if (!math) return;
@@ -480,7 +486,7 @@ export function DockSearch({ scale, bottom, pinned, running, onClose, onLaunch, 
   const runQuickCommand = () => {
     if (!quickCommand) return;
     launchingRef.current = true;
-    void executeLocalCommand(quickCommand);
+    executeLocalCommand(quickCommand).catch(() => {});
     onClose();
   };
 

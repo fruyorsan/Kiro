@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { setVisibleInterval } from "./hooks/visibleInterval";
 import {
   ArrowDown,
   ArrowUp,
@@ -129,8 +130,8 @@ function ClockWidget() {
   }, []);
 
   useEffect(() => {
-    const id = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(id);
+    const id = setVisibleInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(id);
   }, []);
 
   const hours24 = now.getHours();
@@ -306,14 +307,19 @@ function MediaWidget() {
     };
   }, []);
 
-  const art = info.artwork?.[0];
+  const artRaw = info.artwork?.[0];
+  const art =
+    typeof artRaw === "string" &&
+    /^(?:data:image\/(?:png|jpeg|jpg|webp|gif|avif|bmp);base64,|blob:)/i.test(artRaw)
+      ? artRaw
+      : undefined;
 
   return (
     <>
       {art && (
         <div
           className="dw-media-ambient"
-          style={{ backgroundImage: `url(${art})` }}
+          style={{ backgroundImage: `url("${art.replace(/["\\\r\n]/g, "")}")` }}
           aria-hidden="true"
         />
       )}
@@ -481,13 +487,23 @@ function WaterWidget() {
       const parsed = (typeof raw === "string" ? JSON.parse(raw) : raw) as Partial<WaterSyncPayload>;
       const day = todayWaterKey();
       if (parsed.day !== day) return;
-      setState((prev) => ({
-        day,
-        ml: typeof parsed.ml === "number" ? parsed.ml : prev.ml,
-        goal: typeof parsed.goal === "number" && parsed.goal > 0 ? parsed.goal : prev.goal,
-        cupMl: typeof parsed.cupMl === "number" && parsed.cupMl >= 100 ? parsed.cupMl : prev.cupMl,
-        streak: typeof parsed.streak === "number" ? parsed.streak : prev.streak,
-      }));
+      setState((prev) => {
+        const nextGoal = typeof parsed.goal === "number" && parsed.goal > 0 ? parsed.goal : prev.goal;
+        const nextCupMl = typeof parsed.cupMl === "number" && parsed.cupMl >= 100 ? parsed.cupMl : prev.cupMl;
+        const nextMl = typeof parsed.ml === "number" ? parsed.ml : prev.ml;
+        if (nextMl >= nextGoal * nextCupMl) {
+          try {
+            localStorage.setItem(WATER_STREAK_DAY_KEY, day);
+          } catch {}
+        }
+        return {
+          day,
+          ml: nextMl,
+          goal: nextGoal,
+          cupMl: nextCupMl,
+          streak: typeof parsed.streak === "number" ? parsed.streak : prev.streak,
+        };
+      });
     } catch {}
   }, []);
 

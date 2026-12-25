@@ -238,8 +238,15 @@ pub fn get_drives() -> Vec<DockDrive> {
     drives
 }
 
+fn is_launcher_window(label: &str) -> bool {
+    label == "main" || label.starts_with("main-") || label == "dock" || label.starts_with("dock-") || label == "settings" || label == "pet"
+}
+
 #[tauri::command]
-pub async fn open_app(_app: AppHandle, _window: Window, app_name: String, args: Option<String>) {
+pub async fn open_app(_app: AppHandle, window: Window, app_name: String, args: Option<String>) {
+    if !is_launcher_window(window.label()) {
+        return;
+    }
     let mut argv: Vec<String> = Vec::new();
     if let Some(extra) = args.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
         // Split on whitespace; Kiro only ever hands over simple launch arguments.
@@ -258,7 +265,10 @@ pub async fn open_app(_app: AppHandle, _window: Window, app_name: String, args: 
 }
 
 #[tauri::command]
-pub async fn activate_app(app: AppInfo) -> Result<(), String> {
+pub async fn activate_app(window: Window, app: AppInfo) -> Result<(), String> {
+    if !is_launcher_window(window.label()) {
+        return Err("unauthorized_window".into());
+    }
     let path = app.path.trim();
     if path.is_empty() {
         return Err("App has no launch path".into());
@@ -643,6 +653,11 @@ fn icon_dirs(name: &str) -> Vec<std::path::PathBuf> {
 }
 
 fn png_data_url(path: &std::path::Path) -> Option<String> {
+    const MAX_ICON_BYTES: u64 = 4 * 1024 * 1024;
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_ICON_BYTES {
+        return None;
+    }
     let bytes = std::fs::read(path).ok()?;
     let mime = if path.extension().map(|e| e.eq_ignore_ascii_case("svg")).unwrap_or(false) {
         "image/svg+xml"
@@ -1222,17 +1237,24 @@ pub fn setup_settings_watcher(app: AppHandle) {
                     .get_or_init(|| Mutex::new(std::collections::HashMap::new()))
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                let changed: Vec<(String, serde_json::Value)> = new_settings
+                let mut merged = new_settings;
+                // Preserve keyring-backed AI API keys that intentionally stay off disk.
+                for (k, v) in cache.iter() {
+                    if crate::utils::is_ai_key_setting(k) && !merged.contains_key(k) {
+                        merged.insert(k.clone(), v.clone());
+                    }
+                }
+                let changed: Vec<(String, serde_json::Value)> = merged
                     .iter()
                     .filter(|(key, value)| cache.get(*key) != Some(*value))
                     .map(|(key, value)| (key.clone(), value.clone()))
                     .collect();
                 let removed: Vec<String> = cache
                     .keys()
-                    .filter(|key| !new_settings.contains_key(*key))
+                    .filter(|key| !merged.contains_key(*key))
                     .cloned()
                     .collect();
-                *cache = new_settings;
+                *cache = merged;
                 (changed, removed)
             };
             for (key, value) in &changed {
@@ -1325,7 +1347,10 @@ pub fn open_dock_extra(target: String) -> Result<(), String> {
 
 /// Opens a document with a specific application (`Exec=... %f`).
 #[tauri::command]
-pub fn open_file_with(app_path: String, file_path: String) -> Result<(), String> {
+pub fn open_file_with(window: Window, app_path: String, file_path: String) -> Result<(), String> {
+    if !is_launcher_window(window.label()) {
+        return Err("unauthorized_window".into());
+    }
     if !std::path::Path::new(&file_path).exists() {
         return Err(format!("File not found: {file_path}"));
     }
@@ -1346,7 +1371,10 @@ pub fn open_file_with(app_path: String, file_path: String) -> Result<(), String>
 
 /// Starts another copy of an app without stealing focus from the dock.
 #[tauri::command]
-pub async fn launch_new_instance(app_path: String, _app_name: Option<String>, args: Option<String>) {
+pub async fn launch_new_instance(window: Window, app_path: String, _app_name: Option<String>, args: Option<String>) {
+    if !is_launcher_window(window.label()) {
+        return;
+    }
     tauri::async_runtime::spawn_blocking(move || {
         if app_path == "start" || app_path.trim().is_empty() {
             return;
