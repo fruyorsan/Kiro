@@ -74,6 +74,7 @@ Each one happens only because of a feature you turned on or an action you took.
 | You add a calendar | The ICS or CalDAV address **you** supplied (Google, iCloud, Outlook, Proton, Nextcloud, your own server) | A standard calendar request, with your credentials if you set an account |
 | You activate, refresh or deactivate a licence key | `api.polar.sh` | The licence key you typed, Polar's public organisation id, a hashed device label (`Desktop-<hash> · <os>`) and a non-reversible hashed device identifier |
 | You download entitled `.kiropack` theme/pet packs | `kiro-packs-worker.furknn-jpg.workers.dev` (Cloudflare Workers) | Your licence key and Polar activation id (forwarded to Polar for validation only) |
+| You open Kiro Drop in Anywhere (Lifetime) mode | `kiro-packs-worker.furknn-jpg.workers.dev` (Cloudflare Workers) | Your licence key (validated against Polar) and the **AES-256 end-to-end encrypted** files, text and clipboard items you send; the server never sees plaintext. Rooms auto-delete after about 30 minutes. Kiro Drop's free Wi-Fi mode talks only to your phone on your local network |
 | You open Settings › Store | `fruyorsan.github.io` | A request for the public price list (`prices.json`). No identifier is attached, and the answer is cached for a day |
 | Kiro checks for or downloads updates | `api.github.com`, `github.com` | A request for the public release list or release asset. No identifier is attached |
 

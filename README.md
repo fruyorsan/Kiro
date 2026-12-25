@@ -10,9 +10,10 @@ https://github.com/user-attachments/assets/4fc69b7d-97bb-4793-8c7a-79b0597e1aa0
 
 A spring-animated **dynamic-island notch** and a dock replace the Windows 10 and
 Windows 11 taskbar: solid, frosted or liquid glass, or a Material You palette;
-snow, ivy, autumn leaves or blossom on every edge; seven AI providers
-inside the notch. When a game goes fullscreen, all of it steps aside at the OS
-level and boosts the game instead of competing with it.
+snow, ivy, autumn leaves or blossom on every edge; seven AI providers inside the
+notch, and a QR code that hands files and clipboard text to your phone. When a
+game goes fullscreen, all of it steps aside at the OS level and boosts the game
+instead of competing with it.
 
 <br />
 
@@ -33,7 +34,7 @@ level and boosts the game instead of competing with it.
 [![TikTok](https://img.shields.io/badge/TikTok-@kirotaskbar-000000?style=for-the-badge&logo=tiktok&logoColor=white)](https://www.tiktok.com/@kirotaskbar)
 [![YouTube](https://img.shields.io/badge/YouTube-@Fruyorsans-FF0000?style=for-the-badge&logo=youtube&logoColor=white)](https://www.youtube.com/@Fruyorsans)
 
-<a href="https://fruyorsan.github.io/Kiro/" target="_blank" rel="noopener"><strong>Download</strong></a> &nbsp;·&nbsp; [Features](#features) &nbsp;·&nbsp; [Themes](#themes-and-seasons) &nbsp;·&nbsp; [AI](#ai-in-the-notch) &nbsp;·&nbsp; [FPS Boost](#fps-boost) &nbsp;·&nbsp; [Screenshots](#screenshots) &nbsp;·&nbsp; [Install](#install) &nbsp;·&nbsp; [Settings](SETTINGS.md) &nbsp;·&nbsp; [Press](PRESS.md) &nbsp;·&nbsp; [Support](#support) &nbsp;·&nbsp; [Report a bug](https://github.com/fruyorsan/Kiro/issues/new/choose)
+<a href="https://fruyorsan.github.io/Kiro/" target="_blank" rel="noopener"><strong>Download</strong></a> &nbsp;·&nbsp; [Features](#features) &nbsp;·&nbsp; [Themes](#themes-and-seasons) &nbsp;·&nbsp; [AI](#ai-in-the-notch) &nbsp;·&nbsp; [Send to Phone](#send-to-phone-qr) &nbsp;·&nbsp; [FPS Boost](#fps-boost) &nbsp;·&nbsp; [Screenshots](#screenshots) &nbsp;·&nbsp; [Install](#install) &nbsp;·&nbsp; [Settings](SETTINGS.md) &nbsp;·&nbsp; [Press](PRESS.md) &nbsp;·&nbsp; [Support](#support) &nbsp;·&nbsp; [Report a bug](https://github.com/fruyorsan/Kiro/issues/new/choose)
 
 <br />
 
@@ -55,6 +56,10 @@ out of the way the moment a game goes fullscreen.
 
 - **One place for the small stuff.** Music, Wi-Fi, Bluetooth, volume, brightness,
   battery, weather, calendar and timers live in the notch.
+- **Your phone, one scan away.** Kiro Drop shows a QR code in the notch: scan it
+  with your phone camera to send and receive files and text over your local
+  Wi-Fi, free and without a cloud — or switch to encrypted Lifetime Cloud rooms
+  with Live Universal Clipboard from any network.
 - **A dock that behaves like a dock.** Real icons, real window previews, pinned
   apps, running apps and notification dots, without the taskbar.
 - **Dressed for the season.** Twenty-three seasonal themes curl around the notch and dock
@@ -81,6 +86,7 @@ out of the way the moment a game goes fullscreen.
 | **Themes and seasons** | Solid, Frosted Glass, Liquid Glass or Material You; Snow &amp; Ice, Rain Ivy, Autumn or Blossom on every edge; nine colour presets, your own accent and your own mascot picture. |
 | **Ask AI from the notch &amp; pet** | Seven providers — Claude, ChatGPT, Gemini, OpenRouter, Groq, DeepSeek, Mistral — from the notch or the cursor-following pet (with screen region snip and up to four screenshots attached). The panel shows elapsed time and can be stopped at any moment. |
 | **A calendar that knows your day** | Day, week, month and agenda views, plus real events from Google, iCloud, Outlook, Proton, Nextcloud or any ICS/CalDAV feed. |
+| **Phone transfer with a QR scan** | Kiro Drop opens from the Control Center's QR button or from **Send to Phone** on the shelf. On the same Wi-Fi it is free and needs no cloud (up to 512 MB per upload, 2 GB per session); **Kiro Drop Cloud**, included in Lifetime, adds AES-256 end-to-end encrypted rooms over 4G/5G or any network (up to 15 MB per file) plus a Live Universal Clipboard between PC and phone, and the room auto-deletes after about 30 minutes. |
 | **Native where it counts** | The tray opens the real Windows flyout, and Quit ends an app like Task Manager's End task. |
 | **Out of your way** | Fixed, Smart or Peek modes, and both stay hidden over fullscreen games. |
 | **Made for your setup** | Every monitor, one monitor, or a specific one. English and Turkish. Every option lives in a plain `settings.json`. |
@@ -164,8 +170,9 @@ added later at no extra cost. The theme decides which one walks the edge.
 
 **Kiro Themes Lifetime** — ₺215 unlocks every premium theme *and* every pet,
 including everything released later, plus **Kiro Boost+** (the forced GPU
-profile, Game DVR off and a higher process priority while you play). Single
-themes are ₺99 each and the pets pack is ₺149. Prices follow your region:
+profile, Game DVR off and a higher process priority while you play), the
+audio-reactive glow and **Kiro Drop Cloud** with Live Universal Clipboard.
+Single themes are ₺99 each and the pets pack is ₺149. Prices follow your region:
 ₺99 / ₺149 / ₺215 in Türkiye, $2.99 / $4.49 / $5.99 everywhere else. Keys are
 issued by Polar and pasted in Settings → Store.
 
@@ -205,6 +212,33 @@ Provider keys stay in your local settings and are only sent to the provider you
 chose. The model is yours to pick, and Kiro remembers the one that worked last —
 Google retires model ids every few months, so Kiro follows the new one instead of
 failing.
+
+## Send to Phone (QR)
+
+Press the QR button in the Control Center's icon row (or swipe the Control
+Center to its third page), or choose **Send to Phone** from a file's shelf
+menu, and **Kiro Drop** opens inside the notch. It shows a QR code; scan it with your phone's camera
+and a small web page opens on the phone. Nothing to install, no account.
+
+<div align="center">
+<img src="docs/screenshots/kiro-drop-panel.webp" width="560" alt="Kiro Drop panel in the notch: Wi-Fi · Free and Her Yerden (Anywhere) tabs, a QR code with the local IP below it, Dosya Ekle / Panoyu At buttons and the hint to scan with the phone camera on the same Wi-Fi" />
+<br />
+<sub><b>Kiro Drop · Telefona Aktar (QR)</b> — scan the code, send files and clipboard text both ways, and switch to <b>Her Yerden</b> (Anywhere) for encrypted Lifetime Cloud rooms.</sub>
+</div>
+
+- **Wi-Fi · Free** — works on the same Wi-Fi or hotspot. The phone page lets you
+  send photos, files, text and links to the PC, and download what you shared
+  from the PC. Up to 512 MB per upload, 2 GB and 200 files per session, and it
+  all stays on your local network — no cloud in between.
+- **Anywhere (Lifetime)** — creates an AES-256 end-to-end encrypted room that
+  works over 4G/5G and different networks, with up to 15 MB per file. **Live
+  Universal Clipboard** syncs what you copy on the PC straight to the phone
+  while the room is open. The room auto-deletes after about 30 minutes, or
+  immediately with the trash button.
+- **On the PC side** — **Dosya Ekle / Add Files** shares files with the phone,
+  **Panoyu At / Send Clip** sends the current clipboard text, the pin keeps the
+  panel open while you scan, and received files land in `Downloads/Kiro Drop`
+  (the folder button opens them).
 
 ## FPS Boost
 
@@ -272,6 +306,13 @@ Read the full design in [docs/fps-boost.md](docs/fps-boost.md).
 <img src="docs/screenshots/control-center.webp" width="560" alt="Control Center" />
 <br />
 <sub><b>Control Center</b> — Wi-Fi, Bluetooth, sound and light in one card you arrange yourself.</sub>
+
+<br />
+<br />
+
+<img src="docs/screenshots/kiro-drop-control-center.webp" width="520" alt="Kiro Control Center with the QR button highlighted in blue and the Send to Phone (QR) tooltip above the notch" />
+<br />
+<sub><b>Control Center · Telefona Aktar (QR)</b> — the highlighted QR button opens Kiro Drop, the phone file and clipboard transfer panel, in one click (it also appears from <b>Send to Phone</b> on the shelf).</sub>
 
 <br />
 <br />
@@ -432,10 +473,18 @@ at all, [build it from source](#build-from-source) — it takes two commands.
 | Panel | What it does |
 | --- | --- |
 | **Music** | Album art, track info, synced lyrics, playback controls, a visualizer, and a switch between several playing apps. |
-| **Control Center** | Wi-Fi, Bluetooth, Do Not Disturb, volume and brightness. Drag tiles, buttons and sliders into your own layout, and open AI from here. |
+| **Control Center** | Wi-Fi, Bluetooth, Do Not Disturb, volume and brightness. Drag tiles, buttons and sliders into your own layout, and open AI or Kiro Drop (QR phone transfer) from here. |
 | **Status** | Battery (hidden on desktops without one) and weather, in a layout you choose. |
 | **Calendar** | Day, week, month and agenda views, a timer, a stopwatch and Pomodoro, with synced events from Google, iCloud, Outlook, Proton, Nextcloud and any ICS or CalDAV feed. |
-| **Shelf** | Drop files, text or a picture from your browser and drag them out later. |
+| **Shelf** | Drop files, text or a picture from your browser and drag them out later, or send them to your phone. |
+| **Kiro Drop** | Send to Phone (QR): the third Control Center page — swipe to it or click the QR button. |
+
+**Send to Phone (QR).** Click the QR button in the Control Center, or choose
+**Send to Phone** from a file's shelf menu. The panel opens with a QR code and
+its own pin; scan the code with your phone camera and the phone page lets you
+send photos, files, text and links to the PC and download what you shared from
+the PC. **Wi-Fi · Free** stays on your local network; **Her Yerden / Anywhere**
+is the Lifetime cloud room. Details in [Send to Phone (QR)](#send-to-phone-qr).
 
 **Visibility modes.** The notch and the dock each have their own.
 
@@ -520,20 +569,19 @@ bun run tauri dev
 
 `bun run tauri build` makes a release build. Before a pull request, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## What's new in 1.20.33
+## What's new in 1.20.40
 
-- **Top-notch Screen Corners fix.** Enabling Screen Corners with the top notch
-  now expands the notch window to full monitor width so the rounded corner masks
-  sit cleanly at the monitor corners instead of floating next to the notch.
-- **Reliable `.kiropack` downloads.** Cross-window sync locking, device
-  condition forwarding, automatic retries on transient errors, and missing-pet
-  recovery make premium themes and pets sync reliably across every window.
-- **Local fonts &amp; Lucide icons.** Inter, Plus Jakarta Sans and Playfair
-  Display are now bundled locally (zero external font CDN requests) and the
-  media controls use Lucide icons.
-- **Desktop widgets &amp; mascot eyes.** Compact Clock, Weather, System, Media,
-  Note, Water, Calendar, Pomodoro and Prayer Times cards plus customizable
-  animated notch mascot eyes and startup greeting.
+- **Kiro Drop — Send to Phone (QR).** Send and receive files, text and clipboard
+  content between PC and phone by scanning a QR code: free over local Wi-Fi, or
+  over end-to-end encrypted Lifetime Cloud rooms with Live Universal Clipboard
+  on 4G/5G and any network. See [Send to Phone (QR)](#send-to-phone-qr).
+- **Maestro (Arc &amp; Mind) theme.** A new premium theme: atelier frame
+  geometry, pocket watch pendulum, audio-reactive glow and pet quotes.
+- **Laptop battery optimization.** Lowers background polling, tightens idle
+  freeze and caps ambient FPS/DPR when running on battery or Energy Saver.
+- **Hardened licensing and `.kiropack` handling.** Windows DPAPI encryption for
+  the licence fallback, pack server host allowlist checks and safe shelf file
+  opening, plus more reliable `.kiropack` downloads.
 
 ## Roadmap
 
