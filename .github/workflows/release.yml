@@ -297,8 +297,9 @@ jobs:
           chmod +x "$APPIMAGE"
           sudo apt-get install -y xvfb dbus-x11 >/dev/null
 
-          export KIRO_WINDOW_DEBUG="$PWD/window-debug.log"
-          export KIRO_DEBUG_OPEN=calendar
+          export XDG_STATE_HOME="$PWD/kiro-smoke-state"
+          rm -rf "$XDG_STATE_HOME"
+          DIAG_LOG="$XDG_STATE_HOME/kiro/logs/kiro.log"
           export WEBKIT_DISABLE_COMPOSITING_MODE=1
           export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
 
@@ -308,15 +309,15 @@ jobs:
 
           notch=0
           for _ in $(seq 1 120); do
-            if grep -q "notch:" window-debug.log 2>/dev/null; then notch=1; break; fi
+            if grep -q "click-through input region applied for main" "$DIAG_LOG" 2>/dev/null; then notch=1; break; fi
             if ! kill -0 "$APP_PID" 2>/dev/null; then break; fi
             sleep 1
           done
 
           kill "$APP_PID" 2>/dev/null || true
 
-          echo "--- window log ---"
-          cat window-debug.log 2>/dev/null || echo "(no window log)"
+          echo "--- diagnostics log ---"
+          cat "$DIAG_LOG" 2>/dev/null || echo "(no diagnostics log)"
           echo "--- app log head ---"
           head -n 60 /tmp/kiro-appimage.log 2>/dev/null || true
 
