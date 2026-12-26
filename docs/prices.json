@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-22",
+  "updated": "2026-12-26",
   "note": "Shelf prices for the app's Store tab. Edit this file and push to main; installed copies pick it up within half an hour, no release needed. A 'sale' block (price, oldPrice, startsAt, endsAt, optional checkoutUrl) applies only inside its date window and reverts to the normal price by itself. Polar is still what charges the card - set up the discount or price there too.",
   "products": {
     "41675fac-8c8a-47d0-9418-847a9153d28a": {
@@ -87,11 +87,11 @@
       "usd": "~$5.99",
       "doner": "≈ 1 zurna 🌯",
       "sale": {
-        "price": "₺190",
+        "price": "₺189",
         "oldPrice": "₺215",
-        "startsAt": "2026-12-22T18:00:00+03:00",
-        "endsAt": "2026-12-24T23:59:59+03:00",
-        "checkoutUrl": "https://buy.polar.sh/polar_cl_qHZCqyazjtSRRg3WBf0TW1gYZqC9G97Dy934f4c9x9W?discount_code=CHRISTMAS25"
+        "startsAt": "2026-12-26T00:00:00+03:00",
+        "endsAt": "2027-01-01T23:59:59+03:00",
+        "checkoutUrl": "https://buy.polar.sh/polar_cl_qHZCqyazjtSRRg3WBf0TW1gYZqC9G97Dy934f4c9x9W?discount_code=CHRISTMAS26"
       }
     }
   }
