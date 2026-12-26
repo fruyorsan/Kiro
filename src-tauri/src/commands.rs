@@ -705,6 +705,32 @@ fn send_key_tap(vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY, ho
     }
 }
 
+/// Strictly allowlisted safe presentation/media keys for Kiro Remote.
+/// Power commands, shell execution, and arbitrary keys are never exposed.
+pub(crate) fn remote_send_safe_key(kind: &str) -> bool {
+    #[cfg(kiro_windows)]
+    {
+        if crate::game_compat::active() {
+            return false;
+        }
+        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_LEFT, VK_RIGHT, VK_SPACE};
+        let vk = match kind {
+            "left" => VK_LEFT,
+            "right" => VK_RIGHT,
+            "space" => VK_SPACE,
+            "esc" => VK_ESCAPE,
+            _ => return false,
+        };
+        send_key_tap(vk, 25);
+        true
+    }
+    #[cfg(not(kiro_windows))]
+    {
+        let _ = kind;
+        false
+    }
+}
+
 #[cfg(kiro_windows)]
 /// True while the native Start menu has focus (StartMenuExperienceHost, or SearchHost on 24H2+).
 fn is_start_menu_open() -> bool {
@@ -4359,6 +4385,10 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
         let mut roam_held_mood: &'static str = "look";
         let mut roam_energy = 1.0_f64;
         let mut roam_last_tilt: i32 = 0;
+        let mut roam_arc_total_ms: f64 = 0.0;
+        let mut roam_arc_elapsed_ms: f64 = 0.0;
+        let mut roam_arc_height: f64 = 0.0;
+        let mut follow_last_tilt: i32 = 0;
         let mut roam_prev_cx = initial.x;
         let mut roam_prev_cy = initial.y;
         let mut roam_last_startle_ms: u128 = 0;
@@ -4503,7 +4533,22 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
                     let roll = next_rand();
                     // Occasionally change mood/energy so tempo feels genuinely alive.
                     roam_energy = 0.72 + next_rand() * 0.78;
-                    if !win_idxs.is_empty() && roll < 0.68 {
+                    let prev_foot_x = roam_foot_x;
+                    let prev_foot_y = roam_foot_y;
+                    let mut patrolled_same_ledge = false;
+                    if roam_on_ledge && next_rand() < 0.45 {
+                        if let Some(s) = roam_surfaces.iter().find(|s| s.hwnd == roam_surface_hwnd && (s.y - roam_surface_y).abs() <= 6.0) {
+                            let min_x = s.x1 + body_pad;
+                            let max_x = s.x2 - body_pad;
+                            if max_x - min_x > 40.0 * p_scale {
+                                roam_goal_x = min_x + next_rand() * (max_x - min_x);
+                                roam_goal_y = s.y;
+                                roam_rethink_at_ms = elapsed_ms + (2800 + (next_rand() * 3400.0) as u128);
+                                patrolled_same_ledge = true;
+                            }
+                        }
+                    }
+                    if !patrolled_same_ledge && !win_idxs.is_empty() && roll < 0.68 {
                         let pick = win_idxs[(next_rand() * win_idxs.len() as f64) as usize % win_idxs.len()];
                         let s = &roam_surfaces[pick];
                         let min_x = s.x1 + body_pad;
@@ -4517,7 +4562,7 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
                         roam_surface_y = s.y;
                         roam_on_ledge = false;
                         roam_rethink_at_ms = elapsed_ms + (3800 + (next_rand() * 5200.0) as u128);
-                    } else if roll < 0.84 {
+                    } else if !patrolled_same_ledge && roll < 0.84 {
                         // Gentle free-roam waypoint in open desktop space with organic altitude.
                         let mx = 85.0 * p_scale;
                         let min_x = wl + mx;
@@ -4528,7 +4573,7 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
                         roam_goal_y = min_y + next_rand() * (max_y - min_y);
                         roam_on_ledge = false;
                         roam_rethink_at_ms = elapsed_ms + (2800 + (next_rand() * 4400.0) as u128);
-                    } else {
+                    } else if !patrolled_same_ledge {
                         // Casual hangout near the bottom dock/taskbar edge.
                         let floor_i = roam_surfaces.len().saturating_sub(1);
                         let f = &roam_surfaces[floor_i];
@@ -4540,6 +4585,16 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
                         roam_surface_y = f.y;
                         roam_on_ledge = false;
                         roam_rethink_at_ms = elapsed_ms + (3500 + (next_rand() * 4800.0) as u128);
+                    }
+                    let jump_dist = (roam_goal_x - prev_foot_x).hypot(roam_goal_y - prev_foot_y);
+                    if !patrolled_same_ledge && jump_dist > 120.0 * p_scale {
+                        roam_arc_total_ms = (jump_dist / (0.28 * p_scale)).clamp(520.0, 1450.0);
+                        roam_arc_elapsed_ms = 0.0;
+                        roam_arc_height = (jump_dist * 0.22).clamp(24.0, 95.0) * p_scale;
+                    } else {
+                        roam_arc_total_ms = 0.0;
+                        roam_arc_elapsed_ms = 0.0;
+                        roam_arc_height = 0.0;
                     }
                     // Maybe pause briefly to look around before setting off (not every time!).
                     if !first_scan && next_rand() < 0.38 {
@@ -4649,7 +4704,7 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
                     roam_foot_y += roam_vy * dt;
 
                     let speed = roam_vx.hypot(roam_vy);
-                    if roam_vx.abs() > 9.0 * p_scale {
+                    if roam_vx.abs() > 14.0 * p_scale {
                         desired_facing = if roam_vx >= 0.0 { 1 } else { -1 };
                     }
                     roam_mood = if elapsed_ms < roam_mood_hold_until_ms {
@@ -4683,8 +4738,19 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
                     roam_vy = -roam_vy.abs() * 0.35;
                 }
 
+                let mut arc_lift = 0.0_f64;
+                if roam_arc_total_ms > 0.0 && !hovering && !resting {
+                    roam_arc_elapsed_ms += dt * 1000.0;
+                    if roam_arc_elapsed_ms >= roam_arc_total_ms {
+                        roam_arc_total_ms = 0.0;
+                        roam_arc_elapsed_ms = 0.0;
+                    } else {
+                        let p = roam_arc_elapsed_ms / roam_arc_total_ms;
+                        arc_lift = 4.0 * p * (1.0 - p) * roam_arc_height;
+                    }
+                }
                 cur_x = roam_foot_x - hw;
-                cur_y = roam_foot_y - foot_offset_y;
+                cur_y = (roam_foot_y - arc_lift) - foot_offset_y;
 
                 // Subtle velocity-based tilt so movement feels fluid & alive instead of sliding a flat sprite.
                 let tilt_deg = (roam_vx / (14.0 * p_scale)).clamp(-12.0, 12.0).round() as i32;
@@ -4799,6 +4865,17 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
                 cur_x += vx;
                 cur_y += vy;
 
+                let breathe_y = if settled {
+                    (elapsed_ms as f64 / 650.0).sin() * 2.2 * p_scale
+                } else {
+                    0.0
+                };
+                let f_tilt = (vx * 1.4).clamp(-10.0, 10.0).round() as i32;
+                if (f_tilt - follow_last_tilt).abs() >= 1 {
+                    follow_last_tilt = f_tilt;
+                    let _ = app.emit("kiro-pet-follow-tilt", f_tilt);
+                }
+
                 if mood != last_mood {
                     last_mood = mood;
                     let _ = app.emit("kiro-pet-follow-mood", mood);
@@ -4827,7 +4904,7 @@ pub fn show_pet_follow(app: AppHandle, duration_ms: Option<u64>) {
                 }
 
                 let px = cur_x.round() as i32;
-                let py = cur_y.round() as i32;
+                let py = (cur_y + breathe_y).round() as i32;
                 if px != sent_x || py != sent_y {
                     sent_x = px;
                     sent_y = py;

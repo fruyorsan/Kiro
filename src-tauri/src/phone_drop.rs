@@ -41,6 +41,12 @@ const LAN_AUTH_FAIL_LIMIT: u32 = 10;
 const LAN_AUTH_FAIL_WINDOW: Duration = Duration::from_secs(60);
 const CLOUD_MAX_FILE_BYTES: u64 = 15 * 1024 * 1024; // 15 MB
 const CLOUD_MAX_CLIP_BYTES: usize = 60 * 1024; // 60 KB
+const APPROVAL_TTL: Duration = Duration::from_secs(90);
+const REMOTE_RATE_LIMIT: usize = 25;
+const REMOTE_RATE_WINDOW: Duration = Duration::from_secs(10);
+const REMOTE_CMD_MAX_AGE_MS: i64 = 45_000;
+const REMOTE_MAX_BODY_BYTES: u64 = 512;
+const PAIR_MAX_BODY_BYTES: u64 = 512;
 
 static LAN_ACTIVE_CONNS: AtomicUsize = AtomicUsize::new(0);
 static NEXT_ITEM_ID: AtomicU64 = AtomicU64::new(1);
@@ -170,13 +176,96 @@ pub struct DropReceivedItem {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PendingApprovalInfo {
+    pub mode: String, // "lan" | "cloud"
+    pub device: String,
+    pub peer: String,
+    pub code: String,
+    pub requested_at_ms: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ApprovalStatus {
+    None,
+    Pending,
+    Approved,
+    Rejected,
+}
+
+struct LanPairingState {
+    status: ApprovalStatus,
+    session_token: Option<String>,
+    bound_ip: Option<IpAddr>,
+    device: Option<String>,
+    code: Option<String>,
+    requested_at: Option<Instant>,
+    requested_at_ms: i64,
+}
+
+impl Default for LanPairingState {
+    fn default() -> Self {
+        Self {
+            status: ApprovalStatus::None,
+            session_token: None,
+            bound_ip: None,
+            device: None,
+            code: None,
+            requested_at: None,
+            requested_at_ms: 0,
+        }
+    }
+}
+
+struct CloudPairingState {
+    status: ApprovalStatus,
+    device: Option<String>,
+    code: Option<String>,
+    requested_at: Option<Instant>,
+    requested_at_ms: i64,
+}
+
+impl Default for CloudPairingState {
+    fn default() -> Self {
+        Self {
+            status: ApprovalStatus::None,
+            device: None,
+            code: None,
+            requested_at: None,
+            requested_at_ms: 0,
+        }
+    }
+}
+
+#[derive(Default)]
+struct RemoteRateLimiter {
+    hits: Vec<Instant>,
+}
+
+impl RemoteRateLimiter {
+    fn allow(&mut self, now: Instant) -> bool {
+        self.hits
+            .retain(|t| now.saturating_duration_since(*t) <= REMOTE_RATE_WINDOW);
+        if self.hits.len() >= REMOTE_RATE_LIMIT {
+            return false;
+        }
+        self.hits.push(now);
+        true
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LanSessionInfo {
     pub active: bool,
     pub url: String,
     pub lan_ip: String,
     pub port: u16,
     pub qr_svg: String,
+    pub qr_consumed: bool,
     pub phone_connected: bool,
+    pub paired_device: Option<String>,
+    pub remote_approved: bool,
+    pub pending_approval: Option<PendingApprovalInfo>,
     pub shared_files: Vec<DropSharedFile>,
     pub recent: Vec<DropReceivedItem>,
 }
@@ -190,6 +279,9 @@ pub struct CloudSessionInfo {
     pub qr_svg: String,
     pub expires_at: i64,
     pub live_clipboard: bool,
+    pub paired_device: Option<String>,
+    pub remote_approved: bool,
+    pub pending_approval: Option<PendingApprovalInfo>,
     pub recent: Vec<DropReceivedItem>,
 }
 
@@ -202,10 +294,12 @@ pub struct PhoneDropSnapshot {
 }
 
 struct LanSession {
-    url: String,
+    url: Arc<Mutex<String>>,
     lan_ip: String,
     port: u16,
-    qr_svg: String,
+    qr_svg: Arc<Mutex<String>>,
+    pair_key: Arc<Mutex<Option<String>>>,
+    pairing: Arc<Mutex<LanPairingState>>,
     phone_connected: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     last_activity: Arc<Mutex<Instant>>,
@@ -221,6 +315,7 @@ struct CloudSession {
     share_url: String,
     qr_svg: String,
     expires_at: i64,
+    pairing: Arc<Mutex<CloudPairingState>>,
     stop: Arc<AtomicBool>,
     recent: Arc<Mutex<Vec<DropReceivedItem>>>,
     app: AppHandle,
@@ -488,13 +583,47 @@ fn push_recent(list: &Arc<Mutex<Vec<DropReceivedItem>>>, item: DropReceivedItem)
 }
 
 fn lan_info_from(session: &LanSession) -> LanSessionInfo {
+    let url = session.url.lock().map(|g| g.clone()).unwrap_or_default();
+    let qr_svg = session.qr_svg.lock().map(|g| g.clone()).unwrap_or_default();
+    let qr_consumed = session
+        .pair_key
+        .lock()
+        .map(|g| g.is_none())
+        .unwrap_or(false);
+    let (paired_device, remote_approved, pending_approval) = session
+        .pairing
+        .lock()
+        .map(|mut p| {
+            expire_lan_pending(&mut p);
+            let pending = if p.status == ApprovalStatus::Pending {
+                Some(PendingApprovalInfo {
+                    mode: "lan".to_string(),
+                    device: p.device.clone().unwrap_or_else(|| "Phone".to_string()),
+                    peer: p.bound_ip.map(|ip| ip.to_string()).unwrap_or_default(),
+                    code: p.code.clone().unwrap_or_default(),
+                    requested_at_ms: p.requested_at_ms,
+                })
+            } else {
+                None
+            };
+            (
+                p.device.clone(),
+                p.status == ApprovalStatus::Approved,
+                pending,
+            )
+        })
+        .unwrap_or((None, false, None));
     LanSessionInfo {
         active: true,
-        url: session.url.clone(),
+        url,
         lan_ip: session.lan_ip.clone(),
         port: session.port,
-        qr_svg: session.qr_svg.clone(),
+        qr_svg,
+        qr_consumed,
         phone_connected: session.phone_connected.load(Ordering::Relaxed),
+        paired_device,
+        remote_approved,
+        pending_approval,
         shared_files: session
             .shared_files
             .lock()
@@ -505,6 +634,29 @@ fn lan_info_from(session: &LanSession) -> LanSessionInfo {
 }
 
 fn cloud_info_from(session: &CloudSession) -> CloudSessionInfo {
+    let (paired_device, remote_approved, pending_approval) = session
+        .pairing
+        .lock()
+        .map(|mut p| {
+            expire_cloud_pending(&mut p);
+            let pending = if p.status == ApprovalStatus::Pending {
+                Some(PendingApprovalInfo {
+                    mode: "cloud".to_string(),
+                    device: p.device.clone().unwrap_or_else(|| "Phone".to_string()),
+                    peer: "E2EE Cloud".to_string(),
+                    code: p.code.clone().unwrap_or_default(),
+                    requested_at_ms: p.requested_at_ms,
+                })
+            } else {
+                None
+            };
+            (
+                p.device.clone(),
+                p.status == ApprovalStatus::Approved,
+                pending,
+            )
+        })
+        .unwrap_or((None, false, None));
     CloudSessionInfo {
         active: true,
         room_id: session.room_id.clone(),
@@ -512,8 +664,221 @@ fn cloud_info_from(session: &CloudSession) -> CloudSessionInfo {
         qr_svg: session.qr_svg.clone(),
         expires_at: session.expires_at,
         live_clipboard: CLOUD_LIVE_CLIPBOARD.load(Ordering::Relaxed),
+        paired_device,
+        remote_approved,
+        pending_approval,
         recent: session.recent.lock().map(|g| g.clone()).unwrap_or_default(),
     }
+}
+
+// ---------------------------------------------------------------------------
+// Kiro Remote Helpers (Strictly Allowlisted — ZERO Power Actions)
+// ---------------------------------------------------------------------------
+
+fn expire_lan_pending(p: &mut LanPairingState) {
+    if p.status == ApprovalStatus::Pending {
+        if let Some(at) = p.requested_at {
+            if at.elapsed() > APPROVAL_TTL {
+                p.status = ApprovalStatus::Rejected;
+                p.session_token = None;
+                p.bound_ip = None;
+                p.code = None;
+                p.requested_at = None;
+            }
+        }
+    }
+}
+
+fn expire_cloud_pending(p: &mut CloudPairingState) {
+    if p.status == ApprovalStatus::Pending {
+        if let Some(at) = p.requested_at {
+            if at.elapsed() > APPROVAL_TTL {
+                p.status = ApprovalStatus::Rejected;
+                p.code = None;
+                p.requested_at = None;
+            }
+        }
+    }
+}
+
+fn sanitize_device_label(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control() && *c != '<' && *c != '>')
+        .take(48)
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        "Phone".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn generate_pair_code() -> Result<String, String> {
+    let bytes = random_bytes::<2>()?;
+    let val = (u16::from_be_bytes(bytes) % 9000) + 1000;
+    Ok(format!("{val:04}"))
+}
+
+fn consume_pair_key(slot: &mut Option<String>, provided: &str) -> Result<(), &'static str> {
+    let Some(ref expected) = *slot else {
+        return Err("pair_key_used");
+    };
+    if !constant_time_eq(provided, expected) {
+        return Err("invalid_pair_key");
+    }
+    *slot = None;
+    Ok(())
+}
+
+/// Strict allowlist for Kiro Remote actions.
+/// Shutdown, restart, sleep, lock, hibernate, logoff, quit, and shell exec are
+/// intentionally excluded and always rejected.
+pub fn parse_remote_action(action: &str) -> Result<&'static str, &'static str> {
+    match action.trim() {
+        "media_play_pause" => Ok("media_play_pause"),
+        "media_next" => Ok("media_next"),
+        "media_prev" => Ok("media_prev"),
+        "vol_up" => Ok("vol_up"),
+        "vol_down" => Ok("vol_down"),
+        "vol_set" => Ok("vol_set"),
+        "vol_mute" => Ok("vol_mute"),
+        "bright_up" => Ok("bright_up"),
+        "bright_down" => Ok("bright_down"),
+        "bright_set" => Ok("bright_set"),
+        "slide_prev" => Ok("slide_prev"),
+        "slide_next" => Ok("slide_next"),
+        "slide_space" => Ok("slide_space"),
+        "slide_esc" => Ok("slide_esc"),
+        "keep_awake_toggle" => Ok("keep_awake_toggle"),
+        _ => Err("action_not_allowed"),
+    }
+}
+
+fn build_remote_status_json() -> serde_json::Value {
+    let media = crate::commands::get_media_info();
+    let media_json = match media {
+        Some(m) => serde_json::json!({
+            "hasMedia": m.has_media,
+            "isPlaying": m.is_playing,
+            "title": m.title,
+            "artist": m.artist,
+        }),
+        None => serde_json::json!({
+            "hasMedia": false,
+            "isPlaying": false,
+            "title": "",
+            "artist": "",
+        }),
+    };
+    let volume = crate::state::CURRENT_VOLUME.load(Ordering::Relaxed).min(100);
+    let muted = crate::state::CURRENT_MUTED.load(Ordering::Relaxed);
+    let brightness = crate::state::CURRENT_BRIGHTNESS.load(Ordering::Relaxed).min(100);
+    let keep_awake = crate::commands::get_keep_awake();
+    serde_json::json!({
+        "media": media_json,
+        "volume": volume,
+        "muted": muted,
+        "brightness": brightness,
+        "keepAwake": keep_awake,
+    })
+}
+
+fn execute_remote_action(
+    app: &AppHandle,
+    action: &str,
+    value: Option<f64>,
+) -> Result<serde_json::Value, &'static str> {
+    let cmd = parse_remote_action(action)?;
+    match cmd {
+        "media_play_pause" => {
+            crate::commands::media_play_pause();
+        }
+        "media_next" => {
+            crate::commands::media_next();
+        }
+        "media_prev" => {
+            crate::commands::media_previous();
+        }
+        "vol_up" => {
+            if let Some(tx) = crate::state::COMMAND_SENDER.get() {
+                let _ = tx.send(crate::types::SystemCommand::VolumeUp);
+            }
+        }
+        "vol_down" => {
+            if let Some(tx) = crate::state::COMMAND_SENDER.get() {
+                let _ = tx.send(crate::types::SystemCommand::VolumeDown);
+            }
+        }
+        "vol_set" => {
+            let pct = value.filter(|v| v.is_finite()).unwrap_or(50.0).clamp(0.0, 100.0);
+            crate::commands::set_volume((pct / 100.0) as f32);
+            crate::state::CURRENT_VOLUME.store(pct.round() as u32, Ordering::Relaxed);
+            if pct > 0.0 {
+                crate::state::CURRENT_MUTED.store(false, Ordering::Relaxed);
+            }
+        }
+        "vol_mute" => {
+            if let Some(tx) = crate::state::COMMAND_SENDER.get() {
+                let _ = tx.send(crate::types::SystemCommand::VolumeMute);
+            }
+            let prev = crate::state::CURRENT_MUTED.load(Ordering::Relaxed);
+            crate::state::CURRENT_MUTED.store(!prev, Ordering::Relaxed);
+        }
+        "bright_up" => {
+            let cur = crate::state::CURRENT_BRIGHTNESS.load(Ordering::Relaxed);
+            crate::commands::set_brightness(app.clone(), (cur + 10).min(100));
+        }
+        "bright_down" => {
+            let cur = crate::state::CURRENT_BRIGHTNESS.load(Ordering::Relaxed);
+            crate::commands::set_brightness(app.clone(), cur.saturating_sub(10));
+        }
+        "bright_set" => {
+            let pct = value.filter(|v| v.is_finite()).unwrap_or(50.0).clamp(0.0, 100.0).round() as u32;
+            crate::commands::set_brightness(app.clone(), pct);
+        }
+        "slide_prev" => {
+            let _ = crate::commands::remote_send_safe_key("left");
+        }
+        "slide_next" => {
+            let _ = crate::commands::remote_send_safe_key("right");
+        }
+        "slide_space" => {
+            let _ = crate::commands::remote_send_safe_key("space");
+        }
+        "slide_esc" => {
+            let _ = crate::commands::remote_send_safe_key("esc");
+        }
+        "keep_awake_toggle" => {
+            let next = !crate::commands::get_keep_awake();
+            crate::commands::set_keep_awake(next);
+        }
+        _ => return Err("action_not_allowed"),
+    }
+    Ok(build_remote_status_json())
+}
+
+pub fn is_same_origin_allowed(origin: &str, host: &str) -> bool {
+    let trimmed = origin.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let host = host.trim();
+    if host.is_empty() {
+        return false;
+    }
+    let expected = format!("http://{host}");
+    trimmed.eq_ignore_ascii_case(&expected)
+}
+
+fn write_http_html_csp(stream: &mut TcpStream, body: &[u8]) {
+    let header = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(header.as_bytes());
+    let _ = stream.write_all(body);
 }
 
 fn write_http_response(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) {
@@ -544,10 +909,10 @@ const LAN_WEB_HTML: &str = r#"<!doctype html>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
 <meta name="referrer" content="no-referrer" />
-<title>Kiro Drop · Wi-Fi</title>
+<title>Kiro Drop &amp; Remote · Wi-Fi</title>
 <style>
   :root {
-    --bg: #07090f; --card: rgba(20, 24, 34, 0.85); --line: rgba(255,255,255,0.1);
+    --bg: #07090f; --card: rgba(20, 24, 34, 0.88); --line: rgba(255,255,255,0.1);
     --text: #f8fafc; --muted: rgba(226,232,240,0.62); --accent: #38bdf8; --ok: #34d399; --err: #f87171;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -555,7 +920,7 @@ const LAN_WEB_HTML: &str = r#"<!doctype html>
     margin: 0; min-height: 100dvh; color: var(--text);
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
     background: radial-gradient(600px 340px at 50% -10%, rgba(56,189,248,0.18), transparent 65%), var(--bg);
-    padding: 18px 14px 36px;
+    padding: 16px 14px 36px;
   }
   .wrap { max-width: 480px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
   .head {
@@ -564,9 +929,15 @@ const LAN_WEB_HTML: &str = r#"<!doctype html>
   }
   .brand strong { font-size: 16px; display: block; }
   .brand span { font-size: 11px; color: var(--muted); }
-  .badge { font-size: 11px; font-weight: 600; color: var(--accent); background: rgba(56,189,248,0.12); border: 1px solid rgba(56,189,248,0.3); padding: 5px 9px; border-radius: 999px; }
+  .badge { font-size: 11px; font-weight: 600; color: var(--accent); background: rgba(56,189,248,0.12); border: 1px solid rgba(56,189,248,0.3); padding: 5px 9px; border-radius: 999px; white-space: nowrap; }
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 4px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); }
+  .tab-btn {
+    border: 0; border-radius: 10px; background: transparent; color: var(--muted);
+    padding: 9px 10px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .tab-btn.active { background: rgba(56,189,248,0.2); color: #e0f2fe; border: 1px solid rgba(56,189,248,0.35); }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
-  h2 { margin: 0; font-size: 13px; font-weight: 700; }
+  h2 { margin: 0; font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; }
   .upload {
     width: 100%; padding: 15px; border-radius: 13px; text-align: center; cursor: pointer;
     border: 1.5px dashed rgba(56,189,248,0.48); background: rgba(56,189,248,0.08);
@@ -582,6 +953,7 @@ const LAN_WEB_HTML: &str = r#"<!doctype html>
     color: var(--text); padding: 9px 13px; font: inherit; font-size: 12.5px; font-weight: 600;
     cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; justify-content: center;
   }
+  button:active { transform: scale(0.97); }
   .primary { background: linear-gradient(135deg, #0ea5e9, #2563eb); border-color: transparent; color: #fff; width: 100%; }
   .list { display: flex; flex-direction: column; gap: 7px; }
   .item {
@@ -598,61 +970,197 @@ const LAN_WEB_HTML: &str = r#"<!doctype html>
   .prog { height: 4px; border-radius: 99px; background: rgba(255,255,255,0.08); overflow: hidden; display: none; }
   .prog > div { height: 100%; width: 0%; background: #38bdf8; transition: width .12s linear; }
   .empty { font-size: 12px; color: var(--muted); text-align: center; padding: 6px 0; }
+  .gate { text-align: center; padding: 24px 16px; gap: 12px; }
+  .gate-code { font-size: 36px; font-weight: 800; letter-spacing: 0.22em; color: var(--accent); padding: 10px 16px; border-radius: 14px; background: rgba(56,189,248,0.1); border: 1px solid rgba(56,189,248,0.32); display: inline-block; margin: 4px auto; }
+  .media-meta { display: flex; flex-direction: column; gap: 2px; }
+  .media-title { font-size: 14.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .media-artist { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .media-btns { display: grid; grid-template-columns: 1fr 1.3fr 1fr; gap: 8px; }
+  .media-btns button { height: 48px; font-size: 18px; border-radius: 14px; }
+  .media-btns .play-btn { background: linear-gradient(135deg, #0ea5e9, #2563eb); border-color: transparent; color: #fff; }
+  .slider-row { display: grid; grid-template-columns: 38px 1fr 38px; gap: 8px; align-items: center; }
+  .slider-row button { height: 38px; padding: 0; font-size: 16px; }
+  input[type=range] { width: 100%; accent-color: #38bdf8; height: 28px; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .grid-2 button { height: 44px; font-size: 13px; }
+  .toggle-btn { width: 100%; height: 42px; justify-content: space-between; padding: 0 14px; }
+  .toggle-btn.on { background: rgba(52,211,153,0.15); border-color: rgba(52,211,153,0.4); color: #a7f3d0; }
+  .sec-note { font-size: 11px; color: var(--muted); text-align: center; line-height: 1.4; }
+  .hidden { display: none !important; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <div class="head">
-    <div class="brand"><strong>Kiro Drop</strong><span id="subHead">Yerel Wi-Fi Aktarım</span></div>
-    <span class="badge">Wi-Fi · Ücretsiz</span>
+    <div class="brand"><strong>Kiro</strong><span id="subHead">Yerel Wi-Fi · Güvenli Bağlantı</span></div>
+    <span class="badge" id="badgeText">Wi-Fi · Ücretsiz</span>
   </div>
+
   <div id="status" class="status"></div>
-  <section class="card">
-    <h2 id="upTitle">Bilgisayara Gönder</h2>
-    <label class="upload" for="fileIn" id="upLabel">Fotoğraf veya Dosya Seç</label>
-    <input id="fileIn" type="file" multiple />
-    <div class="prog" id="progWrap"><div id="progBar"></div></div>
+
+  <section id="gateCard" class="card gate">
+    <h2 id="gateTitle" style="justify-content:center">Bilgisayarda Onay Bekleniyor</h2>
+    <div id="gateCode" class="gate-code hidden">----</div>
+    <div id="gateDesc" class="sub">Güvenlik için ilk bağlantıda bilgisayar ekranındaki Kiro penceresinden bu kodu onaylayın.</div>
   </section>
-  <section class="card">
-    <h2 id="txtTitle">Hızlı Metin / Link</h2>
-    <textarea id="txtIn" placeholder="Metin veya link yapıştır..."></textarea>
-    <button class="primary" id="txtBtn" type="button">Bilgisayara Gönder</button>
-    <div class="list" id="txtList"></div>
-  </section>
-  <section class="card">
-    <h2 id="dlTitle">Bilgisayardan Gelenler</h2>
-    <div class="list" id="fileList"></div>
-  </section>
+
+  <div id="appBody" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+    <div class="tabs" role="tablist">
+      <button id="tabDrop" class="tab-btn active" type="button">Aktarım</button>
+      <button id="tabRemote" class="tab-btn" type="button">Kumanda</button>
+    </div>
+
+    <div id="paneDrop" style="display:flex;flex-direction:column;gap:12px;">
+      <section class="card">
+        <h2 id="upTitle">Bilgisayara Gönder</h2>
+        <label class="upload" for="fileIn" id="upLabel">Fotoğraf veya Dosya Seç</label>
+        <input id="fileIn" type="file" multiple />
+        <div class="prog" id="progWrap"><div id="progBar"></div></div>
+      </section>
+      <section class="card">
+        <h2 id="txtTitle">Hızlı Metin / Link</h2>
+        <textarea id="txtIn" placeholder="Metin veya link yapıştır..."></textarea>
+        <button class="primary" id="txtBtn" type="button">Bilgisayara Gönder</button>
+        <div class="list" id="txtList"></div>
+      </section>
+      <section class="card">
+        <h2 id="dlTitle">Bilgisayardan Gelenler</h2>
+        <div class="list" id="fileList"></div>
+      </section>
+    </div>
+
+    <div id="paneRemote" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+      <section class="card">
+        <h2 id="mediaHead">Medya</h2>
+        <div class="media-meta">
+          <div id="mediaTitle" class="media-title">—</div>
+          <div id="mediaArtist" class="media-artist"></div>
+        </div>
+        <div class="media-btns">
+          <button type="button" id="btnPrev" aria-label="Previous">⏮</button>
+          <button type="button" id="btnPlay" class="play-btn" aria-label="Play/Pause">⏯</button>
+          <button type="button" id="btnNext" aria-label="Next">⏭</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2><span id="volHead">Ses</span><span id="volVal" class="sub">50%</span></h2>
+        <div class="slider-row">
+          <button type="button" id="btnVolDown">−</button>
+          <input id="volRange" type="range" min="0" max="100" value="50" />
+          <button type="button" id="btnVolUp">+</button>
+        </div>
+        <button type="button" id="btnMute">Sesi Kapat / Aç</button>
+      </section>
+
+      <section class="card">
+        <h2><span id="brHead">Parlaklık</span><span id="brVal" class="sub">50%</span></h2>
+        <div class="slider-row">
+          <button type="button" id="btnBrDown">−</button>
+          <input id="brRange" type="range" min="0" max="100" value="50" />
+          <button type="button" id="btnBrUp">+</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2 id="slideHead">Sunum &amp; Video</h2>
+        <div class="grid-2">
+          <button type="button" id="btnSlidePrev">← Önceki</button>
+          <button type="button" id="btnSlideNext">Sonraki →</button>
+          <button type="button" id="btnSlideSpace">⏯ Space</button>
+          <button type="button" id="btnSlideEsc">Esc Çık</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <button type="button" id="btnAwake" class="toggle-btn">
+          <span id="awakeLabel">Uyanık Tut</span>
+          <span id="awakeState">Kapalı</span>
+        </button>
+        <div id="secNote" class="sec-note">Güvenlik nedeniyle kapatma, yeniden başlatma veya uyku komutları kumandada yer almaz.</div>
+      </section>
+    </div>
+  </div>
 </div>
 <script>
 (() => {
   const isTr = (navigator.language || "en").toLowerCase().startsWith("tr");
   const T = isTr ? {
-    sub: "Yerel Wi-Fi · Aynı ağda anında", upTitle: "Bilgisayara Gönder", upLabel: "Fotoğraf veya Dosya Seç",
+    sub: "Yerel Wi-Fi · Tek kullanımlık QR", badge: "Wi-Fi · Ücretsiz",
+    tabDrop: "Aktarım", tabRemote: "Kumanda",
+    waitTitle: "Bilgisayarda Onay Bekleniyor",
+    waitDesc: "İlk bağlantıda güvenliğiniz için bilgisayar ekranındaki Kiro çentiğinden bu kodu onaylayın.",
+    usedTitle: "QR Kod Kullanıldı",
+    usedDesc: "Bu QR kod tek kullanımlıktır. Bilgisayarda 'Yeni QR' oluşturup tekrar okutun.",
+    rejTitle: "Bağlantı Reddedildi",
+    rejDesc: "İstek reddedildi veya süresi doldu. Bilgisayardan yeni QR oluşturun.",
+    upTitle: "Bilgisayara Gönder", upLabel: "Fotoğraf veya Dosya Seç",
     txtTitle: "Hızlı Metin / Link", txtPh: "Metin veya link yapıştır...", txtBtn: "Bilgisayara Gönder",
     dlTitle: "Bilgisayardan Gelenler", dl: "İndir", copy: "Kopyala", copied: "Kopyalandı",
     noFiles: "Bilgisayarda henüz dosya paylaşılmadı.", noTexts: "Henüz metin paylaşılmadı.",
     sentFile: "Bilgisayara kaydedildi: Downloads/Kiro Drop", sentTxt: "Metin bilgisayara gönderildi.",
-    uploading: "Gönderiliyor", err: "Aktarım başarısız."
+    err: "İşlem başarısız.",
+    mediaHead: "Medya", noMedia: "Aktif medya yok", volHead: "Ses", muteOn: "Sesi Aç", muteOff: "Sesi Kapat",
+    brHead: "Parlaklık", slideHead: "Sunum & Video", sPrev: "← Önceki", sNext: "Sonraki →", sSpace: "⏯ Space", sEsc: "Esc Çık",
+    awake: "Uyanık Tut", on: "Açık", off: "Kapalı",
+    secNote: "Güvenlik nedeniyle kapatma, yeniden başlatma veya uyku komutları kumandada yer almaz."
   } : {
-    sub: "Local Wi-Fi · Instant on same network", upTitle: "Send to PC", upLabel: "Pick Photos or Files",
+    sub: "Local Wi-Fi · One-time QR", badge: "Wi-Fi · Free",
+    tabDrop: "Drop", tabRemote: "Remote",
+    waitTitle: "Waiting for PC Approval",
+    waitDesc: "For your security, approve this code from the Kiro notch on your PC for first-time pairing.",
+    usedTitle: "QR Code Already Used",
+    usedDesc: "This QR key is single-use. Generate a 'New QR' on your PC and scan again.",
+    rejTitle: "Connection Rejected",
+    rejDesc: "The request was rejected or expired. Generate a new QR on your PC.",
+    upTitle: "Send to PC", upLabel: "Pick Photos or Files",
     txtTitle: "Quick Text / Link", txtPh: "Paste text or link...", txtBtn: "Send to PC",
     dlTitle: "From PC", dl: "Download", copy: "Copy", copied: "Copied",
     noFiles: "No files shared from PC yet.", noTexts: "No text shared yet.",
     sentFile: "Saved to PC: Downloads/Kiro Drop", sentTxt: "Sent to PC.",
-    uploading: "Uploading", err: "Transfer failed."
+    err: "Action failed.",
+    mediaHead: "Media", noMedia: "No active media", volHead: "Volume", muteOn: "Unmute", muteOff: "Mute",
+    brHead: "Brightness", slideHead: "Slides & Video", sPrev: "← Prev", sNext: "Next →", sSpace: "⏯ Space", sEsc: "Esc Exit",
+    awake: "Keep Awake", on: "On", off: "Off",
+    secNote: "For safety, shutdown, restart, and sleep commands are never exposed."
   };
   const $ = (id) => document.getElementById(id);
-  $("subHead").textContent = T.sub; $("upTitle").textContent = T.upTitle; $("upLabel").textContent = T.upLabel;
+  $("subHead").textContent = T.sub; $("badgeText").textContent = T.badge;
+  $("tabDrop").textContent = T.tabDrop; $("tabRemote").textContent = T.tabRemote;
+  $("upTitle").textContent = T.upTitle; $("upLabel").textContent = T.upLabel;
   $("txtTitle").textContent = T.txtTitle; $("txtIn").placeholder = T.txtPh; $("txtBtn").textContent = T.txtBtn;
   $("dlTitle").textContent = T.dlTitle;
+  $("mediaHead").textContent = T.mediaHead; $("volHead").textContent = T.volHead; $("brHead").textContent = T.brHead;
+  $("slideHead").textContent = T.slideHead; $("btnSlidePrev").textContent = T.sPrev; $("btnSlideNext").textContent = T.sNext;
+  $("btnSlideSpace").textContent = T.sSpace; $("btnSlideEsc").textContent = T.sEsc;
+  $("awakeLabel").textContent = T.awake; $("secNote").textContent = T.secNote;
 
-  const hashTok = new URLSearchParams((location.hash || "").replace(/^#/, "")).get("t");
-  const queryTok = new URLSearchParams(location.search).get("t");
-  const token = hashTok || queryTok || "";
+  const storeKey = "kiro_lan_" + (location.port || "80");
+  const hashP = new URLSearchParams((location.hash || "").replace(/^#/, ""));
+  const queryP = new URLSearchParams(location.search);
+  const pairKey = hashP.get("p") || queryP.get("p") || hashP.get("t") || queryP.get("t") || "";
   try {
-    if (hashTok || queryTok) history.replaceState(null, "", location.pathname);
+    if (pairKey) history.replaceState(null, "", location.pathname);
   } catch {}
+
+  let token = "";
+  let pairCode = "";
+  let approved = false;
+  let activeTab = "drop";
+  let pollTimer = null;
+  let draggingVol = false;
+  let draggingBr = false;
+  let volTimer = null;
+  let brTimer = null;
+
+  function deviceLabel() {
+    const ua = navigator.userAgent || "";
+    if (/iPhone/i.test(ua)) return "iPhone";
+    if (/iPad/i.test(ua)) return "iPad";
+    if (/Android/i.test(ua)) return "Android";
+    return isTr ? "Telefon" : "Phone";
+  }
+
   function setStatus(msg, ok) {
     const s = $("status"); s.textContent = msg; s.className = "status " + (ok ? "ok" : "err");
   }
@@ -661,6 +1169,103 @@ const LAN_WEB_HTML: &str = r#"<!doctype html>
     if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
     return (n / 1048576).toFixed(1) + " MB";
   }
+  function showGate(title, desc, code) {
+    $("gateCard").classList.remove("hidden");
+    $("appBody").classList.add("hidden");
+    $("gateTitle").textContent = title;
+    $("gateDesc").textContent = desc;
+    if (code) {
+      $("gateCode").textContent = code;
+      $("gateCode").classList.remove("hidden");
+    } else {
+      $("gateCode").classList.add("hidden");
+    }
+  }
+  function showApp() {
+    $("gateCard").classList.add("hidden");
+    $("appBody").classList.remove("hidden");
+  }
+  function switchTab(tab) {
+    activeTab = tab;
+    $("tabDrop").classList.toggle("active", tab === "drop");
+    $("tabRemote").classList.toggle("active", tab === "remote");
+    $("paneDrop").classList.toggle("hidden", tab !== "drop");
+    $("paneRemote").classList.toggle("hidden", tab !== "remote");
+    schedulePoll();
+  }
+  $("tabDrop").onclick = () => switchTab("drop");
+  $("tabRemote").onclick = () => switchTab("remote");
+
+  function applyRemoteState(r) {
+    if (!r) return;
+    const m = r.media || {};
+    $("mediaTitle").textContent = m.hasMedia && m.title ? m.title : T.noMedia;
+    $("mediaArtist").textContent = m.hasMedia && m.artist ? m.artist : "";
+    $("btnPlay").textContent = m.isPlaying ? "⏸" : "▶";
+    if (!draggingVol && typeof r.volume === "number") {
+      $("volRange").value = String(r.volume);
+      $("volVal").textContent = r.volume + "%";
+    }
+    $("btnMute").textContent = r.muted ? T.muteOn : T.muteOff;
+    if (!draggingBr && typeof r.brightness === "number") {
+      $("brRange").value = String(r.brightness);
+      $("brVal").textContent = r.brightness + "%";
+    }
+    const awake = !!r.keepAwake;
+    $("btnAwake").classList.toggle("on", awake);
+    $("awakeState").textContent = awake ? T.on : T.off;
+  }
+
+  async function sendRemote(action, value) {
+    if (!approved || !token) return;
+    try {
+      const body = value === undefined ? { action } : { action, value };
+      const res = await fetch("/api/remote", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Drop-Token": token },
+        body: JSON.stringify(body)
+      });
+      if (res.status === 403) { approved = false; showGate(T.rejTitle, T.rejDesc, ""); return; }
+      if (!res.ok) { setStatus(T.err, false); return; }
+      const data = await res.json();
+      if (data && data.remote) applyRemoteState(data.remote);
+    } catch { setStatus(T.err, false); }
+  }
+
+  $("btnPrev").onclick = () => sendRemote("media_prev");
+  $("btnPlay").onclick = () => sendRemote("media_play_pause");
+  $("btnNext").onclick = () => sendRemote("media_next");
+  $("btnVolDown").onclick = () => sendRemote("vol_down");
+  $("btnVolUp").onclick = () => sendRemote("vol_up");
+  $("btnMute").onclick = () => sendRemote("vol_mute");
+  $("btnBrDown").onclick = () => sendRemote("bright_down");
+  $("btnBrUp").onclick = () => sendRemote("bright_up");
+  $("btnSlidePrev").onclick = () => sendRemote("slide_prev");
+  $("btnSlideNext").onclick = () => sendRemote("slide_next");
+  $("btnSlideSpace").onclick = () => sendRemote("slide_space");
+  $("btnSlideEsc").onclick = () => sendRemote("slide_esc");
+  $("btnAwake").onclick = () => sendRemote("keep_awake_toggle");
+
+  $("volRange").onpointerdown = () => { draggingVol = true; };
+  $("volRange").onpointerup = () => { draggingVol = false; };
+  $("volRange").oninput = (e) => {
+    const v = Number(e.target.value);
+    $("volVal").textContent = v + "%";
+    clearTimeout(volTimer);
+    volTimer = setTimeout(() => sendRemote("vol_set", v), 90);
+  };
+  $("volRange").onchange = (e) => { draggingVol = false; sendRemote("vol_set", Number(e.target.value)); };
+
+  $("brRange").onpointerdown = () => { draggingBr = true; };
+  $("brRange").onpointerup = () => { draggingBr = false; };
+  $("brRange").oninput = (e) => {
+    const v = Number(e.target.value);
+    $("brVal").textContent = v + "%";
+    clearTimeout(brTimer);
+    brTimer = setTimeout(() => sendRemote("bright_set", v), 90);
+  };
+  $("brRange").onchange = (e) => { draggingBr = false; sendRemote("bright_set", Number(e.target.value)); };
+
   function uploadOne(file) {
     return new Promise((resolve) => {
       const xhr = new XMLHttpRequest();
@@ -713,11 +1318,21 @@ const LAN_WEB_HTML: &str = r#"<!doctype html>
     } catch { setStatus(T.err, false); }
   }
   async function refresh() {
-    if (document.hidden) return;
+    if (document.hidden || !token) return;
+    if (!approved) {
+      await pollPairStatus();
+      return;
+    }
     try {
       const res = await fetch("/api/state", { headers: { "X-Drop-Token": token } });
+      if (res.status === 403) {
+        approved = false;
+        showGate(T.rejTitle, T.rejDesc, "");
+        return;
+      }
       if (!res.ok) return;
       const data = await res.json();
+      if (data.remote) applyRemoteState(data.remote);
       const fl = $("fileList"); fl.textContent = "";
       if (!data.files || data.files.length === 0) {
         const d = document.createElement("div"); d.className = "empty"; d.textContent = T.noFiles; fl.appendChild(d);
@@ -749,8 +1364,74 @@ const LAN_WEB_HTML: &str = r#"<!doctype html>
       }
     } catch {}
   }
-  refresh();
-  setInterval(refresh, 2500);
+
+  async function pollPairStatus() {
+    try {
+      const res = await fetch("/api/pair-status", { headers: { "X-Drop-Token": token } });
+      if (!res.ok) {
+        sessionStorage.removeItem(storeKey);
+        showGate(T.usedTitle, T.usedDesc, "");
+        return;
+      }
+      const data = await res.json();
+      if (data.status === "approved") {
+        approved = true;
+        showApp();
+        await refresh();
+        schedulePoll();
+      } else if (data.status === "pending") {
+        pairCode = data.code || pairCode;
+        showGate(T.waitTitle, T.waitDesc, pairCode);
+      } else {
+        sessionStorage.removeItem(storeKey);
+        showGate(T.rejTitle, T.rejDesc, "");
+      }
+    } catch {}
+  }
+
+  function schedulePoll() {
+    if (pollTimer) clearInterval(pollTimer);
+    const ms = !approved ? 1200 : activeTab === "remote" ? 1800 : 2500;
+    pollTimer = setInterval(refresh, ms);
+  }
+
+  async function init() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(storeKey) || "null");
+      if (saved && saved.token && !pairKey) {
+        token = saved.token;
+        pairCode = saved.code || "";
+        await pollPairStatus();
+        schedulePoll();
+        return;
+      }
+    } catch {}
+    if (!pairKey) {
+      showGate(T.usedTitle, T.usedDesc, "");
+      return;
+    }
+    try {
+      const res = await fetch("/api/pair", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Pair-Key": pairKey },
+        body: JSON.stringify({ device: deviceLabel() })
+      });
+      if (!res.ok) {
+        showGate(T.usedTitle, T.usedDesc, "");
+        return;
+      }
+      const data = await res.json();
+      token = data.sessionToken;
+      pairCode = data.code;
+      sessionStorage.setItem(storeKey, JSON.stringify({ token, code: pairCode }));
+      showGate(T.waitTitle, T.waitDesc, pairCode);
+      schedulePoll();
+    } catch {
+      showGate(T.rejTitle, T.rejDesc, "");
+    }
+  }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+  init();
 })();
 </script>
 </body>
@@ -762,7 +1443,9 @@ const LAN_WEB_HTML: &str = r#"<!doctype html>
 
 struct LanConnCtx {
     app: AppHandle,
-    token: String,
+    pair_key: Arc<Mutex<Option<String>>>,
+    pairing: Arc<Mutex<LanPairingState>>,
+    remote_limiter: Arc<Mutex<RemoteRateLimiter>>,
     phone_connected: Arc<AtomicBool>,
     last_activity: Arc<Mutex<Instant>>,
     shared_files: Arc<Mutex<Vec<DropSharedFile>>>,
@@ -818,24 +1501,114 @@ fn handle_lan_client(mut stream: TcpStream, peer_ip: IpAddr, ctx: &LanConnCtx) {
     };
     let query = parse_query(query_str);
 
-    // Serve the static shell without requiring the token so `#t=<token>` never
+    // Serve the static shell without requiring the token so `#p=<pair_key>` never
     // leaves the browser in plaintext HTTP request lines. All /api/* routes
-    // strictly require the token.
+    // strictly require pairing + PC approval.
     if method == "GET" && path == "/" {
-        write_http_response(&mut stream, "200 OK", "text/html; charset=utf-8", LAN_WEB_HTML.as_bytes());
+        write_http_html_csp(&mut stream, LAN_WEB_HTML.as_bytes());
         return;
     }
 
     let mut header_token = String::new();
+    let mut header_pair_key = String::new();
+    let mut header_host = String::new();
+    let mut header_origin = String::new();
     let mut content_length: u64 = 0;
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
             match k.trim().to_ascii_lowercase().as_str() {
                 "x-drop-token" => header_token = v.trim().to_string(),
+                "x-pair-key" => header_pair_key = v.trim().to_string(),
+                "host" => header_host = v.trim().to_string(),
+                "origin" => header_origin = v.trim().to_string(),
                 "content-length" => content_length = v.trim().parse().unwrap_or(0),
                 _ => {}
             }
         }
+    }
+
+    if path.starts_with("/api/") && !is_same_origin_allowed(&header_origin, &header_host) {
+        write_http_response(&mut stream, "403 Forbidden", "text/plain; charset=utf-8", b"Cross-origin blocked");
+        return;
+    }
+
+    // Single-use QR pairing endpoint: consumes pair_key permanently and enters
+    // PendingApproval until the user explicitly approves on the PC.
+    if method == "POST" && path == "/api/pair" {
+        if content_length > PAIR_MAX_BODY_BYTES {
+            write_http_json(&mut stream, "413 Payload Too Large", &serde_json::json!({ "error": "invalid_size" }));
+            return;
+        }
+        let provided_key = if !header_pair_key.is_empty() {
+            header_pair_key.as_str()
+        } else {
+            query.get("p").map(String::as_str).unwrap_or("")
+        };
+        let mut device = "Phone".to_string();
+        if content_length > 0 {
+            let mut body = buf[body_start..].to_vec();
+            while (body.len() as u64) < content_length {
+                let need = (content_length as usize - body.len()).min(chunk.len());
+                match stream.read(&mut chunk[..need]) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => body.extend_from_slice(&chunk[..n]),
+                }
+            }
+            body.truncate(content_length as usize);
+            if let Ok(parsed) = serde_json::from_slice::<serde_json::Value>(&body) {
+                if let Some(d) = parsed.get("device").and_then(|v| v.as_str()) {
+                    device = sanitize_device_label(d);
+                }
+            }
+        }
+        let consume_res = ctx
+            .pair_key
+            .lock()
+            .map(|mut slot| consume_pair_key(&mut slot, provided_key))
+            .unwrap_or(Err("lock_error"));
+        if let Err(reason) = consume_res {
+            let _ = check_and_record_auth_fail(&ctx.auth_failures, peer_ip, true);
+            write_http_json(&mut stream, "403 Forbidden", &serde_json::json!({ "error": reason }));
+            return;
+        }
+        check_and_record_auth_fail(&ctx.auth_failures, peer_ip, false);
+        let (Ok(tok_bytes), Ok(code)) = (random_bytes::<32>(), generate_pair_code()) else {
+            write_http_json(&mut stream, "500 Internal Server Error", &serde_json::json!({ "error": "rng_failed" }));
+            return;
+        };
+        let session_token = hex_encode(&tok_bytes);
+        let now_ms = crate::utils::get_now_ms();
+        if let Ok(mut p) = ctx.pairing.lock() {
+            p.status = ApprovalStatus::Pending;
+            p.session_token = Some(session_token.clone());
+            p.bound_ip = Some(peer_ip);
+            p.device = Some(device.clone());
+            p.code = Some(code.clone());
+            p.requested_at = Some(Instant::now());
+            p.requested_at_ms = now_ms;
+        }
+        if let Ok(mut last) = ctx.last_activity.lock() {
+            *last = Instant::now();
+        }
+        ctx.phone_connected.store(false, Ordering::Relaxed);
+        let pending_info = PendingApprovalInfo {
+            mode: "lan".to_string(),
+            device,
+            peer: peer_ip.to_string(),
+            code: code.clone(),
+            requested_at_ms: now_ms,
+        };
+        let _ = ctx.app.emit("phone-drop-approval-request", &pending_info);
+        write_http_json(
+            &mut stream,
+            "200 OK",
+            &serde_json::json!({
+                "sessionToken": session_token,
+                "code": code,
+                "status": "pending",
+            }),
+        );
+        return;
     }
 
     let provided_token = if !header_token.is_empty() {
@@ -843,7 +1616,22 @@ fn handle_lan_client(mut stream: TcpStream, peer_ip: IpAddr, ctx: &LanConnCtx) {
     } else {
         query.get("t").map(String::as_str).unwrap_or("")
     };
-    if !constant_time_eq(provided_token, &ctx.token) {
+
+    let pair_check = ctx
+        .pairing
+        .lock()
+        .map(|mut p| {
+            expire_lan_pending(&mut p);
+            let tok_ok = p
+                .session_token
+                .as_deref()
+                .is_some_and(|expected| constant_time_eq(provided_token, expected));
+            let ip_ok = p.bound_ip == Some(peer_ip);
+            (tok_ok && ip_ok, p.status, p.code.clone())
+        })
+        .unwrap_or((false, ApprovalStatus::None, None));
+
+    if !pair_check.0 {
         let _ = check_and_record_auth_fail(&ctx.auth_failures, peer_ip, true);
         write_http_response(&mut stream, "403 Forbidden", "text/plain; charset=utf-8", b"Invalid token");
         return;
@@ -854,15 +1642,23 @@ fn handle_lan_client(mut stream: TcpStream, peer_ip: IpAddr, ctx: &LanConnCtx) {
         *last = Instant::now();
     }
 
-    if method == "GET"
-        && (path == "/" || path == "/api/state")
-        && !ctx.phone_connected.swap(true, Ordering::Relaxed)
-    {
-        let _ = ctx.app.emit("phone-drop-connected", true);
+    if method == "GET" && path == "/api/pair-status" {
+        let status_str = match pair_check.1 {
+            ApprovalStatus::Pending => "pending",
+            ApprovalStatus::Approved => "approved",
+            _ => "rejected",
+        };
+        write_http_json(
+            &mut stream,
+            "200 OK",
+            &serde_json::json!({ "status": status_str, "code": pair_check.2 }),
+        );
+        return;
     }
 
-    if method == "GET" && path == "/" {
-        write_http_response(&mut stream, "200 OK", "text/html; charset=utf-8", LAN_WEB_HTML.as_bytes());
+    // All Drop & Remote API routes strictly require explicit PC approval first.
+    if pair_check.1 != ApprovalStatus::Approved {
+        write_http_json(&mut stream, "403 Forbidden", &serde_json::json!({ "error": "approval_required" }));
         return;
     }
 
@@ -885,7 +1681,55 @@ fn handle_lan_client(mut stream: TcpStream, peer_ip: IpAddr, ctx: &LanConnCtx) {
                     .collect()
             })
             .unwrap_or_default();
-        write_http_json(&mut stream, "200 OK", &serde_json::json!({ "files": files, "texts": texts }));
+        write_http_json(
+            &mut stream,
+            "200 OK",
+            &serde_json::json!({
+                "files": files,
+                "texts": texts,
+                "remote": build_remote_status_json(),
+            }),
+        );
+        return;
+    }
+
+    if method == "POST" && path == "/api/remote" {
+        if content_length == 0 || content_length > REMOTE_MAX_BODY_BYTES {
+            write_http_json(&mut stream, "400 Bad Request", &serde_json::json!({ "error": "invalid_size" }));
+            return;
+        }
+        let allowed = ctx
+            .remote_limiter
+            .lock()
+            .map(|mut lim| lim.allow(Instant::now()))
+            .unwrap_or(false);
+        if !allowed {
+            write_http_json(&mut stream, "429 Too Many Requests", &serde_json::json!({ "error": "rate_limited" }));
+            return;
+        }
+        let mut body = buf[body_start..].to_vec();
+        while (body.len() as u64) < content_length {
+            let need = (content_length as usize - body.len()).min(chunk.len());
+            match stream.read(&mut chunk[..need]) {
+                Ok(0) | Err(_) => return,
+                Ok(n) => body.extend_from_slice(&chunk[..n]),
+            }
+        }
+        body.truncate(content_length as usize);
+        let Ok(parsed) = serde_json::from_slice::<serde_json::Value>(&body) else {
+            write_http_json(&mut stream, "400 Bad Request", &serde_json::json!({ "error": "invalid_json" }));
+            return;
+        };
+        let action = parsed.get("action").and_then(|v| v.as_str()).unwrap_or("");
+        let value = parsed.get("value").and_then(|v| v.as_f64());
+        match execute_remote_action(&ctx.app, action, value) {
+            Ok(remote) => {
+                write_http_json(&mut stream, "200 OK", &serde_json::json!({ "ok": true, "remote": remote }));
+            }
+            Err(err) => {
+                write_http_json(&mut stream, "400 Bad Request", &serde_json::json!({ "error": err }));
+            }
+        }
         return;
     }
 
@@ -1113,10 +1957,15 @@ fn start_lan_inner(app: AppHandle) -> Result<LanSessionInfo, String> {
         .map_err(|e| format!("local_addr_failed: {e}"))?
         .port();
     let lan_ip = detect_lan_ip().to_string();
-    let token = hex_encode(&random_bytes::<16>()?);
-    let url = format!("http://{lan_ip}:{port}/#t={token}");
-    let qr_svg = render_qr_svg(&url)?;
+    let initial_pair_key = hex_encode(&random_bytes::<16>()?);
+    let initial_url = format!("http://{lan_ip}:{port}/#p={initial_pair_key}");
+    let initial_qr_svg = render_qr_svg(&initial_url)?;
 
+    let url = Arc::new(Mutex::new(initial_url));
+    let qr_svg = Arc::new(Mutex::new(initial_qr_svg));
+    let pair_key = Arc::new(Mutex::new(Some(initial_pair_key)));
+    let pairing = Arc::new(Mutex::new(LanPairingState::default()));
+    let remote_limiter = Arc::new(Mutex::new(RemoteRateLimiter::default()));
     let stop = Arc::new(AtomicBool::new(false));
     let phone_connected = Arc::new(AtomicBool::new(false));
     let last_activity = Arc::new(Mutex::new(Instant::now()));
@@ -1129,6 +1978,8 @@ fn start_lan_inner(app: AppHandle) -> Result<LanSessionInfo, String> {
         lan_ip,
         port,
         qr_svg,
+        pair_key: Arc::clone(&pair_key),
+        pairing: Arc::clone(&pairing),
         phone_connected: Arc::clone(&phone_connected),
         stop: Arc::clone(&stop),
         last_activity: Arc::clone(&last_activity),
@@ -1146,7 +1997,9 @@ fn start_lan_inner(app: AppHandle) -> Result<LanSessionInfo, String> {
     let per_ip_conns: Arc<Mutex<HashMap<IpAddr, usize>>> = Arc::new(Mutex::new(HashMap::new()));
     let ctx = Arc::new(LanConnCtx {
         app,
-        token,
+        pair_key,
+        pairing,
+        remote_limiter,
         phone_connected,
         last_activity,
         shared_files,
@@ -1372,6 +2225,169 @@ pub fn phone_drop_open_folder() -> Result<(), String> {
     tauri_plugin_opener::open_path(dir, None::<&str>).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+pub fn phone_drop_rotate_lan_qr(app: AppHandle) -> Result<LanSessionInfo, String> {
+    let new_pair_key = hex_encode(&random_bytes::<16>()?);
+    let info = {
+        let guard = lan_store().lock().map_err(|_| "lock_error".to_string())?;
+        let Some(ref session) = *guard else {
+            return start_lan_inner(app);
+        };
+        let new_url = format!("http://{}:{}/#p={new_pair_key}", session.lan_ip, session.port);
+        let new_qr = render_qr_svg(&new_url)?;
+        if let Ok(mut u) = session.url.lock() {
+            *u = new_url;
+        }
+        if let Ok(mut q) = session.qr_svg.lock() {
+            *q = new_qr;
+        }
+        if let Ok(mut k) = session.pair_key.lock() {
+            *k = Some(new_pair_key);
+        }
+        if let Ok(mut p) = session.pairing.lock() {
+            *p = LanPairingState::default();
+        }
+        if let Ok(mut last) = session.last_activity.lock() {
+            *last = Instant::now();
+        }
+        session.phone_connected.store(false, Ordering::Relaxed);
+        lan_info_from(session)
+    };
+    Ok(info)
+}
+
+#[tauri::command]
+pub async fn phone_drop_approve_device(app: AppHandle, mode: String) -> Result<PhoneDropSnapshot, String> {
+    if mode == "lan" {
+        let approved = {
+            let guard = lan_store().lock().map_err(|_| "lock_error".to_string())?;
+            if let Some(ref session) = *guard {
+                let mut ok = false;
+                if let Ok(mut p) = session.pairing.lock() {
+                    expire_lan_pending(&mut p);
+                    if p.status == ApprovalStatus::Pending && p.session_token.is_some() {
+                        p.status = ApprovalStatus::Approved;
+                        p.requested_at = None;
+                        ok = true;
+                    }
+                }
+                if ok {
+                    session.phone_connected.store(true, Ordering::Relaxed);
+                    if let Ok(mut last) = session.last_activity.lock() {
+                        *last = Instant::now();
+                    }
+                }
+                ok
+            } else {
+                false
+            }
+        };
+        if approved {
+            let _ = app.emit("phone-drop-connected", true);
+        }
+    } else if mode == "cloud" {
+        let send_ctx = {
+            let guard = cloud_store().lock().map_err(|_| "lock_error".to_string())?;
+            if let Some(ref session) = *guard {
+                let mut code_opt = None;
+                if let Ok(mut p) = session.pairing.lock() {
+                    expire_cloud_pending(&mut p);
+                    if p.status == ApprovalStatus::Pending {
+                        p.status = ApprovalStatus::Approved;
+                        p.requested_at = None;
+                        code_opt = p.code.clone();
+                    }
+                }
+                code_opt.map(|code| {
+                    (
+                        session.room_id.clone(),
+                        session.room_token.clone(),
+                        session.aes_key,
+                        code,
+                    )
+                })
+            } else {
+                None
+            }
+        };
+        if let Some((room_id, room_token, aes_key, code)) = send_ctx {
+            let _ = app.emit("phone-drop-connected", true);
+            let ack = serde_json::json!({ "approved": true, "code": code });
+            let ack_bytes = serde_json::to_vec(&ack).unwrap_or_default();
+            let status_bytes = serde_json::to_vec(&build_remote_status_json()).unwrap_or_default();
+            tauri::async_runtime::spawn(async move {
+                let _ = upload_cloud_item(
+                    &room_id,
+                    &room_token,
+                    &aes_key,
+                    "pair_ack",
+                    serde_json::json!({ "type": "pair_ack" }),
+                    &ack_bytes,
+                )
+                .await;
+                let _ = upload_cloud_item(
+                    &room_id,
+                    &room_token,
+                    &aes_key,
+                    "status",
+                    serde_json::json!({ "type": "status" }),
+                    &status_bytes,
+                )
+                .await;
+            });
+        }
+    }
+    Ok(phone_drop_state())
+}
+
+#[tauri::command]
+pub async fn phone_drop_reject_device(app: AppHandle, mode: String) -> Result<PhoneDropSnapshot, String> {
+    if mode == "lan" {
+        if let Ok(guard) = lan_store().lock() {
+            if let Some(ref session) = *guard {
+                if let Ok(mut p) = session.pairing.lock() {
+                    p.status = ApprovalStatus::Rejected;
+                    p.session_token = None;
+                    p.bound_ip = None;
+                    p.device = None;
+                    p.code = None;
+                    p.requested_at = None;
+                }
+                session.phone_connected.store(false, Ordering::Relaxed);
+            }
+        }
+    } else if mode == "cloud" {
+        let send_ctx = {
+            let guard = cloud_store().lock().ok();
+            guard.and_then(|g| {
+                g.as_ref().map(|s| {
+                    if let Ok(mut p) = s.pairing.lock() {
+                        p.status = ApprovalStatus::Rejected;
+                        p.device = None;
+                        p.code = None;
+                        p.requested_at = None;
+                    }
+                    (s.room_id.clone(), s.room_token.clone(), s.aes_key)
+                })
+            })
+        };
+        if let Some((room_id, room_token, aes_key)) = send_ctx {
+            let ack_bytes = serde_json::to_vec(&serde_json::json!({ "approved": false })).unwrap_or_default();
+            let _ = upload_cloud_item(
+                &room_id,
+                &room_token,
+                &aes_key,
+                "pair_ack",
+                serde_json::json!({ "type": "pair_ack" }),
+                &ack_bytes,
+            )
+            .await;
+            let _ = phone_drop_stop_cloud(app).await;
+        }
+    }
+    Ok(phone_drop_state())
+}
+
 // ---------------------------------------------------------------------------
 // Lifetime Cloud E2EE Drop + Live Universal Clipboard (Server-Gated!)
 // ---------------------------------------------------------------------------
@@ -1381,6 +2397,10 @@ pub fn phone_drop_open_folder() -> Result<(), String> {
 struct CreateRoomReply {
     room_id: String,
     room_token: String,
+    #[serde(default)]
+    pc_token: Option<String>,
+    #[serde(default)]
+    pair_token: Option<String>,
     expires_at: i64,
     share_base_url: String,
 }
@@ -1408,10 +2428,12 @@ pub fn phone_drop_has_lifetime_key(app: AppHandle) -> bool {
     crate::commands::find_lifetime_license_key(&app).is_some()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_cloud_poller(
     room_id: String,
     room_token: String,
     aes_key: [u8; 32],
+    pairing: Arc<Mutex<CloudPairingState>>,
     stop: Arc<AtomicBool>,
     recent: Arc<Mutex<Vec<DropReceivedItem>>>,
     seen_ids: Arc<Mutex<HashSet<String>>>,
@@ -1422,8 +2444,29 @@ fn spawn_cloud_poller(
         let state_url = format!("{DROP_WORKER_BASE}/v1/drop/room/{room_id}/state");
         let max_blob_bytes = (CLOUD_MAX_FILE_BYTES as usize).saturating_add(128);
         let mut retry_counts: HashMap<String, u8> = HashMap::new();
+        let mut seen_cmd_ids: HashSet<String> = HashSet::new();
+        let mut remote_limiter = RemoteRateLimiter::default();
+        let mut last_remote_at: Option<Instant> = None;
+        let mut last_status_push = Instant::now() - Duration::from_secs(60);
+        let mut last_status_json = String::new();
         while !stop.load(Ordering::Relaxed) && !crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
-            let sleep_ms = if crate::power_mode::battery_lite() { 4500 } else { 2500 };
+            let (is_pending, is_approved) = pairing
+                .lock()
+                .map(|mut p| {
+                    expire_cloud_pending(&mut p);
+                    (p.status == ApprovalStatus::Pending, p.status == ApprovalStatus::Approved)
+                })
+                .unwrap_or((false, false));
+            let remote_hot = last_remote_at.is_some_and(|t| t.elapsed() < Duration::from_secs(15));
+            let sleep_ms = if is_pending || remote_hot {
+                550
+            } else if crate::power_mode::battery_lite() {
+                4500
+            } else if is_approved {
+                1800
+            } else {
+                3000
+            };
             tokio::time::sleep(Duration::from_millis(sleep_ms)).await;
             if stop.load(Ordering::Relaxed) {
                 break;
@@ -1452,6 +2495,7 @@ fn spawn_cloud_poller(
             }
             let Ok(state) = resp.json::<CloudStateReply>().await else { continue };
 
+            let mut pushed_status_this_tick = false;
             for item in state.items {
                 if item.from != "phone" || !is_valid_drop_id(&item.id) {
                     continue;
@@ -1533,7 +2577,87 @@ fn spawn_cloud_poller(
                 };
 
                 let mut processed = false;
-                if item.kind == "clip" {
+                if item.kind == "pair_req" {
+                    if let Ok(req) = serde_json::from_slice::<serde_json::Value>(&plain) {
+                        let device = sanitize_device_label(
+                            req.get("device").and_then(|v| v.as_str()).unwrap_or("Phone"),
+                        );
+                        let raw_code = req.get("code").and_then(|v| v.as_str()).unwrap_or("");
+                        let code = if raw_code.len() == 4 && raw_code.bytes().all(|b| b.is_ascii_digit()) {
+                            raw_code.to_string()
+                        } else {
+                            generate_pair_code().unwrap_or_else(|_| "0000".to_string())
+                        };
+                        let now_ms = crate::utils::get_now_ms();
+                        let should_emit = pairing
+                            .lock()
+                            .map(|mut p| {
+                                if p.status == ApprovalStatus::Approved {
+                                    false
+                                } else {
+                                    p.status = ApprovalStatus::Pending;
+                                    p.device = Some(device.clone());
+                                    p.code = Some(code.clone());
+                                    p.requested_at = Some(Instant::now());
+                                    p.requested_at_ms = now_ms;
+                                    true
+                                }
+                            })
+                            .unwrap_or(false);
+                        if should_emit {
+                            let info = PendingApprovalInfo {
+                                mode: "cloud".to_string(),
+                                device,
+                                peer: "E2EE Cloud".to_string(),
+                                code,
+                                requested_at_ms: now_ms,
+                            };
+                            let _ = app.emit("phone-drop-approval-request", &info);
+                        }
+                    }
+                    processed = true;
+                } else if item.kind == "remote" {
+                    let approved = pairing
+                        .lock()
+                        .map(|mut p| {
+                            expire_cloud_pending(&mut p);
+                            p.status == ApprovalStatus::Approved
+                        })
+                        .unwrap_or(false);
+                    if approved {
+                        if let Ok(cmd) = serde_json::from_slice::<serde_json::Value>(&plain) {
+                            let cmd_id = cmd.get("cmdId").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            let action = cmd.get("action").and_then(|v| v.as_str()).unwrap_or("");
+                            let value = cmd.get("value").and_then(|v| v.as_f64());
+                            let ts = cmd.get("ts").and_then(|v| v.as_i64()).unwrap_or(0);
+                            let now_ms = crate::utils::get_now_ms();
+                            let fresh = ts == 0 || (now_ms - ts).abs() <= REMOTE_CMD_MAX_AGE_MS;
+                            let dup = !cmd_id.is_empty() && !seen_cmd_ids.insert(cmd_id);
+                            if seen_cmd_ids.len() > 256 {
+                                seen_cmd_ids.clear();
+                            }
+                            if fresh && !dup && remote_limiter.allow(Instant::now()) {
+                                if let Ok(status_val) = execute_remote_action(&app, action, value) {
+                                    last_remote_at = Some(Instant::now());
+                                    let serialized = serde_json::to_string(&status_val).unwrap_or_default();
+                                    let _ = upload_cloud_item(
+                                        &room_id,
+                                        &room_token,
+                                        &aes_key,
+                                        "status",
+                                        serde_json::json!({ "type": "status" }),
+                                        serialized.as_bytes(),
+                                    )
+                                    .await;
+                                    last_status_json = serialized;
+                                    last_status_push = Instant::now();
+                                    pushed_status_this_tick = true;
+                                }
+                            }
+                        }
+                    }
+                    processed = true;
+                } else if item.kind == "clip" {
                     let Ok(text) = String::from_utf8(plain) else {
                         if let Ok(mut s) = seen_ids.lock() { s.insert(item.id.clone()); }
                         continue;
@@ -1619,6 +2743,27 @@ fn spawn_cloud_poller(
                     }
                 }
             }
+
+            if !pushed_status_this_tick
+                && is_approved
+                && last_status_push.elapsed() >= Duration::from_secs(6)
+            {
+                let status_val = build_remote_status_json();
+                let serialized = serde_json::to_string(&status_val).unwrap_or_default();
+                if serialized != last_status_json {
+                    let _ = upload_cloud_item(
+                        &room_id,
+                        &room_token,
+                        &aes_key,
+                        "status",
+                        serde_json::json!({ "type": "status" }),
+                        serialized.as_bytes(),
+                    )
+                    .await;
+                    last_status_json = serialized;
+                }
+                last_status_push = Instant::now();
+            }
         }
     });
 }
@@ -1668,25 +2813,30 @@ pub async fn phone_drop_start_cloud(app: AppHandle) -> Result<CloudSessionInfo, 
         return Err("cloud_invalid_share_url".to_string());
     };
 
+    let pc_token = created.pc_token.unwrap_or(created.room_token);
+    let qr_token = created.pair_token.unwrap_or_else(|| pc_token.clone());
+
     let aes_key = random_bytes::<32>()?;
     let key_b64 = URL_SAFE_NO_PAD.encode(aes_key);
     let share_url = format!(
         "{}{}?t={}#k={}",
-        share_base, created.room_id, created.room_token, key_b64
+        share_base, created.room_id, qr_token, key_b64
     );
     let qr_svg = render_qr_svg(&share_url)?;
 
+    let pairing = Arc::new(Mutex::new(CloudPairingState::default()));
     let stop = Arc::new(AtomicBool::new(false));
     let recent = Arc::new(Mutex::new(Vec::new()));
     let seen_ids = Arc::new(Mutex::new(HashSet::new()));
 
     let session = CloudSession {
         room_id: created.room_id.clone(),
-        room_token: created.room_token.clone(),
+        room_token: pc_token.clone(),
         aes_key,
         share_url,
         qr_svg,
         expires_at: created.expires_at,
+        pairing: Arc::clone(&pairing),
         stop: Arc::clone(&stop),
         recent: Arc::clone(&recent),
         app: app.clone(),
@@ -1702,8 +2852,9 @@ pub async fn phone_drop_start_cloud(app: AppHandle) -> Result<CloudSessionInfo, 
 
     spawn_cloud_poller(
         created.room_id,
-        created.room_token,
+        pc_token,
         aes_key,
+        pairing,
         stop,
         recent,
         seen_ids,
@@ -1968,5 +3119,71 @@ mod tests {
         // Flipping one byte must fail authentication.
         ct[0] ^= 0x01;
         assert!(aes_decrypt(&key, &iv, &ct).is_err());
+    }
+
+    #[test]
+    fn remote_action_allowlist_blocks_power_commands() {
+        for ok in [
+            "media_play_pause",
+            "media_next",
+            "media_prev",
+            "vol_up",
+            "vol_down",
+            "vol_set",
+            "vol_mute",
+            "bright_up",
+            "bright_down",
+            "bright_set",
+            "slide_prev",
+            "slide_next",
+            "slide_space",
+            "slide_esc",
+            "keep_awake_toggle",
+        ] {
+            assert_eq!(parse_remote_action(ok), Ok(ok));
+        }
+        for bad in [
+            "shutdown",
+            "restart",
+            "sleep",
+            "hibernate",
+            "lock",
+            "logoff",
+            "quit",
+            "exec",
+            "",
+        ] {
+            assert_eq!(parse_remote_action(bad), Err("action_not_allowed"));
+        }
+    }
+
+    #[test]
+    fn remote_rate_limiter_caps_burst() {
+        let mut lim = RemoteRateLimiter::default();
+        let now = Instant::now();
+        for _ in 0..REMOTE_RATE_LIMIT {
+            assert!(lim.allow(now));
+        }
+        assert!(!lim.allow(now));
+    }
+
+    #[test]
+    fn single_use_pair_key_cannot_be_reused() {
+        let mut slot = Some("secret-once-123".to_string());
+        assert_eq!(consume_pair_key(&mut slot, "wrong"), Err("invalid_pair_key"));
+        assert!(slot.is_some());
+        assert_eq!(consume_pair_key(&mut slot, "secret-once-123"), Ok(()));
+        assert!(slot.is_none());
+        assert_eq!(consume_pair_key(&mut slot, "secret-once-123"), Err("pair_key_used"));
+    }
+
+    #[test]
+    fn same_origin_filter_blocks_cross_origin() {
+        assert!(is_same_origin_allowed("", "192.168.1.5:51234"));
+        assert!(is_same_origin_allowed("http://192.168.1.5:51234", "192.168.1.5:51234"));
+        assert!(is_same_origin_allowed("HTTP://192.168.1.5:51234", "192.168.1.5:51234"));
+        assert!(!is_same_origin_allowed("https://evil.example", "192.168.1.5:51234"));
+        assert!(!is_same_origin_allowed("http://192.168.1.5:9999", "192.168.1.5:51234"));
+        assert!(!is_same_origin_allowed("null", "192.168.1.5:51234"));
     }
 }

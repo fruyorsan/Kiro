@@ -802,10 +802,20 @@ function App() {
         })
         .catch(() => setPhoneDropActive(lanOn));
     });
+    const offApproval = listen("phone-drop-approval-request", () => {
+      if (!alive) return;
+      setPhoneDropActive(true);
+      setPhoneDropPinned(true);
+      setCcView('main');
+      setCcPage(2);
+      setKiroMode('command-center');
+      setIsHovered(true);
+    });
     return () => {
       alive = false;
       void offLan.then((fn) => fn());
       void offCloud.then((fn) => fn());
+      void offApproval.then((fn) => fn());
     };
   }, []);
   const showConnections = !settingsLegacyMode && ccView !== 'main';
@@ -2203,6 +2213,10 @@ function App() {
   }, []);
 
   const breathActive = wellbeingOpen && wellbeingTab === "breath";
+
+  useEffect(() => {
+    setWidgetTip(null);
+  }, [ccPage, kiroMode]);
 
   const phoneDropHeld =
     kiroMode === 'command-center' && ccPage === 2 && (phoneDropPinned || phoneDropPickerOpen);
@@ -5136,8 +5150,9 @@ function App() {
                           setAiOpen(false);
                           setWellbeingOpen(false);
                           setBreathPinned(false);
+                          setWidgetTip(null);
                           setCcView('main');
-                          setPhoneDropPinned(false);
+                          setPhoneDropPinned(true);
                           setCcPage(2);
                         }}
                       >

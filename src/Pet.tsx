@@ -1170,7 +1170,7 @@ export function Pet() {
     >
       {following && roamHover && roaming ? (
         <div className="pet-bubble is-stop-pill" aria-hidden="true">
-          {t.roamStopPill}
+          <Pause size={10} />
         </div>
       ) : (
         following &&
@@ -1192,11 +1192,10 @@ export function Pet() {
         onContextMenu={(e) => {
           if (roaming) e.preventDefault();
         }}
-        title={roaming ? t.menuRoamStop : undefined}
       >
         <div
           className="pet-flip"
-          style={{ transform: `rotate(${roaming ? tilt : 0}deg) scaleX(${flipDir})` }}
+          style={{ transform: `rotate(${tilt}deg) scaleX(${flipDir})` }}
         >
           {petSvg}
         </div>

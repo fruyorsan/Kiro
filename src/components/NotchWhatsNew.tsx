@@ -50,6 +50,7 @@ interface Props {
 
 export function NotchWhatsNew({ version, onClose }: Props) {
   const t = useT();
+  const lang = currentLanguage();
   const [notes, setNotes] = useState<Note[] | null>(null);
 
   useEffect(() => {
@@ -57,9 +58,10 @@ export function NotchWhatsNew({ version, onClose }: Props) {
 
     // Notes written in the repo win: they follow the interface language, which
     // the published release body (English, written by CI) cannot.
-    const bundled = RELEASE_NOTES[version];
+    const cleanVersion = version.replace(/^v/i, "");
+    const bundled = RELEASE_NOTES[cleanVersion] ?? RELEASE_NOTES[version];
     if (bundled) {
-      const list = bundled[currentLanguage()] ?? bundled.en;
+      const list = bundled[lang] ?? bundled.en;
       if (list && list.length > 0) {
         setNotes(parseNotes(list.join("\n")));
         return () => {
@@ -79,7 +81,7 @@ export function NotchWhatsNew({ version, onClose }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [version]);
+  }, [version, lang]);
 
   // Nothing yet from the network: show the local bullets rather than an empty
   // card. The fallback is a `\n`-separated list so it uses the same layout.

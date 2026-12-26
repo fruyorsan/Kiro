@@ -43,13 +43,25 @@ export interface DropReceivedItem {
   timestampMs: number;
 }
 
+export interface PendingApprovalInfo {
+  mode: "lan" | "cloud";
+  device: string;
+  peer: string;
+  code: string;
+  requestedAtMs: number;
+}
+
 export interface LanSessionInfo {
   active: boolean;
   url: string;
   lanIp: string;
   port: number;
   qrSvg: string;
+  qrConsumed?: boolean;
   phoneConnected?: boolean;
+  pairedDevice?: string | null;
+  remoteApproved?: boolean;
+  pendingApproval?: PendingApprovalInfo | null;
   sharedFiles: DropSharedFile[];
   recent: DropReceivedItem[];
 }
@@ -61,6 +73,9 @@ export interface CloudSessionInfo {
   qrSvg: string;
   expiresAt: number;
   liveClipboard: boolean;
+  pairedDevice?: string | null;
+  remoteApproved?: boolean;
+  pendingApproval?: PendingApprovalInfo | null;
   recent: DropReceivedItem[];
 }
 
@@ -280,12 +295,22 @@ export function NotchPhoneDrop({
     const unlistenConnected = listen<boolean>("phone-drop-connected", () => {
       setLan((cur) => (cur ? { ...cur, phoneConnected: true } : cur));
       flashStatus(t("drop.phoneConnected"));
+      void refreshState();
+    });
+    const unlistenApproval = listen<PendingApprovalInfo>("phone-drop-approval-request", (event) => {
+      if (event.payload?.mode === "cloud") {
+        setMode("cloud");
+      } else if (event.payload?.mode === "lan") {
+        setMode("lan");
+      }
+      void refreshState();
     });
     return () => {
       void unlistenEvent.then((fn) => fn());
       void unlistenCloudClosed.then((fn) => fn());
       void unlistenLanClosed.then((fn) => fn());
       void unlistenConnected.then((fn) => fn());
+      void unlistenApproval.then((fn) => fn());
     };
   }, [onActiveChange, refreshState, flashStatus, t]);
 
@@ -391,7 +416,55 @@ export function NotchPhoneDrop({
     }
   };
 
+  const approveDevice = async (targetMode: "lan" | "cloud") => {
+    setBusy(true);
+    try {
+      const snap = await invoke<{ lan: LanSessionInfo | null; cloud: CloudSessionInfo | null }>(
+        "phone_drop_approve_device",
+        { mode: targetMode }
+      );
+      setLan(snap.lan);
+      setCloud(snap.cloud);
+      flashStatus(t("drop.approval.approved"));
+    } catch {
+      setError(t("drop.error.send"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const rejectDevice = async (targetMode: "lan" | "cloud") => {
+    setBusy(true);
+    try {
+      const snap = await invoke<{ lan: LanSessionInfo | null; cloud: CloudSessionInfo | null }>(
+        "phone_drop_reject_device",
+        { mode: targetMode }
+      );
+      setLan(snap.lan);
+      setCloud(snap.cloud);
+      flashStatus(t("drop.approval.rejected"));
+    } catch {
+      setError(t("drop.error.send"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const rotateLanQr = async () => {
+    setBusy(true);
+    try {
+      const info = await invoke<LanSessionInfo>("phone_drop_rotate_lan_qr");
+      setLan(info);
+      flashStatus(t("drop.newQrDone"));
+    } catch {
+      setError(t("drop.error.send"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const activeSession = mode === "lan" ? lan : cloud;
+  const pendingApproval = activeSession?.pendingApproval ?? null;
   const recentList = (activeSession?.recent ?? []).slice(0, 4);
   const showCloudLock = mode === "cloud" && (!lifetimeKnown || cloudGateDenied);
 
@@ -427,6 +500,11 @@ export function NotchPhoneDrop({
             {!lifetimeKnown && <Lock size={10} className="pdrop-seg-lock" />}
           </button>
         </div>
+
+        <span className="pdrop-remote-chip">
+          <Smartphone size={10} />
+          <span>{t("drop.remoteChip")}</span>
+        </span>
 
         <div className="pdrop-head-actions">
           <button
@@ -478,6 +556,42 @@ export function NotchPhoneDrop({
             <Crown size={12} />
             <span>{t("drop.lock.cta")}</span>
           </button>
+        </div>
+      ) : pendingApproval ? (
+        <div className="pdrop-approval-card">
+          <div className="pdrop-approval-top">
+            <ShieldCheck size={15} className="pdrop-ok" />
+            <div className="pdrop-approval-copy">
+              <strong>{t("drop.approval.title")}</strong>
+              <span>
+                {t("drop.approval.desc", {
+                  device: pendingApproval.device,
+                  peer: pendingApproval.peer,
+                })}
+              </span>
+            </div>
+            <div className="pdrop-approval-code">{pendingApproval.code}</div>
+          </div>
+          <div className="pdrop-approval-actions">
+            <button
+              type="button"
+              className="pdrop-approve-btn"
+              disabled={busy}
+              onClick={() => void approveDevice(pendingApproval.mode)}
+            >
+              <Check size={12} />
+              <span>{t("drop.approval.approve")}</span>
+            </button>
+            <button
+              type="button"
+              className="pdrop-reject-btn"
+              disabled={busy}
+              onClick={() => void rejectDevice(pendingApproval.mode)}
+            >
+              <X size={12} />
+              <span>{t("drop.approval.reject")}</span>
+            </button>
+          </div>
         </div>
       ) : (
         <div className="pdrop-body">
@@ -579,17 +693,54 @@ export function NotchPhoneDrop({
               </div>
             )}
 
-            {mode === "lan" && lan?.phoneConnected && (
+            {mode === "cloud" && cloud?.remoteApproved && (
               <div className="pdrop-connected-badge">
                 <Check size={10} />
-                <span>{t("drop.phoneConnected")}</span>
+                <span>{t("drop.remoteReady", { device: cloud.pairedDevice || "Phone" })}</span>
               </div>
             )}
 
-            {mode === "lan" && lan && (
+            {mode === "lan" && lan?.phoneConnected && (
+              <div className="pdrop-status-row">
+                <div className="pdrop-connected-badge">
+                  <Check size={10} />
+                  <span>{t("drop.remoteReady", { device: lan.pairedDevice || "Phone" })}</span>
+                </div>
+                <div className="pdrop-status-actions">
+                  <button
+                    type="button"
+                    className="pdrop-rotate-btn"
+                    disabled={busy}
+                    onClick={() => void rotateLanQr()}
+                  >
+                    <RefreshCw size={10} />
+                    <span>{t("drop.newQr")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="pdrop-stop-link"
+                    onClick={() => void stopLan()}
+                  >
+                    {t("drop.stop")}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {mode === "lan" && lan && !lan.phoneConnected && (
               <div className="pdrop-hint-row">
                 <Smartphone size={11} />
-                <span>{t("drop.lanHint")}</span>
+                <span>{lan.qrConsumed ? t("drop.qrUsed") : t("drop.lanHint")}</span>
+                {lan.qrConsumed && (
+                  <button
+                    type="button"
+                    className="pdrop-rotate-btn"
+                    disabled={busy}
+                    onClick={() => void rotateLanQr()}
+                  >
+                    {t("drop.newQr")}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="pdrop-stop-link"

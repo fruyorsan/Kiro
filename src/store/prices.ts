@@ -32,10 +32,10 @@ import {
  */
 export const PRICES_URL = "https://fruyorsan.github.io/Kiro/prices.json";
 
-const CACHE_KEY = "kiro-store-prices-v2";
+const CACHE_KEY = "kiro-store-prices-v3";
 // Short enough that a sale (or its removal) reaches installed copies quickly;
 // the document is a few KB of static JSON on a CDN.
-const REFRESH_MS = 30 * 60 * 1000;
+const REFRESH_MS = 2 * 60 * 1000;
 
 /**
  * A price change that ships in the app must not be undone by a cached or

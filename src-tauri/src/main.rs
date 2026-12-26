@@ -395,7 +395,10 @@ fn main() {
             phone_drop::phone_drop_cloud_send_files,
             phone_drop::phone_drop_cloud_send_text,
             phone_drop::phone_drop_set_live_clipboard,
-            phone_drop::phone_drop_has_lifetime_key
+            phone_drop::phone_drop_has_lifetime_key,
+            phone_drop::phone_drop_approve_device,
+            phone_drop::phone_drop_reject_device,
+            phone_drop::phone_drop_rotate_lan_qr
         ])
         .setup(|app| {
             init_taskbar_marker(app.handle());

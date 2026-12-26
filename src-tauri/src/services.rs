@@ -1040,6 +1040,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                     last_volume = vol;
                     last_muted = muted.into();
                     crate::state::CURRENT_VOLUME.store((vol * 100.0) as u32, Ordering::Relaxed);
+                    crate::state::CURRENT_MUTED.store(last_muted, Ordering::Relaxed);
                 }
             }
 
@@ -1176,6 +1177,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                         if (vol - last_volume).abs() > 0.001 || is_muted != last_muted {
                             last_volume = vol; last_muted = is_muted;
                             crate::state::CURRENT_VOLUME.store((vol * 100.0) as u32, Ordering::Relaxed);
+                            crate::state::CURRENT_MUTED.store(is_muted, Ordering::Relaxed);
                             wake_overlay(&handle_system);
                             let _ = handle_system.emit("volume-change", VolumeChangeEvent { volume: vol, is_muted });
                             hide_osd("kiro-volume-overlay-enabled");

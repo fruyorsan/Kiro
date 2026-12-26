@@ -210,12 +210,17 @@ type PetMood = "roam" | "happy" | "alert" | "curled" | "tongue" | "webdrop" | "s
 interface CrabSpec {
   active: boolean;
   x: number;
+  vx: number;
   dir: 1 | -1;
   speed: number;
   walkPhase: number;
   pauseTimer: number;
   hopY: number;
   hopVy: number;
+  squashX: number;
+  squashY: number;
+  dirCooldown: number;
+  idleGlanceTimer: number;
   mood: PetMood;
   moodTimer: number;
   petCooldown: number;
@@ -2222,12 +2227,17 @@ export const SeasonLayer = memo(function SeasonLayer({
     crab: {
       active: false,
       x: 80,
+      vx: 0,
       dir: 1,
       speed: 24,
       walkPhase: 0,
       pauseTimer: 0,
       hopY: 0,
       hopVy: 0,
+      squashX: 1,
+      squashY: 1,
+      dirCooldown: 0,
+      idleGlanceTimer: 2.2,
       mood: "roam",
       moodTimer: 0,
       petCooldown: 0,
@@ -3305,19 +3315,13 @@ export const SeasonLayer = memo(function SeasonLayer({
           cr.petCooldown = 1.65;
           cr.hopVy = -86;
           cr.hopY = -1;
+          cr.squashX = 0.90;
+          cr.squashY = 1.12;
           const nextH = addHappiness(3);
           const friendship = recordPetLove();
           setHappiness(nextH);
           broadcastPetState(nextH, friendship);
           cr.scaleBoost = 0.16;
-          if (!cr.speechTimer || cr.speechTimer <= 0) {
-            const tr = dateLocale().startsWith("tr");
-            const rubLines = tr
-              ? ["Mırrr ♥", "Çok rahatlatıcı ♥", "Okşama zamanı ♥", "Huzur ♥"]
-              : ["Purrr ♥", "So soothing ♥", "Cozy pats ♥", "Bliss ♥"];
-            cr.speechText = rubLines[Math.floor(Math.random() * rubLines.length)];
-            cr.speechTimer = 1.6;
-          }
         } else if (pDist < 54 && velocity >= 220 && cr.mood === "roam") {
           if (pSeason === "leaves") {
             cr.mood = "curled";
@@ -3341,9 +3345,13 @@ export const SeasonLayer = memo(function SeasonLayer({
             cr.moodTimer = 1.1;
             cr.dir = rx > cr.x ? -1 : 1;
           }
-        } else if (pDist < 75 && velocity < 140 && !cr.sleeping) {
-          // Curious gaze: turns toward a gentle nearby cursor.
-          cr.dir = rx >= cr.x ? 1 : -1;
+        } else if (pDist < 75 && velocity < 140 && !cr.sleeping && Math.abs(rx - cr.x) > 12 && cr.dirCooldown <= 0) {
+          // Curious gaze with hysteresis so the pet never flips jitterily.
+          const nextDir: 1 | -1 = rx >= cr.x ? 1 : -1;
+          if (cr.dir !== nextDir) {
+            cr.dir = nextDir;
+            cr.dirCooldown = 0.35;
+          }
         }
       }
     };
@@ -4317,7 +4325,11 @@ export const SeasonLayer = memo(function SeasonLayer({
         }
 
         if (cr.petCooldown > 0) cr.petCooldown = Math.max(0, cr.petCooldown - dt);
+        if (cr.dirCooldown > 0) cr.dirCooldown = Math.max(0, cr.dirCooldown - dt);
         if (cr.scaleBoost > 0) cr.scaleBoost = Math.max(0, cr.scaleBoost - dt * 0.9);
+        const squashEase = Math.min(1, dt * 11);
+        cr.squashX += (1 - cr.squashX) * squashEase;
+        cr.squashY += (1 - cr.squashY) * squashEase;
         if (cr.moodTimer > 0) {
           cr.moodTimer = Math.max(0, cr.moodTimer - dt);
           if (cr.moodTimer === 0) {
@@ -4354,31 +4366,51 @@ export const SeasonLayer = memo(function SeasonLayer({
           const moodSpeedMult = moodTier === "ecstatic" ? 1.12 : moodTier === "shy" ? 0.88 : 1;
           const speedMult = (cr.mood === "alert" ? 1.75 : cr.mood === "happy" ? 1.28 : cr.mood === "sweat" ? 0.85 : 1) * tiredSlow * moodSpeedMult;
           const baseSpeed = (pPack?.behavior?.petSpeed ?? (isFlyer ? 28 : isHopper ? 18 : 22)) * speedMult;
+          const velEase = Math.min(1, dt * 8.5);
+          const minX = 22;
+          const maxX = Math.max(minX + 10, sim.w - 22);
 
-          if (cr.sleeping) {
-            // Asleep: stays exactly where it stopped, breathing only.
-            cr.x = clamp(cr.x, 22, Math.max(22, sim.w - 22));
-          } else if (cr.mood === "curled") {
-            // Curled hedgehog stays put until timer finishes
-            cr.x = clamp(cr.x, 22, Math.max(22, sim.w - 22));
+          if (cr.sleeping || cr.mood === "curled") {
+            cr.vx += (0 - cr.vx) * velEase;
+            cr.x = clamp(cr.x + cr.vx * dt, minX, maxX);
           } else if (cr.pauseTimer > 0) {
-            cr.x = clamp(cr.x, 22, Math.max(22, sim.w - 22));
+            cr.vx += (0 - cr.vx) * velEase;
+            cr.x = clamp(cr.x + cr.vx * dt, minX, maxX);
             cr.pauseTimer = Math.max(0, cr.pauseTimer - dt);
+            cr.idleGlanceTimer -= dt;
+            if (cr.idleGlanceTimer <= 0) {
+              cr.idleGlanceTimer = 1.4 + Math.random() * 1.9;
+              if (Math.random() < 0.42 && cr.dirCooldown <= 0) {
+                cr.dir = cr.dir === 1 ? -1 : 1;
+                cr.dirCooldown = 0.35;
+              } else if (cr.hopY === 0 && Math.random() < 0.35) {
+                cr.hopVy = -68;
+                cr.hopY = -0.5;
+                cr.squashX = 0.92;
+                cr.squashY = 1.1;
+              }
+            }
           } else {
-            cr.x += cr.dir * baseSpeed * dt;
-            cr.walkPhase += dt * (isFlyer ? 9 : 11) * speedMult;
+            const targetVx = cr.dir * baseSpeed;
+            cr.vx += (targetVx - cr.vx) * velEase;
+            cr.x += cr.vx * dt;
+            const speedRatio = Math.min(1.25, Math.abs(cr.vx) / Math.max(1, baseSpeed));
+            cr.walkPhase += dt * (isFlyer ? 9 : 11) * speedMult * Math.max(0.25, speedRatio);
             if (isHopper && cr.hopY === 0 && Math.random() < dt * 0.85) {
               cr.hopVy = -95;
               cr.hopY = -0.5;
+              cr.squashX = 0.9;
+              cr.squashY = 1.12;
             } else if (cr.hopY === 0 && Math.random() < dt * 0.14) {
               cr.hopVy = -110;
               cr.hopY = -0.5;
+              cr.squashX = 0.9;
+              cr.squashY = 1.12;
             }
-            const minX = 22;
-            const maxX = Math.max(minX + 10, sim.w - 22);
             if (cr.x <= minX || cr.x >= maxX) {
               const hitDir: 1 | -1 = cr.x <= minX ? -1 : 1;
               cr.x = cr.x <= minX ? minX : maxX;
+              cr.vx = 0;
               // After roaming ~26s, attempt to cross to the other surface (Dock <-> Notch) if both enabled
               if (cr.roamTime > 26 && sim.petSurface === "both") {
                 cr.active = false;
@@ -4396,16 +4428,24 @@ export const SeasonLayer = memo(function SeasonLayer({
               }
             } else if (Math.random() < dt * 0.16) {
               cr.pauseTimer = 0.8 + Math.random() * 1.6;
-              if (Math.random() < 0.45) cr.dir = cr.dir === 1 ? -1 : 1;
+              if (Math.random() < 0.45 && cr.dirCooldown <= 0) {
+                cr.dir = cr.dir === 1 ? -1 : 1;
+                cr.dirCooldown = 0.35;
+              }
             }
           }
 
           if (cr.hopY < 0 || cr.hopVy !== 0) {
+            const wasFalling = cr.hopVy > 20;
             cr.hopVy += 420 * dt;
             cr.hopY += cr.hopVy * dt;
             if (cr.hopY >= 0) {
               cr.hopY = 0;
               cr.hopVy = 0;
+              if (wasFalling) {
+                cr.squashX = 1.15;
+                cr.squashY = 0.85;
+              }
             }
           }
 
@@ -4418,13 +4458,14 @@ export const SeasonLayer = memo(function SeasonLayer({
             const beatTiltDeg = dancing ? Math.sin(beat.phase) * (4.2 + beat.mid * 7.2) : 0;
             const beatScale = dancing ? 1 + beat.bass * 0.08 : 1;
 
+            const speedRatio = Math.min(1.25, Math.abs(cr.vx) / Math.max(1, baseSpeed));
             const resting = cr.sleeping || (cr.pauseTimer > 0 && cr.hopY === 0) || cr.mood === "curled";
-            const tiltDeg = (resting ? 0 : Math.sin(cr.walkPhase) * (isFlyer ? 7 : 5)) + beatTiltDeg;
+            const tiltDeg = (resting ? 0 : Math.sin(cr.walkPhase) * (isFlyer ? 7 : 5) * speedRatio) + beatTiltDeg;
             const rawBobY = isFlyer
               ? -5 - Math.sin(cr.walkPhase * 0.8) * 3.2
               : resting
               ? 0
-              : -Math.abs(Math.sin(cr.walkPhase)) * 1.6;
+              : -Math.abs(Math.sin(cr.walkPhase)) * 1.9 * speedRatio;
             const totalY = (cr.hopY + rawBobY + beatBounceY) * edgeSign + (cr.mood === "webdrop" ? cr.webDropY * edgeSign : 0);
             const faceFlip =
               pPack?.behavior?.petFlip !== undefined
@@ -4488,7 +4529,7 @@ export const SeasonLayer = memo(function SeasonLayer({
             const nextPe = (perchedRef.current || followingRef.current) ? "none" : "";
             if (petEl.style.opacity !== nextOp) petEl.style.opacity = nextOp;
             if (petEl.style.pointerEvents !== nextPe) petEl.style.pointerEvents = nextPe;
-            const nextPetTx = `translate3d(${cr.x.toFixed(1)}px, ${totalY.toFixed(1)}px, 0) scale(${(faceFlip * sc).toFixed(3)}, ${sc.toFixed(3)}) rotate(${tiltDeg.toFixed(1)}deg)`;
+            const nextPetTx = `translate3d(${cr.x.toFixed(1)}px, ${totalY.toFixed(1)}px, 0) scale(${(faceFlip * sc * cr.squashX).toFixed(3)}, ${(sc * cr.squashY).toFixed(3)}) rotate(${tiltDeg.toFixed(1)}deg)`;
             if (petEl.style.transform !== nextPetTx) petEl.style.transform = nextPetTx;
             if (heartEl) {
               if (cr.heartTimer > 0) {

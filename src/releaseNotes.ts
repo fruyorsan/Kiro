@@ -12,9 +12,33 @@
  * old behaviour (the published release body), so this file is never required.
  */
 export const RELEASE_NOTES: Record<string, Record<string, string[]>> = {
+  "1.20.42": {
+    en: [
+      "Christmas Sale: Kiro Themes Lifetime is ₺189 (was ₺215, ends Jan 1) — includes all premium themes, pets, Drop Cloud and Kiro Remote from any network.",
+      "Kiro Remote (Phone Controller): new Remote tab on the Kiro Drop QR page — free on same Wi-Fi, E2EE from any network with Lifetime; secured by one-time QR key and PC approval.",
+      "Pet polish: removed hover text popups and upgraded notch, dock, and desktop pet motion with smoother inertia, squash-and-stretch, and jumping arcs.",
+      "Optimizations and fixes: adaptive Drop/Remote polling, lower idle overhead, and notch What's New card fixes.",
+    ],
+    tr: [
+      "Christmas İndirimi: Kiro Themes Lifetime ₺215 yerine ₺189 (1 Ocak'a kadar) — tüm premium temalar, petler, Drop Cloud ve her ağdan Kiro Remote dahil.",
+      "Kiro Remote (Telefon Kumandası): Kiro Drop QR sayfasına Kumanda sekmesi eklendi — aynı Wi-Fi'de ücretsiz, Lifetime ile her ağdan şifreli medya/ses/parlaklık/slayt kontrolü; tek kullanımlık QR ve PC onayıyla güvenli.",
+      "Pet iyileştirmeleri: üzerine gelince çıkan metin baloncukları kaldırıldı; çentik, dock ve masaüstü pet hareketleri yumuşak ivme, esneme ve zıplama yaylarıyla geliştirildi.",
+      "Performans ve hata düzeltmeleri: Kiro Drop/Remote adaptif tarama, bellek/CPU optimizasyonu ve çentik güncelleme kartı iyileştirildi.",
+    ],
+  },
   "1.20.41": {
-    en: ["Bug fixes."],
-    tr: ["Hata düzeltmeleri."],
+    en: [
+      "Christmas Sale: Kiro Themes Lifetime is ₺189 (was ₺215, ends Jan 1) — includes all premium themes, pets, Drop Cloud and Kiro Remote from any network.",
+      "Kiro Remote (Phone Controller): new Remote tab on the Kiro Drop QR page — free on same Wi-Fi, E2EE from any network with Lifetime; secured by one-time QR key and PC approval.",
+      "Pet polish: removed hover text popups and upgraded notch, dock, and desktop pet motion with smoother inertia, squash-and-stretch, and jumping arcs.",
+      "Optimizations and fixes: adaptive Drop/Remote polling, lower idle overhead, and notch What's New card fixes.",
+    ],
+    tr: [
+      "Christmas İndirimi: Kiro Themes Lifetime ₺215 yerine ₺189 (1 Ocak'a kadar) — tüm premium temalar, petler, Drop Cloud ve her ağdan Kiro Remote dahil.",
+      "Kiro Remote (Telefon Kumandası): Kiro Drop QR sayfasına Kumanda sekmesi eklendi — aynı Wi-Fi'de ücretsiz, Lifetime ile her ağdan şifreli medya/ses/parlaklık/slayt kontrolü; tek kullanımlık QR ve PC onayıyla güvenli.",
+      "Pet iyileştirmeleri: üzerine gelince çıkan metin baloncukları kaldırıldı; çentik, dock ve masaüstü pet hareketleri yumuşak ivme, esneme ve zıplama yaylarıyla geliştirildi.",
+      "Performans ve hata düzeltmeleri: Kiro Drop/Remote adaptif tarama, bellek/CPU optimizasyonu ve çentik güncelleme kartı iyileştirildi.",
+    ],
   },
   "1.20.40": {
     en: [

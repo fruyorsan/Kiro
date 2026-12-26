@@ -2237,6 +2237,20 @@ img {
     color: #fbbf24;
 }
 
+.pdrop-remote-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 7px;
+    border-radius: 999px;
+    font-size: 9.4px;
+    font-weight: 700;
+    color: #6ee7b7;
+    background: rgba(16, 185, 129, 0.14);
+    border: 1px solid rgba(52, 211, 153, 0.34);
+    white-space: nowrap;
+}
+
 .pdrop-head-actions {
     display: inline-flex;
     align-items: center;
@@ -2287,8 +2301,8 @@ img {
 }
 
 .pdrop-qr-box {
-    width: 96px;
-    height: 96px;
+    width: 90px;
+    height: 90px;
     border-radius: 12px;
     background: rgba(255, 255, 255, 0.08);
     border: 1px solid rgba(255, 255, 255, 0.14);
@@ -2601,6 +2615,127 @@ img {
     padding: 12px 6px;
     border-radius: 9px;
     border: 1px dashed rgba(255, 255, 255, 0.1);
+}
+
+.pdrop-status-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.pdrop-status-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.pdrop-rotate-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid rgba(56, 189, 248, 0.34);
+    background: rgba(56, 189, 248, 0.12);
+    color: #bae6fd;
+    font-family: inherit;
+    font-size: 9.4px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.pdrop-rotate-btn:hover:not(:disabled) {
+    background: rgba(56, 189, 248, 0.24);
+}
+
+.pdrop-approval-card {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: 14px;
+    background: linear-gradient(145deg, rgba(16, 185, 129, 0.14), rgba(14, 165, 233, 0.12));
+    border: 1px solid rgba(52, 211, 153, 0.42);
+}
+
+.pdrop-approval-top {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.pdrop-approval-copy {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.pdrop-approval-copy strong {
+    font-size: 12.5px;
+    color: #fff;
+}
+
+.pdrop-approval-copy span {
+    font-size: 10.2px;
+    color: rgba(226, 232, 240, 0.8);
+    white-space: normal;
+    line-height: 1.3;
+}
+
+.pdrop-approval-code {
+    padding: 6px 10px;
+    border-radius: 10px;
+    background: rgba(0, 0, 0, 0.38);
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    color: #7dd3fc;
+    font-size: 16px;
+    font-weight: 800;
+    letter-spacing: 0.16em;
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+}
+
+.pdrop-approval-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+
+.pdrop-approve-btn,
+.pdrop-reject-btn {
+    height: 32px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.pdrop-approve-btn {
+    background: linear-gradient(135deg, #10b981, #0ea5e9);
+    color: #03121b;
+}
+
+.pdrop-reject-btn {
+    background: rgba(239, 68, 68, 0.16);
+    border-color: rgba(248, 113, 113, 0.38);
+    color: #fecaca;
+}
+
+.pdrop-approve-btn:hover:not(:disabled),
+.pdrop-reject-btn:hover:not(:disabled) {
+    filter: brightness(1.08);
 }
 
 .pdrop-lock-card {
