@@ -27,7 +27,9 @@ if (!/^\d+\.\d+\.\d+$/.test(version)) {
 }
 
 const tag = `v${version}`;
-const asset = `Kiro_${version}_x64-setup.exe`;
+// Tauri names the NSIS bundle after the lowercased product name, so the asset
+// on the release is `kiro_<version>_x64-setup.exe`, not `Kiro_...`.
+const asset = `kiro_${version}_x64-setup.exe`;
 const url = `https://github.com/fruyorsan/Kiro/releases/download/${tag}/${asset}`;
 
 console.log(`Fetching ${url}`);
