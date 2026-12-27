@@ -17,7 +17,7 @@ interface WallpaperBackdrop {
 }
 
 // Blur of the 640px copy per glass style; on screen it is about three times larger.
-const STYLE_BLUR: Record<string, number> = { frosted: 9, liquid: 3 };
+const STYLE_BLUR: Record<string, number> = { frosted: 9, liquid: 3, obsidian: 7 };
 
 const VARS = ["--backdrop-image", "--backdrop-size", "--backdrop-x", "--backdrop-top", "--backdrop-bottom"];
 

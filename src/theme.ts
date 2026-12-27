@@ -113,7 +113,7 @@ export const THEME_PRESETS: ThemePreset[] = [
 
 export const DEFAULT_ACCENT_COLOR = "#0a84ff";
 
-export const THEME_STYLES = ["solid", "frosted", "liquid", "material"] as const;
+export const THEME_STYLES = ["solid", "frosted", "liquid", "material", "obsidian"] as const;
 
 // Background opacity each style is designed around; picking a style sets it, the slider can still change it.
 export const STYLE_OPACITY: Record<string, number> = {
@@ -121,6 +121,7 @@ export const STYLE_OPACITY: Record<string, number> = {
   frosted: 0.6,
   liquid: 0.45,
   material: 0.96,
+  obsidian: 0.88,
 };
 
 const darkScheme = typeof window !== "undefined" && window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;

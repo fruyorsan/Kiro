@@ -54,7 +54,15 @@
     --surface-outline: var(--kiro-border, rgba(255, 255, 255, 0.16));
 }
 
-:root:is(.style-frosted, .style-liquid, .style-material, .light-mode) .edge-outline {
+:root.style-obsidian {
+    --surface-outline: rgba(255, 255, 255, 0.13);
+}
+
+:root.style-obsidian.light-mode {
+    --surface-outline: rgba(255, 255, 255, 0.14);
+}
+
+:root:is(.style-frosted, .style-liquid, .style-material, .style-obsidian, .light-mode) .edge-outline {
     display: block;
 }
 
@@ -89,7 +97,7 @@
 
 /* ── Glass: the fill layer carries everything, the surface itself is clear ── */
 
-:root:is(.style-frosted, .style-liquid) :is(.kiro, .dock, .volume-notch, .brightness-notch) {
+:root:is(.style-frosted, .style-liquid, .style-obsidian) :is(.kiro, .dock, .volume-notch, .brightness-notch) {
     isolation: isolate;
     background: transparent !important;
     background-image: none !important;
@@ -97,15 +105,15 @@
     border-color: transparent !important;
 }
 
-:root:is(.style-frosted, .style-liquid) :is(.kiro, .dock)::before,
-:root:is(.style-frosted, .style-liquid) :is(.kiro, .dock)::after,
-:root:is(.style-frosted, .style-liquid) .brightness-notch::before,
-:root:is(.style-frosted, .style-liquid) .brightness-notch::after,
-:root:is(.style-frosted, .style-liquid) .volume-notch-flares {
+:root:is(.style-frosted, .style-liquid, .style-obsidian) :is(.kiro, .dock)::before,
+:root:is(.style-frosted, .style-liquid, .style-obsidian) :is(.kiro, .dock)::after,
+:root:is(.style-frosted, .style-liquid, .style-obsidian) .brightness-notch::before,
+:root:is(.style-frosted, .style-liquid, .style-obsidian) .brightness-notch::after,
+:root:is(.style-frosted, .style-liquid, .style-obsidian) .volume-notch-flares {
     display: none !important;
 }
 
-:root:is(.style-frosted, .style-liquid) .surface-fill {
+:root:is(.style-frosted, .style-liquid, .style-obsidian) .surface-fill {
     display: block;
     background-color: var(--surface-color, var(--kiro-bg, rgba(0, 0, 0, 0.8)));
 }
@@ -148,21 +156,52 @@
         linear-gradient(0deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0) 45%);
 }
 
-/* ── Wallpaper backdrop (Frosted and Liquid on the notch and dock) ──
+/* Obsidian: deep smoked charcoal-black glass with restrained graphite sheen and a crisp thin rim. */
+:root.style-obsidian .surface-fill {
+    background-color: color-mix(in srgb, var(--surface-color, rgba(7, 8, 12, 0.9)) 46%, rgba(6, 7, 10, 0.94));
+    background-image:
+        radial-gradient(110% 95% at 50% 0%, rgba(255, 255, 255, 0.065), rgba(255, 255, 255, 0) 56%),
+        linear-gradient(180deg, rgba(255, 255, 255, 0.045) 0%, rgba(0, 0, 0, 0.22) 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), inset 0 -1px 0 rgba(0, 0, 0, 0.55);
+}
+
+:root.style-obsidian .kiro > .surface-fill {
+    background-image:
+        linear-gradient(0deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0) 20px),
+        linear-gradient(180deg, rgba(0, 0, 0, 0.24), rgba(0, 0, 0, 0) 44px),
+        radial-gradient(110% 95% at 50% 0%, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0) 56%);
+}
+
+:root.style-obsidian .dock > .surface-fill {
+    background-image:
+        linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0) 20px),
+        linear-gradient(0deg, rgba(0, 0, 0, 0.26), rgba(0, 0, 0, 0) 36px),
+        radial-gradient(110% 120% at 50% -15%, rgba(255, 255, 255, 0.065), rgba(255, 255, 255, 0) 56%);
+}
+
+/* ── Wallpaper backdrop (Frosted, Liquid and Obsidian on the notch and dock) ──
    backdrop.ts loads a pre-blurred copy of the wallpaper and sets --backdrop-*; it is drawn inside
    the fill layer, lined up with the screen, so the glass shows what is actually behind it. The
    x position is relative to the centre, so the flares leave it unchanged. While an app window is
    behind the surface, has-backdrop is dropped and the window shows through the tint. */
 
-:root.has-backdrop:is(.style-frosted, .style-liquid) :is(.kiro, .dock) {
+:root.has-backdrop:is(.style-frosted, .style-liquid, .style-obsidian) :is(.kiro, .dock) {
     --glass-tint: color-mix(in srgb, var(--notch-bg, var(--kiro-bg, rgba(0, 0, 0, 0.8))) 62%, transparent);
 }
 
-:root.has-backdrop:is(.style-frosted, .style-liquid) .dock {
+:root.has-backdrop:is(.style-frosted, .style-liquid, .style-obsidian) .dock {
     --glass-tint: color-mix(in srgb, var(--kiro-bg, rgba(0, 0, 0, 0.8)) 62%, transparent);
 }
 
-:root.has-backdrop:is(.style-frosted, .style-liquid) :is(.kiro, .dock) > .surface-fill {
+:root.has-backdrop.style-obsidian :is(.kiro, .dock) {
+    --glass-tint: color-mix(in srgb, var(--notch-bg, var(--kiro-bg, rgba(6, 7, 11, 0.9))) 35%, rgba(5, 6, 9, 0.82));
+}
+
+:root.has-backdrop.style-obsidian .dock {
+    --glass-tint: color-mix(in srgb, var(--kiro-bg, rgba(6, 7, 11, 0.9)) 35%, rgba(5, 6, 9, 0.82));
+}
+
+:root.has-backdrop:is(.style-frosted, .style-liquid, .style-obsidian) :is(.kiro, .dock) > .surface-fill {
     background-color: transparent;
     background-size: auto, auto, auto, var(--backdrop-size);
     background-repeat: repeat, no-repeat, no-repeat, no-repeat;
@@ -202,17 +241,25 @@
         var(--backdrop-image);
 }
 
+:root.has-backdrop.style-obsidian :is(.kiro, .dock) > .surface-fill {
+    background-image:
+        var(--surface-grain),
+        linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(0, 0, 0, 0.22)),
+        linear-gradient(var(--glass-tint), var(--glass-tint)),
+        var(--backdrop-image);
+}
+
 /* The album glow fades into the glass instead of into a solid dark edge */
-:root:is(.style-frosted, .style-liquid) .notch-ambient-glow {
+:root:is(.style-frosted, .style-liquid, .style-obsidian) .notch-ambient-glow {
     -webkit-mask-image: radial-gradient(ellipse at center, #000 25%, rgba(0, 0, 0, 0) 85%);
     mask-image: radial-gradient(ellipse at center, #000 25%, rgba(0, 0, 0, 0) 85%);
 }
 
-:root:is(.style-frosted, .style-liquid) .notch-ambient-glow::after {
+:root:is(.style-frosted, .style-liquid, .style-obsidian) .notch-ambient-glow::after {
     display: none;
 }
 
-:root:is(.style-frosted, .style-liquid) .notch-ambient-glow img {
+:root:is(.style-frosted, .style-liquid, .style-obsidian) .notch-ambient-glow img {
     opacity: 0.55;
 }
 
@@ -239,4 +286,9 @@
    neighboring icon pixels along the clipped tile edge in WebView2. */
 :root:is(.style-frosted, .style-liquid) .dock:not(.dock-icon-only) .dock-icon {
     background: rgba(255, 255, 255, 0.1);
+}
+
+:root.style-obsidian .dock:not(.dock-icon-only) .dock-icon {
+    background: rgba(255, 255, 255, 0.045);
+    border-color: rgba(255, 255, 255, 0.07);
 }

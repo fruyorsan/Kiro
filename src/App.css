@@ -4678,14 +4678,14 @@ img {
 /* Dense expanded panels (command center, calendar, shelf) need a slightly
    thicker fill in glass styles so bright window text underneath cannot bleed
    straight through status icons and controls. */
-:root:is(.style-frosted, .style-liquid) .kiro.panel-open:not(.ai-open) > .surface-fill {
+:root:is(.style-frosted, .style-liquid, .style-obsidian) .kiro.panel-open:not(.ai-open) > .surface-fill {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.16),
     inset 0 0 0 999px rgba(255, 255, 255, 0.04),
     inset 0 0 0 999px var(--panel-veil);
 }
 
-:root:is(.style-frosted, .style-liquid) .kiro.ai-open > .surface-fill {
+:root:is(.style-frosted, .style-liquid, .style-obsidian) .kiro.ai-open > .surface-fill {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.16),
     inset 0 0 0 999px rgba(255, 255, 255, 0.05),
@@ -4694,7 +4694,7 @@ img {
 
 /* Solid and Material paint the surface directly, so the veil is a background
    layer over their own colour instead of an inset shadow. */
-:root:not(:is(.style-frosted, .style-liquid)) .kiro.ai-open {
+:root:not(:is(.style-frosted, .style-liquid, .style-obsidian)) .kiro.ai-open {
   background-image: linear-gradient(var(--ai-veil), var(--ai-veil)) !important;
 }
 

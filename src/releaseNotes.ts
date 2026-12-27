@@ -12,6 +12,20 @@
  * old behaviour (the published release body), so this file is never required.
  */
 export const RELEASE_NOTES: Record<string, Record<string, string[]>> = {
+  "1.20.44": {
+    en: [
+      "Obsidian style: new deep smoked-dark style for the notch, dock, overlays and widgets (Settings > Appearance > Style).",
+      "Christmas Sale: Kiro Themes Lifetime is ₺189 (was ₺215, ends Jan 1) — includes all premium themes, pets, Drop Cloud and Kiro Remote.",
+      "Side volume & brightness HUD fixes: fixed clicks passing through after show, added drag lock and hysteresis, and made keyboard-triggered cards clickable.",
+      "Notch & dock stability: fixed both surfaces blanking or hiding together on desktop clicks and maximized frameless windows.",
+    ],
+    tr: [
+      "Yeni Obsidyen stili: çentik, dock, yan çubuklar ve widget'lar için koyu füme cam stil (Ayarlar → Görünüm → Stil).",
+      "Christmas İndirimi: Kiro Themes Lifetime ₺215 yerine ₺189 (1 Ocak'a kadar) — tüm premium temalar, petler, Drop Cloud ve Kiro Remote dahil.",
+      "Yan ses ve parlaklık çentiği düzeltmesi: tıklamaların arkaya geçmesi, sürüklerken kopması ve klavyeyle açılan kartlara tıklanamama sorunları giderildi.",
+      "Çentik + dock kararlılığı: masaüstü tıklamalarında ve çerçevesiz büyütülmüş pencerelerde ikisinin birden kapanma/silinme sorunu giderildi.",
+    ],
+  },
   "1.20.43": {
     en: [
       "Clean native uninstaller: replaced hidden PowerShell, RunOnce and taskkill loops with a graceful Win32 shutdown event (KiroShutdown) and direct file cleanup — faster uninstall, no CPU spikes, fewer AV false positives.",

@@ -214,6 +214,7 @@ fn main() {
             set_window_height,
             resize_settings_window,
             hide_overlay,
+            show_overlay,
             set_splash_fullscreen,
             sync_overlay_position,
             select_media_session,
@@ -472,7 +473,13 @@ fn main() {
             #[cfg(kiro_windows)]
             for label in ["main", "dock", "overlay", "pet"] {
                 if let Some(w) = app.get_webview_window(label) {
-                    let _ = w.set_ignore_cursor_events(true);
+                    if label == "pet" {
+                        let _ = w.set_ignore_cursor_events(true);
+                    } else if let Ok(hwnd) = w.hwnd() {
+                        crate::utils::set_click_through(hwnd, true);
+                    } else {
+                        let _ = w.set_ignore_cursor_events(true);
+                    }
                 }
             }
             #[cfg(not(kiro_windows))]

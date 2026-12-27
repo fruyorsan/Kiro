@@ -7,7 +7,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { useSettingsSync } from "./hooks/useSettingsSync";
 import { useTrailingThrottle } from "./hooks/useTrailingThrottle";
 import { getVersion } from "@tauri-apps/api/app";
-import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { Check, ChevronRight } from "lucide-react";
 import { AudioOutputIcon, MixerIcon, SpeakerIcon } from "./icons";
 import { useT } from "./i18n";
@@ -819,7 +818,8 @@ function OverlayApp() {
   const hideWindowTimeoutRef = useRef<any>(null);
   const splashActiveRef = useRef(false);
   const mixerExpandedRef = useRef(false);
-  const edgeHoveredRef = useRef(false);
+  const volEdgeHoveredRef = useRef(false);
+  const brightEdgeHoveredRef = useRef(false);
   const splashDoneRef = useRef(false);
   const splashPlayingRef = useRef(false);
   const updatingRef = useRef(false);
@@ -829,7 +829,7 @@ function OverlayApp() {
 
   const resetHideTimeout = useCallback(() => {
     // Stay pinned while the mixer is open, it closes on mouse leave via the edge-hover timeout.
-    if (mixerExpandedRef.current || edgeHoveredRef.current) return;
+    if (mixerExpandedRef.current || volEdgeHoveredRef.current || brightEdgeHoveredRef.current) return;
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
     timeoutRef.current = setTimeout(() => {
       if (!splashActiveRef.current) setMode('idle');
@@ -889,10 +889,8 @@ function OverlayApp() {
           clearTimeout(hidePerfWindowRef.current);
           hidePerfWindowRef.current = null;
         }
-        const appWindow = getCurrentWebviewWindow();
-        await invoke('sync_overlay_position');
+        await invoke('show_overlay');
         if (!alive || !perfNoticeRef.current || isGameCompatActive()) return;
-        await appWindow.show();
       } catch (e) {
         console.error("Perf notice window error:", e);
       }
@@ -1043,14 +1041,16 @@ function OverlayApp() {
     });
 
     const volEdgePromise = listen<boolean>("volume-edge-hover", (event) => {
-      edgeHoveredRef.current = Boolean(event.payload);
+      volEdgeHoveredRef.current = Boolean(event.payload);
       if (splashActiveRef.current || !volumeOverlayEnabled || !volumeEdgeEnabled || isGameCompatActive()) return;
       if (event.payload) {
         setMode('volume');
         if (timeoutRef.current) clearTimeout(timeoutRef.current);
-      } else {
+      } else if (modeRef.current === 'volume') {
         if (timeoutRef.current) clearTimeout(timeoutRef.current);
-        timeoutRef.current = setTimeout(() => setMode('idle'), mixerExpandedRef.current ? 700 : 900);
+        timeoutRef.current = setTimeout(() => {
+          setMode((prev) => (prev === 'volume' && !volEdgeHoveredRef.current ? 'idle' : prev));
+        }, mixerExpandedRef.current ? 700 : 900);
       }
     });
 
@@ -1064,15 +1064,17 @@ function OverlayApp() {
     });
 
     const brightEdgePromise = listen<boolean>("brightness-edge-hover", (event) => {
-      edgeHoveredRef.current = Boolean(event.payload);
+      brightEdgeHoveredRef.current = Boolean(event.payload);
       if (splashActiveRef.current || !brightnessOverlayEnabled || !brightnessEdgeEnabled || isGameCompatActive()) return;
       if (event.payload) {
         invoke<number>("get_brightness").then((value) => setBrightness(value)).catch(() => {});
         setMode('brightness');
         if (timeoutRef.current) clearTimeout(timeoutRef.current);
-      } else {
+      } else if (modeRef.current === 'brightness') {
         if (timeoutRef.current) clearTimeout(timeoutRef.current);
-        timeoutRef.current = setTimeout(() => setMode('idle'), 900);
+        timeoutRef.current = setTimeout(() => {
+          setMode((prev) => (prev === 'brightness' && !brightEdgeHoveredRef.current ? 'idle' : prev));
+        }, 900);
       }
     });
 
@@ -1151,7 +1153,6 @@ function OverlayApp() {
     let cancelled = false;
     const syncWindow = async () => {
       try {
-        const appWindow = getCurrentWebviewWindow();
         if (hideWindowTimeoutRef.current) {
           clearTimeout(hideWindowTimeoutRef.current);
           hideWindowTimeoutRef.current = null;
@@ -1168,10 +1169,8 @@ function OverlayApp() {
             await invoke('hide_overlay');
           }, 400);
         } else {
-          // Resume/resize a parked window first, then position it and show
-          await invoke('sync_overlay_position');
-          if (cancelled) return;
-          await appWindow.show();
+          // Atomically resume, resize, show, raise topmost, and sync click-through.
+          await invoke('show_overlay');
         }
       } catch (e) {
         console.error("Window management error:", e);

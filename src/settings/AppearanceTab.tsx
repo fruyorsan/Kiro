@@ -44,7 +44,7 @@ import { isPremiumTheme } from "../store/catalog";
 import { ensurePacksSynced, entitlementHasAudioReactive, entitlementHasTheme, retryPacksNow, useEntitlements } from "../store/entitlements";
 import { arePacksLoaded, getPackSyncError, hasLoadedPack, useInstalledPacks } from "../packs/packStore";
 
-const STYLES = ["solid", "frosted", "liquid", "material"];
+const STYLES = ["solid", "frosted", "liquid", "material", "obsidian"];
 
 function presetBackground(preset: ThemePreset): string {
   return hslToHex(hexToHsl(preset.color).h, preset.saturation * 100, preset.brightness * 100);
@@ -320,7 +320,7 @@ export function AppearanceTab({
               ))}
             </div>
             <div className="setting-divider" />
-            {(themeStyle === "frosted" || themeStyle === "liquid") && <GlassWallpaper />}
+            {(themeStyle === "frosted" || themeStyle === "liquid" || themeStyle === "obsidian") && <GlassWallpaper />}
 
             <SettingRow
               icon={ImagePlus}

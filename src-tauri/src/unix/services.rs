@@ -146,6 +146,17 @@ pub(crate) fn park_overlay(_win: &tauri::WebviewWindow) {}
 /// Mirror the Windows wake path; Unix windows are never shrunk or suspended.
 pub(crate) fn wake_overlay(_app: &AppHandle) {}
 
+pub(crate) fn note_overlay_volume_visible() {}
+
+pub(crate) fn note_overlay_brightness_visible() {}
+
+pub(crate) fn show_overlay_window(app: &AppHandle) {
+    sync_overlays(app);
+    if let Some(ov) = app.get_webview_window("overlay") {
+        let _ = ov.show();
+    }
+}
+
 pub fn sync_overlays(app: &AppHandle) {
     if OVERLAY_IN_SPLASH.load(Ordering::Relaxed) {
         return;

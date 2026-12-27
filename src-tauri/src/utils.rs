@@ -904,7 +904,7 @@ pub fn refresh_topmost_surface(hwnd: HWND) {
     unsafe {
         use windows::Win32::Graphics::Dwm::DwmFlush;
         use windows::Win32::Graphics::Gdi::{
-            RedrawWindow, RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RDW_UPDATENOW,
+            RedrawWindow, RDW_ALLCHILDREN, RDW_INVALIDATE, RDW_UPDATENOW,
         };
         use windows::Win32::UI::WindowsAndMessaging::{
             SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOSENDCHANGING,
@@ -920,7 +920,7 @@ pub fn refresh_topmost_surface(hwnd: HWND) {
             Some(hwnd),
             None,
             None,
-            RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW | RDW_FRAME | RDW_ERASE,
+            RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW,
         );
         let _ = DwmFlush();
     }

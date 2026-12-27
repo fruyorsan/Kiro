@@ -37,7 +37,98 @@ static MOUSE_HOOK_THREAD: std::sync::atomic::AtomicU32 = std::sync::atomic::Atom
 const HOOK_MSG_DISABLE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x41;
 const HOOK_MSG_ENABLE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x42;
 
+fn sync_overlay_webview_bounds(ov: &tauri::WebviewWindow, w: i32, h: i32) {
+    let w = w.max(1);
+    let h = h.max(1);
+    let _ = ov.with_webview(move |wv| {
+        let ctrl = wv.controller();
+        unsafe {
+            let _ = ctrl.SetIsVisible(true);
+            let _ = ctrl.SetBounds(windows::Win32::Foundation::RECT {
+                left: 0,
+                top: 0,
+                right: w,
+                bottom: h,
+            });
+            let _ = ctrl.NotifyParentWindowPositionChanged();
+        }
+    });
+}
+
+pub(crate) fn note_overlay_volume_visible() {
+    OVERLAY_VOL_VISIBLE_UNTIL_MS.store(now_ms() + 2400, Ordering::Relaxed);
+    wake_mouse_worker();
+}
+
+pub(crate) fn note_overlay_brightness_visible() {
+    OVERLAY_BRIGHT_VISIBLE_UNTIL_MS.store(now_ms() + 2400, Ordering::Relaxed);
+    wake_mouse_worker();
+}
+
+fn is_maximized_desktop_window(is_maximized: bool, style: u32) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
+    };
+    is_maximized
+        && (style & (WS_CAPTION.0 | WS_THICKFRAME.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0)) != 0
+}
+
+fn overlay_card_contains(
+    cursor_x: i32,
+    cursor_y: i32,
+    mon_x: i32,
+    mon_y: i32,
+    mon_w: i32,
+    mon_h: i32,
+    right: bool,
+    scale: f64,
+    pad: i32,
+) -> bool {
+    let nw = (42.0 * scale) as i32;
+    let nh = (196.0 * scale) as i32;
+    let nx = if right { mon_x + mon_w - nw } else { mon_x };
+    let ny = mon_y + (mon_h / 2) - (nh / 2);
+    cursor_x >= nx - pad
+        && cursor_x <= nx + nw + pad
+        && cursor_y >= ny - pad
+        && cursor_y <= ny + nh + pad
+}
+
+fn overlay_should_ignore_at(
+    cursor_x: i32,
+    cursor_y: i32,
+    mon_x: i32,
+    mon_y: i32,
+    mon_w: i32,
+    mon_h: i32,
+    scale: f64,
+    pad: i32,
+    volume_right: bool,
+    brightness_right: bool,
+    vol_vis: bool,
+    bright_vis: bool,
+    in_mixer: bool,
+    splash_active: bool,
+    overlay_dragging: bool,
+) -> (bool, bool, bool) {
+    let left_card_visible = (!volume_right && vol_vis) || (!brightness_right && bright_vis);
+    let right_card_visible = (volume_right && vol_vis) || (brightness_right && bright_vis);
+    let over_left = splash_active
+        || in_mixer
+        || (left_card_visible
+            && overlay_card_contains(cursor_x, cursor_y, mon_x, mon_y, mon_w, mon_h, false, scale, pad));
+    let over_right = splash_active
+        || (right_card_visible
+            && overlay_card_contains(cursor_x, cursor_y, mon_x, mon_y, mon_w, mon_h, true, scale, pad));
+    let should_ignore = !(over_left || over_right || overlay_dragging);
+    (should_ignore, over_left, over_right)
+}
+
 pub(crate) fn park_overlay(win: &tauri::WebviewWindow) {
+    OVERLAY_VOL_VISIBLE_UNTIL_MS.store(0, Ordering::Relaxed);
+    OVERLAY_BRIGHT_VISIBLE_UNTIL_MS.store(0, Ordering::Relaxed);
+    set_window_click_through(win, true);
+    MH_LAST_OV_IGNORE.store(1, Ordering::Relaxed);
     let _ = win.hide();
     let _ = win.set_size(tauri::PhysicalSize::new(1, 1));
     crate::on_demand_windows::suspend_now(win);
@@ -56,12 +147,111 @@ pub(crate) fn wake_overlay(app: &AppHandle) {
                 let pos = monitor.position();
                 let _ = ov.set_position(tauri::PhysicalPosition::new(pos.x, pos.y));
                 let _ = ov.set_size(tauri::PhysicalSize::new(size.width, size.height));
+                sync_overlay_webview_bounds(&ov, size.width as i32, size.height as i32);
             }
             if let Ok(hwnd) = ov.hwnd() {
                 re_assert_topmost(hwnd);
             }
         }
     }
+}
+
+pub(crate) fn show_overlay_window(app: &AppHandle) {
+    wake_overlay(app);
+    let Some(ov) = app.get_webview_window("overlay") else { return };
+    let monitor_rect = ov
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|m| (*m.position(), *m.size()));
+    if let Some((pos, size)) = monitor_rect {
+        let needs_resize = ov
+            .outer_size()
+            .map(|s| s.width != size.width || s.height != size.height)
+            .unwrap_or(true);
+        let needs_move = ov
+            .outer_position()
+            .map(|p| p.x != pos.x || p.y != pos.y)
+            .unwrap_or(true);
+        if needs_move {
+            let _ = ov.set_position(tauri::PhysicalPosition::new(pos.x, pos.y));
+        }
+        if needs_resize {
+            let _ = ov.set_size(tauri::PhysicalSize::new(size.width, size.height));
+        }
+    }
+    let _ = ov.show();
+    if let Ok(hwnd) = ov.hwnd() {
+        unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::{
+                GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST,
+                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            };
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as usize;
+            let want = ex | WS_EX_TOOLWINDOW.0 as usize | WS_EX_NOACTIVATE.0 as usize;
+            if want != ex {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want as isize);
+            }
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+        if let Some((_, size)) = monitor_rect {
+            sync_overlay_webview_bounds(&ov, size.width as i32, size.height as i32);
+        }
+        let mut pt = windows::Win32::Foundation::POINT::default();
+        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt) };
+        let now = now_ms();
+        let (mon_x, mon_y, mon_w, mon_h) = monitor_rect
+            .map(|(p, s)| (p.x, p.y, s.width as i32, s.height as i32))
+            .unwrap_or_else(|| {
+                let p = lock_cached(&MH_CACHED_MON_POS).unwrap_or((0, 0));
+                let s = lock_cached(&MH_CACHED_MON_SIZE).unwrap_or((1920, 1080));
+                (p.0, p.1, s.0 as i32, s.1 as i32)
+            });
+        let primary_scale = MH_PRIMARY_SCALE_MILLI.load(Ordering::Relaxed) as f64 / 1000.0;
+        let overlay_kiro_scale = MH_KIRO_SCALE_MILLI.load(Ordering::Relaxed) as f64 / 1000.0;
+        let mixer_rect = volume_mixer_physical_rect_cached();
+        let in_mixer = mixer_rect.is_some_and(|(rx, ry, rw, rh)| {
+            pt.x >= rx && pt.x <= rx + rw && pt.y >= ry && pt.y <= ry + rh
+        });
+        let vol_vis = MH_LAST_LEFT_EDGE_HOVER.load(Ordering::Relaxed) != 0
+            || now < OVERLAY_VOL_VISIBLE_UNTIL_MS.load(Ordering::Relaxed);
+        let bright_vis = MH_LAST_RIGHT_EDGE_HOVER.load(Ordering::Relaxed) != 0
+            || now < OVERLAY_BRIGHT_VISIBLE_UNTIL_MS.load(Ordering::Relaxed);
+        let game_fs = crate::state::CURRENT_FOREGROUND_GAME_FULLSCREEN.load(Ordering::Relaxed);
+        let should_ignore = if game_fs {
+            true
+        } else {
+            let (ign, _, _) = overlay_should_ignore_at(
+                pt.x,
+                pt.y,
+                mon_x,
+                mon_y,
+                mon_w,
+                mon_h,
+                primary_scale * overlay_kiro_scale,
+                (6.0 * primary_scale) as i32,
+                MH_VOLUME_RIGHT.load(Ordering::Relaxed),
+                MH_BRIGHTNESS_RIGHT.load(Ordering::Relaxed),
+                vol_vis,
+                bright_vis,
+                in_mixer,
+                crate::state::OVERLAY_IN_SPLASH.load(Ordering::Relaxed),
+                false,
+            );
+            ign
+        };
+        set_click_through(hwnd, should_ignore);
+        MH_LAST_OV_IGNORE.store(if should_ignore { 1 } else { 0 }, Ordering::Relaxed);
+    }
+    wake_mouse_worker();
 }
 
 /// Whether a HUD overlay is enabled. When it's off, its keys and the native flyout stay with Windows.
@@ -1154,6 +1344,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                                 CURRENT_BRIGHTNESS.store(new_val, Ordering::Relaxed);
                                 LAST_BRIGHTNESS_CHANGE.store(get_now_ms(), Ordering::Relaxed);
                                 wake_overlay(&handle_system);
+                                note_overlay_brightness_visible();
                                 let _ = handle_system.emit("brightness-change", BrightnessChangeEvent { brightness: new_val });
                                 if let Some(tx) = BRIGHTNESS_SENDER.get() { let _ = tx.send(new_val); }
                                 hide_osd("kiro-brightness-overlay-enabled");
@@ -1164,6 +1355,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                                 CURRENT_BRIGHTNESS.store(new_val, Ordering::Relaxed);
                                 LAST_BRIGHTNESS_CHANGE.store(get_now_ms(), Ordering::Relaxed);
                                 wake_overlay(&handle_system);
+                                note_overlay_brightness_visible();
                                 let _ = handle_system.emit("brightness-change", BrightnessChangeEvent { brightness: new_val });
                                 if let Some(tx) = BRIGHTNESS_SENDER.get() { let _ = tx.send(new_val); }
                                 hide_osd("kiro-brightness-overlay-enabled");
@@ -1179,6 +1371,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                             crate::state::CURRENT_VOLUME.store((vol * 100.0) as u32, Ordering::Relaxed);
                             crate::state::CURRENT_MUTED.store(is_muted, Ordering::Relaxed);
                             wake_overlay(&handle_system);
+                            note_overlay_volume_visible();
                             let _ = handle_system.emit("volume-change", VolumeChangeEvent { volume: vol, is_muted });
                             hide_osd("kiro-volume-overlay-enabled");
                         }
@@ -1379,7 +1572,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
             if let Ok(results) = wmi_con.query::<WmiMonitorBrightness>() {
                 if let Some(b) = results.first() {
                     let brightness = b.current_brightness as u32;
-                    if brightness != last_brightness { last_brightness = brightness; CURRENT_BRIGHTNESS.store(brightness, Ordering::Relaxed); wake_overlay(&handle_brightness); let _ = handle_brightness.emit("brightness-change", BrightnessChangeEvent { brightness }); }
+                    if brightness != last_brightness { last_brightness = brightness; CURRENT_BRIGHTNESS.store(brightness, Ordering::Relaxed); wake_overlay(&handle_brightness); note_overlay_brightness_visible(); let _ = handle_brightness.emit("brightness-change", BrightnessChangeEvent { brightness }); }
                 }
             }
             let poll = if !supported {
@@ -1450,7 +1643,8 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 
                 // Find the first meaningful window for overlap detection.
                 let mut check_count = 0;
-                while !hwnd.is_invalid() && check_count < 15 {
+                let mut found = false;
+                while !hwnd.is_invalid() && check_count < 40 {
                     let mut process_id = 0u32;
                     GetWindowThreadProcessId(hwnd, Some(&mut process_id));
                     
@@ -1472,8 +1666,12 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                         hwnd = windows::Win32::UI::WindowsAndMessaging::GetWindow(hwnd, windows::Win32::UI::WindowsAndMessaging::GW_HWNDNEXT).unwrap_or_default();
                         check_count += 1;
                     } else {
+                        found = true;
                         break;
                     }
+                }
+                if !found {
+                    hwnd = HWND::default();
                 }
 
                 let mut should_overlap = false;
@@ -1565,7 +1763,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                                 if GetMonitorInfoA(h_monitor, &mut mi).as_bool() {
                                     let screen_rect = mi.rcMonitor;
                                     let is_maximized = IsZoomed(hwnd).as_bool() || (style & WS_MAXIMIZE.0) != 0;
-                                    let is_maximized_standard = is_maximized && (style & WS_CAPTION.0) != 0;
+                                    let is_maximized_standard = is_maximized_desktop_window(is_maximized, style);
                                     
                                     let mut is_client_fullscreen = false;
                                     let mut client_rect = RECT::default();
@@ -2177,6 +2375,8 @@ static MH_LAST_MAIN_IGNORE: AtomicI32 = AtomicI32::new(-1);
 static MH_LAST_DOCK_IGNORE: AtomicI32 = AtomicI32::new(-1);
 static MH_LAST_MENU_OPEN: AtomicI32 = AtomicI32::new(-1);
 static MH_LAST_OV_IGNORE: AtomicI32 = AtomicI32::new(-1);
+static OVERLAY_VOL_VISIBLE_UNTIL_MS: AtomicI64 = AtomicI64::new(0);
+static OVERLAY_BRIGHT_VISIBLE_UNTIL_MS: AtomicI64 = AtomicI64::new(0);
 static MH_LAST_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
 static MH_LAST_TOP_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
 static MH_LAST_LEFT_EDGE_HOVER: AtomicI32 = AtomicI32::new(-1);
@@ -2341,11 +2541,26 @@ fn repair_after_show_desktop(app: &AppHandle) {
 
         if !win.is_visible().unwrap_or(false) {
             let _ = win.show();
+            let extra = crate::state::monitor_suffix(&label).is_some();
+            if is_dock && !extra {
+                MH_LAST_DOCK_IGNORE.store(-1, Ordering::Relaxed);
+            } else if is_dock {
+                crate::state::set_i32(crate::state::dock_extra_last_ignore(), &label, -1);
+            } else if !extra {
+                MH_LAST_MAIN_IGNORE.store(-1, Ordering::Relaxed);
+            } else {
+                crate::state::set_i32(crate::state::notch_extra_last_ignore(), &label, -1);
+            }
         }
         if let Ok(hwnd) = win.hwnd() {
             crate::utils::re_assert_topmost(hwnd);
             crate::utils::refresh_topmost_surface(hwnd);
         }
+        let _ = win.with_webview(|wv| unsafe {
+            let ctrl = wv.controller();
+            let _ = ctrl.SetIsVisible(true);
+            let _ = ctrl.NotifyParentWindowPositionChanged();
+        });
 
         // Nothing can be covering either surface while the desktop is in
         // front, so clear the latched hide state before the windows repaint.
@@ -2361,6 +2576,7 @@ fn repair_after_show_desktop(app: &AppHandle) {
         }
     }
     crate::desktop_widgets::restore_visible(app);
+    wake_mouse_worker();
 }
 
 static SHOW_DESKTOP_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -2610,7 +2826,7 @@ fn apply_capture_ui_state(app: &AppHandle, active: bool) {    if SHUTTING_DOWN.l
                 continue;
             }
             if active {
-                let _ = win.set_ignore_cursor_events(true);
+                set_window_click_through(&win, true);
                 let _ = win.hide();
             } else {
                 let _ = win.show();
@@ -2621,12 +2837,12 @@ fn apply_capture_ui_state(app: &AppHandle, active: bool) {    if SHUTTING_DOWN.l
                 }
             }
         } else if crate::state::is_dock_label(&label) && active {
-            let _ = win.set_ignore_cursor_events(true);
+            set_window_click_through(&win, true);
         }
     }
     if active {
         if let Some(ov_win) = app.get_webview_window("overlay") {
-            let _ = ov_win.set_ignore_cursor_events(true);
+            set_window_click_through(&ov_win, true);
         }
     }
     // Force the mouse hook to re-evaluate hit-testing on the next move.
@@ -2811,7 +3027,9 @@ fn start_mouse_worker(app_handle: AppHandle) {
             let osd_holding = MH_LAST_LEFT_EDGE_HOVER.load(Ordering::Relaxed) == 1
                 || MH_LAST_RIGHT_EDGE_HOVER.load(Ordering::Relaxed) == 1
                 || MH_LAST_EDGE_HOVER.load(Ordering::Relaxed) == 1
-                || MH_LAST_TOP_EDGE_HOVER.load(Ordering::Relaxed) == 1;
+                || MH_LAST_TOP_EDGE_HOVER.load(Ordering::Relaxed) == 1
+                || now_ms() < OVERLAY_VOL_VISIBLE_UNTIL_MS.load(Ordering::Relaxed)
+                || now_ms() < OVERLAY_BRIGHT_VISIBLE_UNTIL_MS.load(Ordering::Relaxed);
             if dwell_pending || osd_holding {
                 std::thread::park_timeout(Duration::from_millis(if osd_holding {
                     120
@@ -3404,15 +3622,15 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
             // click-through and skipped entirely so the tool owns the screen.
             if CAPTURE_UI_ACTIVE.load(Ordering::Relaxed) {
                 if MH_LAST_MAIN_IGNORE.load(Ordering::Relaxed) != 1 {
-                    if let Some(w) = app_handle.get_webview_window("main") { let _ = w.set_ignore_cursor_events(true); }
+                    if let Some(w) = app_handle.get_webview_window("main") { set_window_click_through(&w, true); }
                     MH_LAST_MAIN_IGNORE.store(1, Ordering::Relaxed);
                 }
                 if MH_LAST_DOCK_IGNORE.load(Ordering::Relaxed) != 1 {
-                    if let Some(w) = app_handle.get_webview_window("dock") { let _ = w.set_ignore_cursor_events(true); }
+                    if let Some(w) = app_handle.get_webview_window("dock") { set_window_click_through(&w, true); }
                     MH_LAST_DOCK_IGNORE.store(1, Ordering::Relaxed);
                 }
                 if MH_LAST_OV_IGNORE.load(Ordering::Relaxed) != 1 {
-                    if let Some(w) = app_handle.get_webview_window("overlay") { let _ = w.set_ignore_cursor_events(true); }
+                    if let Some(w) = app_handle.get_webview_window("overlay") { set_window_click_through(&w, true); }
                     MH_LAST_OV_IGNORE.store(1, Ordering::Relaxed);
                 }
                 if MH_LAST_EDGE_HOVER.swap(0, Ordering::Relaxed) != 0 {
@@ -3877,6 +4095,21 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
             let edge_dwell = MH_EDGE_DELAY_MS.load(Ordering::Relaxed);
             let volume_right = MH_VOLUME_RIGHT.load(Ordering::Relaxed);
             let brightness_right = MH_BRIGHTNESS_RIGHT.load(Ordering::Relaxed);
+            let ov_scale = primary_scale * overlay_kiro_scale;
+            let ov_pad = if MH_LAST_OV_IGNORE.load(Ordering::Relaxed) == 0 {
+                (14.0 * primary_scale) as i32
+            } else {
+                (6.0 * primary_scale) as i32
+            };
+            let vol_key_vis = now < OVERLAY_VOL_VISIBLE_UNTIL_MS.load(Ordering::Relaxed);
+            let bright_key_vis = now < OVERLAY_BRIGHT_VISIBLE_UNTIL_MS.load(Ordering::Relaxed);
+            let overlay_dragging = MH_LAST_OV_IGNORE.load(Ordering::Relaxed) == 0
+                && left_button_held()
+                && (MH_LAST_LEFT_EDGE_HOVER.load(Ordering::Relaxed) != 0
+                    || MH_LAST_RIGHT_EDGE_HOVER.load(Ordering::Relaxed) != 0
+                    || vol_key_vis
+                    || bright_key_vis
+                    || in_mixer);
 
             // Side-edge OSDs are a deliberate gesture, so they must work over
             // normal (and even maximized / borderless) windows. This used to be
@@ -3894,19 +4127,15 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                 // or the HUD hides mid-click.
                 let over_card = !at_volume_edge
                     && !in_mixer
-                    && MH_LAST_LEFT_EDGE_HOVER.load(Ordering::Relaxed) != 0
-                    && {
-                        let sc = primary_scale * overlay_kiro_scale;
-                        let nw = (42.0 * sc) as i32;
-                        let nh = (196.0 * sc) as i32;
-                        let nx = if volume_right { mon_x + mon_w - nw } else { mon_x };
-                        let ny = mon_y + (mon_h / 2) - (nh / 2);
-                        cursor.x >= nx && cursor.x <= nx + nw && cursor.y >= ny && cursor.y <= ny + nh
-                    };
+                    && (MH_LAST_LEFT_EDGE_HOVER.load(Ordering::Relaxed) != 0 || vol_key_vis)
+                    && overlay_card_contains(cursor.x, cursor.y, mon_x, mon_y, mon_w, mon_h, volume_right, ov_scale, ov_pad);
                 let volume_enter = if volume_right { &MH_RIGHT_ENTER_MS } else { &MH_LEFT_ENTER_MS };
                 let volume_confirmed = edge_dwell_met(volume_enter, at_volume_edge, now, edge_dwell);
-                if volume_confirmed || in_mixer || over_card {
+                if volume_confirmed || in_mixer || over_card || (overlay_dragging && (MH_LAST_LEFT_EDGE_HOVER.load(Ordering::Relaxed) != 0 || vol_key_vis)) {
                     MH_LEFT_EXPIRY_MS.store(now + 500, Ordering::Relaxed);
+                }
+                if vol_key_vis && (over_card || overlay_dragging) {
+                    OVERLAY_VOL_VISIBLE_UNTIL_MS.store(now + 1000, Ordering::Relaxed);
                 }
                 // Dwell still running on a resting cursor: keep the worker awake
                 // so the card appears without the user having to move again.
@@ -3930,18 +4159,14 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                 // Same as the volume card: the collapsed card sticks out past the
                 // 8 px band, so hovering it must not count as leaving the edge.
                 let over_bright_card = !brightness_band
-                    && MH_LAST_RIGHT_EDGE_HOVER.load(Ordering::Relaxed) != 0
-                    && {
-                        let sc = primary_scale * overlay_kiro_scale;
-                        let nw = (42.0 * sc) as i32;
-                        let nh = (196.0 * sc) as i32;
-                        let nx = if brightness_right { mon_x + mon_w - nw } else { mon_x };
-                        let ny = mon_y + (mon_h / 2) - (nh / 2);
-                        cursor.x >= nx && cursor.x <= nx + nw && cursor.y >= ny && cursor.y <= ny + nh
-                    };
+                    && (MH_LAST_RIGHT_EDGE_HOVER.load(Ordering::Relaxed) != 0 || bright_key_vis)
+                    && overlay_card_contains(cursor.x, cursor.y, mon_x, mon_y, mon_w, mon_h, brightness_right, ov_scale, ov_pad);
                 let brightness_confirmed = edge_dwell_met(brightness_enter, brightness_band, now, edge_dwell);
-                if brightness_confirmed || over_bright_card {
+                if brightness_confirmed || over_bright_card || (overlay_dragging && (MH_LAST_RIGHT_EDGE_HOVER.load(Ordering::Relaxed) != 0 || bright_key_vis)) {
                     MH_RIGHT_EXPIRY_MS.store(now + 500, Ordering::Relaxed);
+                }
+                if bright_key_vis && (over_bright_card || overlay_dragging) {
+                    OVERLAY_BRIGHT_VISIBLE_UNTIL_MS.store(now + 1000, Ordering::Relaxed);
                 }
                 if brightness_band && !brightness_confirmed {
                     SIDE_EDGE_PENDING.store(true, Ordering::Relaxed);
@@ -3973,28 +4198,26 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                         MH_LAST_OV_IGNORE.store(1, Ordering::Relaxed);
                     }
                 } else {
-                    let sc = primary_scale * overlay_kiro_scale;
-                    let nw = (42.0 * sc) as i32;
-                    let nh = (196.0 * sc) as i32;
-                    let ny = mon_y + (mon_h / 2) - (nh / 2);
-
-                    let vol_vis = MH_LAST_LEFT_EDGE_HOVER.load(Ordering::Relaxed) != 0;
-                    let bright_vis = MH_LAST_RIGHT_EDGE_HOVER.load(Ordering::Relaxed) != 0;
-                    let left_card_visible = (!volume_right && vol_vis) || (!brightness_right && bright_vis);
-                    let right_card_visible = (volume_right && vol_vis) || (brightness_right && bright_vis);
+                    let vol_vis = MH_LAST_LEFT_EDGE_HOVER.load(Ordering::Relaxed) != 0 || vol_key_vis;
+                    let bright_vis = MH_LAST_RIGHT_EDGE_HOVER.load(Ordering::Relaxed) != 0 || bright_key_vis;
                     let splash_active = crate::state::OVERLAY_IN_SPLASH.load(Ordering::Relaxed);
-
-                    let over_left = splash_active || in_mixer || (left_card_visible && {
-                        let nx = mon_x;
-                        cursor.x >= nx && cursor.x <= nx + nw && cursor.y >= ny && cursor.y <= ny + nh
-                    });
-
-                    let over_right = splash_active || (right_card_visible && {
-                        let nx = mon_x + mon_w - nw;
-                        cursor.x >= nx && cursor.x <= nx + nw && cursor.y >= ny && cursor.y <= ny + nh
-                    });
-
-                    let should_ignore = !(over_left || over_right);
+                    let (should_ignore, _, _) = overlay_should_ignore_at(
+                        cursor.x,
+                        cursor.y,
+                        mon_x,
+                        mon_y,
+                        mon_w,
+                        mon_h,
+                        ov_scale,
+                        ov_pad,
+                        volume_right,
+                        brightness_right,
+                        vol_vis,
+                        bright_vis,
+                        in_mixer,
+                        splash_active,
+                        overlay_dragging,
+                    );
                     let prev = MH_LAST_OV_IGNORE.load(Ordering::Relaxed);
                     let new_val = if should_ignore { 1 } else { 0 };
                     if prev != new_val {
@@ -4199,7 +4422,7 @@ fn hit_test_extra_notch_windows(app_handle: &AppHandle, cursor: windows::Win32::
     for (label, main_win) in windows {
         if !main_win.is_visible().unwrap_or(false) {
             if crate::state::get_i32(crate::state::notch_extra_last_ignore(), &label, -1) != 1 {
-                let _ = main_win.set_ignore_cursor_events(true);
+                set_window_click_through(&main_win, true);
                 crate::state::set_i32(crate::state::notch_extra_last_ignore(), &label, 1);
             }
             continue;
@@ -5222,7 +5445,7 @@ pub fn create_monitor_window(app: &AppHandle, kind: crate::types::WindowKind, la
             Err(_) => return,
         };
 
-        let _ = window.set_ignore_cursor_events(true);
+        set_window_click_through(&window, true);
         wire_window_events(&app, &window, kind, true);
 
         match kind {
@@ -5781,5 +6004,56 @@ mod tests {
         assert_eq!(rx, 800);
         assert_eq!(ry_top, 0);
         assert_eq!(ry_bottom, 48);
+    }
+
+    #[test]
+    fn overlay_card_hit_box_respects_side_scale_and_hysteresis() {
+        // 1920x1080 @ 1.0x: card is 42x196 centered vertically (y=442..638)
+        assert!(super::overlay_card_contains(20, 540, 0, 0, 1920, 1080, false, 1.0, 0));
+        assert!(!super::overlay_card_contains(50, 540, 0, 0, 1920, 1080, false, 1.0, 0));
+        assert!(super::overlay_card_contains(50, 540, 0, 0, 1920, 1080, false, 1.0, 14));
+
+        assert!(super::overlay_card_contains(1900, 540, 0, 0, 1920, 1080, true, 1.0, 0));
+        assert!(!super::overlay_card_contains(1870, 540, 0, 0, 1920, 1080, true, 1.0, 0));
+        assert!(super::overlay_card_contains(1870, 540, 0, 0, 1920, 1080, true, 1.0, 14));
+
+        // At 1.5x scale: card is 63x294 (x=1857..1920 on right, y=393..687)
+        assert!(super::overlay_card_contains(1860, 400, 0, 0, 1920, 1080, true, 1.5, 0));
+        assert!(!super::overlay_card_contains(1860, 400, 0, 0, 1920, 1080, true, 1.0, 0));
+    }
+
+    #[test]
+    fn overlay_drag_lock_keeps_overlay_interactive_outside_card() {
+        let (ignore_idle, _, _) = super::overlay_should_ignore_at(
+            1800, 540, 0, 0, 1920, 1080, 1.0, 14,
+            false, true, false, true, false, false, false,
+        );
+        assert!(ignore_idle);
+
+        let (ignore_drag, _, _) = super::overlay_should_ignore_at(
+            1800, 540, 0, 0, 1920, 1080, 1.0, 14,
+            false, true, false, true, false, false, true,
+        );
+        assert!(!ignore_drag);
+
+        // Key-triggered brightness card is interactive directly over the right card.
+        let (ignore_over_card, _, over_right) = super::overlay_should_ignore_at(
+            1900, 540, 0, 0, 1920, 1080, 1.0, 6,
+            false, true, false, true, false, false, false,
+        );
+        assert!(!ignore_over_card);
+        assert!(over_right);
+    }
+
+    #[test]
+    fn maximized_desktop_window_recognizes_frameless_chrome() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            WS_CAPTION, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+        };
+        assert!(super::is_maximized_desktop_window(true, WS_CAPTION.0));
+        assert!(super::is_maximized_desktop_window(true, WS_THICKFRAME.0));
+        assert!(super::is_maximized_desktop_window(true, WS_SYSMENU.0));
+        assert!(!super::is_maximized_desktop_window(false, WS_CAPTION.0));
+        assert!(!super::is_maximized_desktop_window(true, WS_POPUP.0));
     }
 }

@@ -4995,6 +4995,11 @@ pub fn set_splash_fullscreen(app: AppHandle, fullscreen: bool) {
 }
 
 #[tauri::command]
+pub fn show_overlay(app: AppHandle) {
+    crate::services::show_overlay_window(&app);
+}
+
+#[tauri::command]
 pub fn sync_overlay_position(app: AppHandle) {
     // Every show path calls this first. Resume a parked (1x1 + suspended)
     // overlay and restore its monitor size before the page shows it.
@@ -6501,6 +6506,7 @@ pub fn set_brightness(app: AppHandle, brightness: u32) {
     let val = brightness.min(100);
     crate::state::CURRENT_BRIGHTNESS.store(val, Ordering::Relaxed);
     crate::state::LAST_BRIGHTNESS_CHANGE.store(crate::utils::get_now_ms(), Ordering::Relaxed);
+    crate::services::note_overlay_brightness_visible();
     let _ = app.emit("brightness-change", BrightnessChangeEvent { brightness: val });
     if let Some(tx) = crate::state::BRIGHTNESS_SENDER.get() {
         let _ = tx.send(val);
