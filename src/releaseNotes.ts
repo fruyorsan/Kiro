@@ -12,6 +12,20 @@
  * old behaviour (the published release body), so this file is never required.
  */
 export const RELEASE_NOTES: Record<string, Record<string, string[]>> = {
+  "1.20.45": {
+    en: [
+      "Christmas Sale: Kiro Themes Lifetime is ₺189 (was ₺215, ends Jan 1) — includes all premium themes, pets, Drop Cloud and Kiro Remote.",
+      "New Obsidian style: deep smoked-dark glass style for the notch, dock, side overlays and widgets (Settings > Appearance > Style).",
+      "Kiro Drop download fix: fixed Windows 11 Wi-Fi and Cloud download failures on phone; added direct streaming downloads, RFC 6266 UTF-8 filenames, Range/HEAD support and KV retry.",
+      "General bug fixes: VPN/hotspot LAN IP detection, browser favicon lockout fix, Cloud rate-limit/race improvements and notch stability fixes.",
+    ],
+    tr: [
+      "Christmas İndirimi: Kiro Themes Lifetime ₺215 yerine ₺189 (1 Ocak'a kadar) — tüm premium temalar, petler, Drop Cloud ve Kiro Remote dahil.",
+      "Yeni Obsidyen teması/stili: çentik, dock, yan çubuklar ve widget'lar için koyu füme cam stil (Ayarlar → Görünüm → Stil).",
+      "Kiro Drop dosya indirme düzeltmesi: Windows 11'de Wi-Fi ve Bulut aktarımlarında telefondan İndir'e basınca oluşan hata giderildi; büyük dosyalar artık doğrudan akışla, Türkçe dosya adları ve Range/HEAD desteğiyle sorunsuz iniyor.",
+      "Genel hata düzeltmeleri: VPN/hotspot LAN IP tespiti, tarayıcı favicon engellemesi, Bulut KV eşzamanlılık/limit iyileştirmeleri ve çentik kararlılık düzeltmeleri.",
+    ],
+  },
   "1.20.44": {
     en: [
       "Obsidian style: new deep smoked-dark style for the notch, dock, overlays and widgets (Settings > Appearance > Style).",

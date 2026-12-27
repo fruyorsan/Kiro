@@ -11,8 +11,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{Read, Write};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -29,10 +29,11 @@ use tauri::{AppHandle, Emitter};
 
 pub const DROP_WORKER_BASE: &str = "https://kiro-packs-worker.furknn-jpg.workers.dev";
 const LAN_IDLE_TIMEOUT: Duration = Duration::from_secs(600); // 10 min
-const LAN_MAX_CONNS: usize = 12;
-const LAN_MAX_CONNS_PER_IP: usize = 4;
+const LAN_MAX_CONNS: usize = 24;
+const LAN_MAX_CONNS_PER_IP: usize = 12;
 const LAN_MAX_HEAD: usize = 16 * 1024;
 const LAN_HEAD_DEADLINE: Duration = Duration::from_secs(5);
+const LAN_DL_TICKET_TTL: Duration = Duration::from_secs(180);
 const LAN_MAX_UPLOAD_BYTES: u64 = 512 * 1024 * 1024; // 512 MB
 const LAN_MAX_SESSION_BYTES: u64 = 2 * 1024 * 1024 * 1024; // 2 GB total per session
 const LAN_MAX_SESSION_FILES: usize = 200;
@@ -293,6 +294,8 @@ pub struct PhoneDropSnapshot {
     pub downloads_dir: String,
 }
 
+type DownloadTicketMap = Arc<Mutex<HashMap<String, (String, IpAddr, Instant)>>>;
+
 struct LanSession {
     url: Arc<Mutex<String>>,
     lan_ip: String,
@@ -300,6 +303,7 @@ struct LanSession {
     qr_svg: Arc<Mutex<String>>,
     pair_key: Arc<Mutex<Option<String>>>,
     pairing: Arc<Mutex<LanPairingState>>,
+    download_tickets: DownloadTicketMap,
     phone_connected: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     last_activity: Arc<Mutex<Instant>>,
@@ -477,22 +481,29 @@ fn unique_dest_path(dir: &Path, filename: &str) -> PathBuf {
 
 fn detect_lan_ip() -> Ipv4Addr {
     // Route-lookup trick: sends zero packets, just asks the OS which local IPv4
-    // interface would reach the internet.
+    // interface would reach the internet. Skip non-RFC1918 addresses (e.g. VPN/WARP/Tailscale CGNAT).
     if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
         if sock.connect("1.1.1.1:80").is_ok() {
             if let Ok(SocketAddr::V4(addr)) = sock.local_addr() {
-                if !addr.ip().is_loopback() && !addr.ip().is_unspecified() {
+                if addr.ip().is_private() && !addr.ip().is_loopback() && !addr.ip().is_unspecified() {
                     return *addr.ip();
                 }
             }
         }
     }
-    // Fallback: try RFC1918 router probes (works on offline LAN/hotspot).
-    for probe in ["192.168.1.1:80", "192.168.0.1:80", "10.0.0.1:80", "172.20.10.1:80"] {
+    // Fallback: try RFC1918 router probes (works on offline LAN, Windows Mobile Hotspot, Android/iOS hotspot).
+    for probe in [
+        "192.168.1.1:80",
+        "192.168.0.1:80",
+        "192.168.137.1:80",
+        "192.168.43.1:80",
+        "10.0.0.1:80",
+        "172.20.10.1:80",
+    ] {
         if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
             if sock.connect(probe).is_ok() {
                 if let Ok(SocketAddr::V4(addr)) = sock.local_addr() {
-                    if !addr.ip().is_loopback() && !addr.ip().is_unspecified() {
+                    if addr.ip().is_private() && !addr.ip().is_loopback() && !addr.ip().is_unspecified() {
                         return *addr.ip();
                     }
                 }
@@ -500,6 +511,211 @@ fn detect_lan_ip() -> Ipv4Addr {
         }
     }
     Ipv4Addr::LOCALHOST
+}
+
+pub fn guess_mime_type(name: &str) -> &'static str {
+    let ext = match name.rsplit_once('.') {
+        Some((_, e)) => e.to_ascii_lowercase(),
+        None => return "application/octet-stream",
+    };
+    match ext.as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        "heic" => "image/heic",
+        "pdf" => "application/pdf",
+        "txt" => "text/plain; charset=utf-8",
+        "json" => "application/json; charset=utf-8",
+        "csv" => "text/csv; charset=utf-8",
+        "md" => "text/markdown; charset=utf-8",
+        "zip" => "application/zip",
+        "7z" => "application/x-7z-compressed",
+        "rar" => "application/vnd.rar",
+        "mp4" => "video/mp4",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "mkv" => "video/x-matroska",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "m4a" => "audio/mp4",
+        "ogg" => "audio/ogg",
+        "flac" => "audio/flac",
+        "apk" => "application/vnd.android.package-archive",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "ppt" => "application/vnd.ms-powerpoint",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        _ => "application/octet-stream",
+    }
+}
+
+fn rfc5987_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for &b in input.as_bytes() {
+        let is_attr_char = b.is_ascii_alphanumeric()
+            || matches!(
+                b,
+                b'!' | b'#' | b'$' | b'&' | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~'
+            );
+        if is_attr_char {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+pub fn format_content_disposition(raw_name: &str) -> String {
+    let safe = sanitize_upload_filename(raw_name);
+    let ascii_raw: String = safe
+        .chars()
+        .map(|c| {
+            if c.is_ascii() && !c.is_ascii_control() && !matches!(c, '"' | '\\' | ';') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let ascii_trimmed = ascii_raw.trim().trim_matches('.');
+    let ascii = if ascii_trimmed.is_empty() {
+        "file"
+    } else {
+        ascii_trimmed
+    };
+    let encoded = rfc5987_encode(&safe);
+    format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
+}
+
+pub fn parse_single_range(header_val: &str, total_len: u64) -> Option<(u64, u64)> {
+    if total_len == 0 {
+        return None;
+    }
+    let spec = header_val.trim().strip_prefix("bytes=")?.trim();
+    if spec.contains(',') {
+        return None;
+    }
+    let (start_s, end_s) = spec.split_once('-')?;
+    let start_s = start_s.trim();
+    let end_s = end_s.trim();
+    if start_s.is_empty() {
+        let suffix: u64 = end_s.parse().ok()?;
+        if suffix == 0 {
+            return None;
+        }
+        let start = total_len.saturating_sub(suffix);
+        return Some((start, total_len - 1));
+    }
+    let start: u64 = start_s.parse().ok()?;
+    if start >= total_len {
+        return None;
+    }
+    let end = if end_s.is_empty() {
+        total_len - 1
+    } else {
+        let parsed: u64 = end_s.parse().ok()?;
+        if parsed < start {
+            return None;
+        }
+        parsed.min(total_len - 1)
+    };
+    Some((start, end))
+}
+
+fn read_blocking(stream: &mut TcpStream, buf: &mut [u8]) -> std::io::Result<usize> {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        match stream.read(buf) {
+            Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "read timeout"));
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            other => return other,
+        }
+    }
+}
+
+fn write_all_blocking(stream: &mut TcpStream, mut data: &[u8]) -> std::io::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !data.is_empty() {
+        match stream.write(data) {
+            Ok(0) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::WriteZero,
+                    "failed to write whole buffer",
+                ));
+            }
+            Ok(n) => data = &data[n..],
+            Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "write timeout"));
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+fn issue_download_ticket(tickets: &DownloadTicketMap, file_id: &str, peer_ip: IpAddr) -> Option<String> {
+    let now = Instant::now();
+    let mut guard = tickets.lock().ok()?;
+    guard.retain(|_, (_, _, exp)| *exp > now);
+    for (ticket, (fid, ip, exp)) in guard.iter() {
+        if fid == file_id && *ip == peer_ip && exp.saturating_duration_since(now) > Duration::from_secs(60) {
+            return Some(ticket.clone());
+        }
+    }
+    let ticket = hex_encode(&random_bytes::<16>().ok()?);
+    if guard.len() >= 64 {
+        if let Some(oldest_key) = guard
+            .iter()
+            .min_by_key(|(_, (_, _, exp))| *exp)
+            .map(|(k, _)| k.clone())
+        {
+            guard.remove(&oldest_key);
+        }
+    }
+    guard.insert(
+        ticket.clone(),
+        (file_id.to_string(), peer_ip, now + LAN_DL_TICKET_TTL),
+    );
+    Some(ticket)
+}
+
+fn verify_download_ticket(
+    tickets: &DownloadTicketMap,
+    provided_ticket: &str,
+    file_id: &str,
+    peer_ip: IpAddr,
+) -> bool {
+    if provided_ticket.is_empty() {
+        return false;
+    }
+    let now = Instant::now();
+    let Ok(mut guard) = tickets.lock() else { return false };
+    guard.retain(|_, (_, _, exp)| *exp > now);
+    let mut matched = false;
+    for (stored_ticket, (stored_fid, stored_ip, exp)) in guard.iter() {
+        if constant_time_eq(provided_ticket, stored_ticket)
+            && stored_fid == file_id
+            && *stored_ip == peer_ip
+            && now < *exp
+        {
+            matched = true;
+        }
+    }
+    matched
 }
 
 pub fn render_qr_svg(content: &str) -> Result<String, String> {
@@ -877,8 +1093,10 @@ fn write_http_html_csp(stream: &mut TcpStream, body: &[u8]) {
         "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
         body.len()
     );
-    let _ = stream.write_all(header.as_bytes());
-    let _ = stream.write_all(body);
+    let _ = write_all_blocking(stream, header.as_bytes());
+    let _ = write_all_blocking(stream, body);
+    let _ = stream.flush();
+    let _ = stream.shutdown(Shutdown::Write);
 }
 
 fn write_http_response(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) {
@@ -886,8 +1104,17 @@ fn write_http_response(stream: &mut TcpStream, status: &str, content_type: &str,
         "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
         body.len()
     );
-    let _ = stream.write_all(header.as_bytes());
-    let _ = stream.write_all(body);
+    let _ = write_all_blocking(stream, header.as_bytes());
+    let _ = write_all_blocking(stream, body);
+    let _ = stream.flush();
+    let _ = stream.shutdown(Shutdown::Write);
+}
+
+fn write_http_no_content(stream: &mut TcpStream) {
+    let header = b"HTTP/1.1 204 No Content\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+    let _ = write_all_blocking(stream, header);
+    let _ = stream.flush();
+    let _ = stream.shutdown(Shutdown::Write);
 }
 
 fn write_http_json(stream: &mut TcpStream, status: &str, val: &serde_json::Value) {
@@ -1266,6 +1493,10 @@ const LAN_WEB_HTML: &str = r#"<!doctype html>
   };
   $("brRange").onchange = (e) => { draggingBr = false; sendRemote("bright_set", Number(e.target.value)); };
 
+  let lastFilesSigRef = { v: "" };
+  let lastTextsSigRef = { v: "" };
+  let refreshing = false;
+
   function uploadOne(file) {
     return new Promise((resolve) => {
       const xhr = new XMLHttpRequest();
@@ -1279,7 +1510,7 @@ const LAN_WEB_HTML: &str = r#"<!doctype html>
       xhr.onload = () => {
         wrap.style.display = "none"; bar.style.width = "0%";
         if (xhr.status >= 200 && xhr.status < 300) { setStatus(T.sentFile, true); refresh(); }
-        else setStatus(T.err, false);
+        else setStatus(T.err + " (HTTP " + xhr.status + ")", false);
         resolve();
       };
       xhr.onerror = () => { wrap.style.display = "none"; setStatus(T.err, false); resolve(); };
@@ -1301,29 +1532,22 @@ const LAN_WEB_HTML: &str = r#"<!doctype html>
         body: JSON.stringify({ text })
       });
       if (res.ok) { $("txtIn").value = ""; setStatus(T.sentTxt, true); refresh(); }
-      else setStatus(T.err, false);
+      else setStatus(T.err + " (HTTP " + res.status + ")", false);
     } catch { setStatus(T.err, false); }
   };
-  async function downloadFile(f) {
-    try {
-      const res = await fetch("/api/file/" + encodeURIComponent(f.id), {
-        headers: { "X-Drop-Token": token }
-      });
-      if (!res.ok) { setStatus(T.err, false); return; }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
-    } catch { setStatus(T.err, false); }
+  function buildDownloadHref(f) {
+    const base = "/api/file/" + encodeURIComponent(f.id);
+    if (f.dlTicket) return base + "?dl=" + encodeURIComponent(f.dlTicket);
+    return base + "?t=" + encodeURIComponent(token);
   }
   async function refresh() {
-    if (document.hidden || !token) return;
-    if (!approved) {
-      await pollPairStatus();
-      return;
-    }
+    if (document.hidden || !token || refreshing) return;
+    refreshing = true;
     try {
+      if (!approved) {
+        await pollPairStatus();
+        return;
+      }
       const res = await fetch("/api/state", { headers: { "X-Drop-Token": token } });
       if (res.status === 403) {
         approved = false;
@@ -1333,36 +1557,53 @@ const LAN_WEB_HTML: &str = r#"<!doctype html>
       if (!res.ok) return;
       const data = await res.json();
       if (data.remote) applyRemoteState(data.remote);
-      const fl = $("fileList"); fl.textContent = "";
-      if (!data.files || data.files.length === 0) {
-        const d = document.createElement("div"); d.className = "empty"; d.textContent = T.noFiles; fl.appendChild(d);
-      } else {
-        for (const f of data.files) {
-          const row = document.createElement("div"); row.className = "item";
-          const info = document.createElement("div"); info.className = "info";
-          const t = document.createElement("div"); t.className = "title"; t.textContent = f.name;
-          const s = document.createElement("div"); s.className = "sub"; s.textContent = fmt(f.size || 0);
-          info.appendChild(t); info.appendChild(s);
-          const b = document.createElement("button"); b.type = "button"; b.className = "dl"; b.textContent = T.dl;
-          b.onclick = () => downloadFile(f);
-          row.appendChild(info); row.appendChild(b); fl.appendChild(row);
+
+      const filesArr = Array.isArray(data.files) ? data.files : [];
+      const filesSig = JSON.stringify(filesArr.map((f) => [f.id, f.name, f.size, f.dlTicket || ""]));
+      if (filesSig !== lastFilesSigRef.v) {
+        lastFilesSigRef.v = filesSig;
+        const fl = $("fileList"); fl.textContent = "";
+        if (filesArr.length === 0) {
+          const d = document.createElement("div"); d.className = "empty"; d.textContent = T.noFiles; fl.appendChild(d);
+        } else {
+          for (const f of filesArr) {
+            const row = document.createElement("div"); row.className = "item";
+            const info = document.createElement("div"); info.className = "info";
+            const t = document.createElement("div"); t.className = "title"; t.textContent = f.name;
+            const s = document.createElement("div"); s.className = "sub"; s.textContent = fmt(f.size || 0);
+            info.appendChild(t); info.appendChild(s);
+            const a = document.createElement("a");
+            a.className = "dl";
+            a.textContent = T.dl;
+            a.href = buildDownloadHref(f);
+            a.setAttribute("download", f.name || "file");
+            row.appendChild(info); row.appendChild(a); fl.appendChild(row);
+          }
         }
       }
-      const tl = $("txtList"); tl.textContent = "";
-      if (!data.texts || data.texts.length === 0) {
-        const d = document.createElement("div"); d.className = "empty"; d.textContent = T.noTexts; tl.appendChild(d);
-      } else {
-        for (const tx of data.texts) {
-          const row = document.createElement("div"); row.className = "item";
-          const info = document.createElement("div"); info.className = "info";
-          const body = document.createElement("div"); body.className = "txt"; body.textContent = tx.text;
-          info.appendChild(body);
-          const b = document.createElement("button"); b.type = "button"; b.textContent = T.copy;
-          b.onclick = async () => { try { await navigator.clipboard.writeText(tx.text); } catch {} b.textContent = T.copied; setTimeout(() => b.textContent = T.copy, 1200); };
-          row.appendChild(info); row.appendChild(b); tl.appendChild(row);
+
+      const textsArr = Array.isArray(data.texts) ? data.texts : [];
+      const textsSig = JSON.stringify(textsArr.map((tx) => [tx.id, tx.text]));
+      if (textsSig !== lastTextsSigRef.v) {
+        lastTextsSigRef.v = textsSig;
+        const tl = $("txtList"); tl.textContent = "";
+        if (textsArr.length === 0) {
+          const d = document.createElement("div"); d.className = "empty"; d.textContent = T.noTexts; tl.appendChild(d);
+        } else {
+          for (const tx of textsArr) {
+            const row = document.createElement("div"); row.className = "item";
+            const info = document.createElement("div"); info.className = "info";
+            const body = document.createElement("div"); body.className = "txt"; body.textContent = tx.text;
+            info.appendChild(body);
+            const b = document.createElement("button"); b.type = "button"; b.textContent = T.copy;
+            b.onclick = async () => { try { await navigator.clipboard.writeText(tx.text); } catch {} b.textContent = T.copied; setTimeout(() => b.textContent = T.copy, 1200); };
+            row.appendChild(info); row.appendChild(b); tl.appendChild(row);
+          }
         }
       }
-    } catch {}
+    } catch {} finally {
+      refreshing = false;
+    }
   }
 
   async function pollPairStatus() {
@@ -1445,6 +1686,7 @@ struct LanConnCtx {
     app: AppHandle,
     pair_key: Arc<Mutex<Option<String>>>,
     pairing: Arc<Mutex<LanPairingState>>,
+    download_tickets: DownloadTicketMap,
     remote_limiter: Arc<Mutex<RemoteRateLimiter>>,
     phone_connected: Arc<AtomicBool>,
     last_activity: Arc<Mutex<Instant>>,
@@ -1457,6 +1699,13 @@ struct LanConnCtx {
 }
 
 fn handle_lan_client(mut stream: TcpStream, peer_ip: IpAddr, ctx: &LanConnCtx) {
+    // CRITICAL (Windows/Winsock2): accept() inherits non-blocking mode (FIONBIO=1)
+    // from the non-blocking TcpListener. Blocking timeouts are ignored while non-blocking,
+    // which caused large downloads/uploads to abort with WouldBlock mid-transfer.
+    if stream.set_nonblocking(false).is_err() {
+        return;
+    }
+    let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
 
@@ -1473,7 +1722,7 @@ fn handle_lan_client(mut stream: TcpStream, peer_ip: IpAddr, ctx: &LanConnCtx) {
             write_http_response(&mut stream, "408 Request Timeout", "text/plain", b"Header timeout");
             return;
         }
-        match stream.read(&mut chunk) {
+        match read_blocking(&mut stream, &mut chunk) {
             Ok(0) | Err(_) => return,
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
         }
@@ -1501,6 +1750,20 @@ fn handle_lan_client(mut stream: TcpStream, peer_ip: IpAddr, ctx: &LanConnCtx) {
     };
     let query = parse_query(query_str);
 
+    // Ignore harmless browser probes before auth so they never trip the 429 lockout.
+    if (method == "GET" || method == "HEAD")
+        && matches!(
+            path,
+            "/favicon.ico"
+                | "/apple-touch-icon.png"
+                | "/apple-touch-icon-precomposed.png"
+                | "/robots.txt"
+        )
+    {
+        write_http_no_content(&mut stream);
+        return;
+    }
+
     // Serve the static shell without requiring the token so `#p=<pair_key>` never
     // leaves the browser in plaintext HTTP request lines. All /api/* routes
     // strictly require pairing + PC approval.
@@ -1513,6 +1776,8 @@ fn handle_lan_client(mut stream: TcpStream, peer_ip: IpAddr, ctx: &LanConnCtx) {
     let mut header_pair_key = String::new();
     let mut header_host = String::new();
     let mut header_origin = String::new();
+    let mut header_range = String::new();
+    let mut header_expect = String::new();
     let mut content_length: u64 = 0;
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
@@ -1521,6 +1786,8 @@ fn handle_lan_client(mut stream: TcpStream, peer_ip: IpAddr, ctx: &LanConnCtx) {
                 "x-pair-key" => header_pair_key = v.trim().to_string(),
                 "host" => header_host = v.trim().to_string(),
                 "origin" => header_origin = v.trim().to_string(),
+                "range" => header_range = v.trim().to_string(),
+                "expect" => header_expect = v.trim().to_string(),
                 "content-length" => content_length = v.trim().parse().unwrap_or(0),
                 _ => {}
             }
@@ -1549,7 +1816,7 @@ fn handle_lan_client(mut stream: TcpStream, peer_ip: IpAddr, ctx: &LanConnCtx) {
             let mut body = buf[body_start..].to_vec();
             while (body.len() as u64) < content_length {
                 let need = (content_length as usize - body.len()).min(chunk.len());
-                match stream.read(&mut chunk[..need]) {
+                match read_blocking(&mut stream, &mut chunk[..need]) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => body.extend_from_slice(&chunk[..n]),
                 }
@@ -1611,6 +1878,129 @@ fn handle_lan_client(mut stream: TcpStream, peer_ip: IpAddr, ctx: &LanConnCtx) {
         return;
     }
 
+    // Allow direct streaming downloads via short-lived, IP-bound, per-file tickets
+    // so mobile browsers can use native <a href="..." download> without buffering in JS RAM.
+    if (method == "GET" || method == "HEAD") && path.starts_with("/api/file/") {
+        let raw_id = &path["/api/file/".len()..];
+        let id = percent_decode(raw_id);
+        let dl_ticket = query.get("dl").map(String::as_str).unwrap_or("");
+        let provided_token = if !header_token.is_empty() {
+            header_token.as_str()
+        } else {
+            query.get("t").map(String::as_str).unwrap_or("")
+        };
+        let (pair_ok, status, ip_bound) = ctx
+            .pairing
+            .lock()
+            .map(|mut p| {
+                expire_lan_pending(&mut p);
+                let ip_ok = p.bound_ip == Some(peer_ip);
+                let tok_ok = !provided_token.is_empty()
+                    && p.session_token
+                        .as_deref()
+                        .is_some_and(|expected| constant_time_eq(provided_token, expected));
+                (ip_ok && tok_ok, p.status, ip_ok)
+            })
+            .unwrap_or((false, ApprovalStatus::None, false));
+        let ticket_ok =
+            ip_bound && verify_download_ticket(&ctx.download_tickets, dl_ticket, &id, peer_ip);
+
+        if status != ApprovalStatus::Approved || (!pair_ok && !ticket_ok) {
+            let _ = check_and_record_auth_fail(&ctx.auth_failures, peer_ip, true);
+            write_http_response(
+                &mut stream,
+                "403 Forbidden",
+                "text/plain; charset=utf-8",
+                b"Forbidden",
+            );
+            return;
+        }
+        check_and_record_auth_fail(&ctx.auth_failures, peer_ip, false);
+        if let Ok(mut last) = ctx.last_activity.lock() {
+            *last = Instant::now();
+        }
+        let entry = ctx
+            .shared_files
+            .lock()
+            .ok()
+            .and_then(|g| g.iter().find(|f| f.id == id).cloned());
+        let Some(shared) = entry else {
+            write_http_response(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"Not found");
+            return;
+        };
+        let Ok(mut file) = File::open(&shared.path) else {
+            write_http_response(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"Missing file");
+            return;
+        };
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(60)));
+        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+        let mime = guess_mime_type(&shared.name);
+        let disp = format_content_disposition(&shared.name);
+
+        let (status_line, start, end, extra_range_header) = if !header_range.is_empty() && len > 0 {
+            if let Some((s, e)) = parse_single_range(&header_range, len) {
+                (
+                    "206 Partial Content",
+                    s,
+                    e,
+                    format!("Content-Range: bytes {s}-{e}/{len}\r\n"),
+                )
+            } else {
+                let hdr = format!(
+                    "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{len}\r\nAccept-Ranges: bytes\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = write_all_blocking(&mut stream, hdr.as_bytes());
+                let _ = stream.flush();
+                let _ = stream.shutdown(Shutdown::Write);
+                return;
+            }
+        } else {
+            ("200 OK", 0, len.saturating_sub(1), String::new())
+        };
+        let body_len = if len == 0 { 0 } else { end - start + 1 };
+        let header = format!(
+            "HTTP/1.1 {status_line}\r\nContent-Type: {mime}\r\nContent-Length: {body_len}\r\n{extra_range_header}Accept-Ranges: bytes\r\nContent-Disposition: {disp}\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+        );
+        if write_all_blocking(&mut stream, header.as_bytes()).is_err() {
+            return;
+        }
+        if method == "HEAD" || body_len == 0 {
+            let _ = stream.flush();
+            let _ = stream.shutdown(Shutdown::Write);
+            return;
+        }
+        if start > 0 && file.seek(SeekFrom::Start(start)).is_err() {
+            return;
+        }
+        let mut copy_buf = [0u8; 64 * 1024];
+        let mut remaining = body_len;
+        let mut sent_since_touch: u64 = 0;
+        while remaining > 0 {
+            let want = (remaining as usize).min(copy_buf.len());
+            match file.read(&mut copy_buf[..want]) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if write_all_blocking(&mut stream, &copy_buf[..n]).is_err() {
+                        break;
+                    }
+                    remaining -= n as u64;
+                    sent_since_touch += n as u64;
+                    if sent_since_touch >= 1024 * 1024 {
+                        sent_since_touch = 0;
+                        if let Ok(mut last) = ctx.last_activity.lock() {
+                            *last = Instant::now();
+                        }
+                    }
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+        let _ = stream.flush();
+        let _ = stream.shutdown(Shutdown::Write);
+        return;
+    }
+
     let provided_token = if !header_token.is_empty() {
         header_token.as_str()
     } else {
@@ -1668,7 +2058,15 @@ fn handle_lan_client(mut stream: TcpStream, peer_ip: IpAddr, ctx: &LanConnCtx) {
             .lock()
             .map(|g| {
                 g.iter()
-                    .map(|f| serde_json::json!({ "id": f.id, "name": f.name, "size": f.size }))
+                    .map(|f| {
+                        let dl_ticket = issue_download_ticket(&ctx.download_tickets, &f.id, peer_ip);
+                        serde_json::json!({
+                            "id": f.id,
+                            "name": f.name,
+                            "size": f.size,
+                            "dlTicket": dl_ticket,
+                        })
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -1710,7 +2108,7 @@ fn handle_lan_client(mut stream: TcpStream, peer_ip: IpAddr, ctx: &LanConnCtx) {
         let mut body = buf[body_start..].to_vec();
         while (body.len() as u64) < content_length {
             let need = (content_length as usize - body.len()).min(chunk.len());
-            match stream.read(&mut chunk[..need]) {
+            match read_blocking(&mut stream, &mut chunk[..need]) {
                 Ok(0) | Err(_) => return,
                 Ok(n) => body.extend_from_slice(&chunk[..n]),
             }
@@ -1733,45 +2131,8 @@ fn handle_lan_client(mut stream: TcpStream, peer_ip: IpAddr, ctx: &LanConnCtx) {
         return;
     }
 
-    if method == "GET" && path.starts_with("/api/file/") {
-        let id = &path["/api/file/".len()..];
-        let entry = ctx
-            .shared_files
-            .lock()
-            .ok()
-            .and_then(|g| g.iter().find(|f| f.id == id).cloned());
-        let Some(shared) = entry else {
-            write_http_response(&mut stream, "404 Not Found", "text/plain", b"Not found");
-            return;
-        };
-        let Ok(mut file) = File::open(&shared.path) else {
-            write_http_response(&mut stream, "404 Not Found", "text/plain", b"Missing file");
-            return;
-        };
-        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
-        let safe_disp = sanitize_upload_filename(&shared.name).replace('"', "");
-        let header = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {len}\r\nContent-Disposition: attachment; filename=\"{safe_disp}\"\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
-        );
-        if stream.write_all(header.as_bytes()).is_err() {
-            return;
-        }
-        let mut copy_buf = [0u8; 64 * 1024];
-        loop {
-            match file.read(&mut copy_buf) {
-                Ok(0) => break,
-                Ok(n) => {
-                    if stream.write_all(&copy_buf[..n]).is_err() {
-                        break;
-                    }
-                }
-                Err(_) => break,
-            }
-        }
-        return;
-    }
-
     if method == "POST" && path == "/api/upload" {
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(60)));
         if content_length == 0 || content_length > LAN_MAX_UPLOAD_BYTES {
             write_http_json(&mut stream, "413 Payload Too Large", &serde_json::json!({ "error": "invalid_size" }));
             return;
@@ -1783,6 +2144,10 @@ fn handle_lan_client(mut stream: TcpStream, peer_ip: IpAddr, ctx: &LanConnCtx) {
         {
             write_http_json(&mut stream, "429 Too Many Requests", &serde_json::json!({ "error": "session_quota_exceeded" }));
             return;
+        }
+        if header_expect.eq_ignore_ascii_case("100-continue") {
+            let _ = write_all_blocking(&mut stream, b"HTTP/1.1 100 Continue\r\n\r\n");
+            let _ = stream.flush();
         }
         let raw_name = query.get("name").map(String::as_str).unwrap_or("upload.bin");
         let safe_name = sanitize_upload_filename(raw_name);
@@ -1808,9 +2173,10 @@ fn handle_lan_client(mut stream: TcpStream, peer_ip: IpAddr, ctx: &LanConnCtx) {
             }
             remaining -= take_pre as u64;
         }
+        let mut recv_since_touch: u64 = 0;
         while remaining > 0 {
             let to_read = (remaining as usize).min(chunk.len());
-            match stream.read(&mut chunk[..to_read]) {
+            match read_blocking(&mut stream, &mut chunk[..to_read]) {
                 Ok(0) | Err(_) => {
                     drop(out);
                     let _ = fs::remove_file(&tmp_dest);
@@ -1823,6 +2189,13 @@ fn handle_lan_client(mut stream: TcpStream, peer_ip: IpAddr, ctx: &LanConnCtx) {
                         return;
                     }
                     remaining -= n as u64;
+                    recv_since_touch += n as u64;
+                    if recv_since_touch >= 1024 * 1024 {
+                        recv_since_touch = 0;
+                        if let Ok(mut last) = ctx.last_activity.lock() {
+                            *last = Instant::now();
+                        }
+                    }
                 }
             }
         }
@@ -1892,7 +2265,7 @@ fn handle_lan_client(mut stream: TcpStream, peer_ip: IpAddr, ctx: &LanConnCtx) {
         let mut body = buf[body_start..].to_vec();
         while (body.len() as u64) < content_length {
             let need = (content_length as usize - body.len()).min(chunk.len());
-            match stream.read(&mut chunk[..need]) {
+            match read_blocking(&mut stream, &mut chunk[..need]) {
                 Ok(0) | Err(_) => return,
                 Ok(n) => body.extend_from_slice(&chunk[..n]),
             }
@@ -1965,6 +2338,7 @@ fn start_lan_inner(app: AppHandle) -> Result<LanSessionInfo, String> {
     let qr_svg = Arc::new(Mutex::new(initial_qr_svg));
     let pair_key = Arc::new(Mutex::new(Some(initial_pair_key)));
     let pairing = Arc::new(Mutex::new(LanPairingState::default()));
+    let download_tickets: DownloadTicketMap = Arc::new(Mutex::new(HashMap::new()));
     let remote_limiter = Arc::new(Mutex::new(RemoteRateLimiter::default()));
     let stop = Arc::new(AtomicBool::new(false));
     let phone_connected = Arc::new(AtomicBool::new(false));
@@ -1980,6 +2354,7 @@ fn start_lan_inner(app: AppHandle) -> Result<LanSessionInfo, String> {
         qr_svg,
         pair_key: Arc::clone(&pair_key),
         pairing: Arc::clone(&pairing),
+        download_tickets: Arc::clone(&download_tickets),
         phone_connected: Arc::clone(&phone_connected),
         stop: Arc::clone(&stop),
         last_activity: Arc::clone(&last_activity),
@@ -1999,6 +2374,7 @@ fn start_lan_inner(app: AppHandle) -> Result<LanSessionInfo, String> {
         app,
         pair_key,
         pairing,
+        download_tickets,
         remote_limiter,
         phone_connected,
         last_activity,
@@ -2129,12 +2505,14 @@ pub fn phone_drop_lan_add_files(app: AppHandle, paths: Vec<String>) -> Result<La
         *last = Instant::now();
     }
     if let Ok(mut list) = session.shared_files.lock() {
-        for raw in paths {
-            let p = Path::new(&raw);
+        let mut valid_count = 0usize;
+        for raw in &paths {
+            let p = Path::new(raw);
             if !p.is_file() {
                 continue;
             }
-            if list.iter().any(|existing| existing.path == raw) {
+            valid_count += 1;
+            if list.iter().any(|existing| existing.path == *raw) {
                 continue;
             }
             let size = fs::metadata(p).map(|m| m.len()).unwrap_or(0);
@@ -2143,7 +2521,10 @@ pub fn phone_drop_lan_add_files(app: AppHandle, paths: Vec<String>) -> Result<La
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "file".to_string());
             let id = format!("f{}", NEXT_ITEM_ID.fetch_add(1, Ordering::Relaxed));
-            list.push(DropSharedFile { id, name, path: raw, size });
+            list.push(DropSharedFile { id, name, path: raw.clone(), size });
+        }
+        if !paths.is_empty() && valid_count == 0 {
+            return Err("file_not_found".to_string());
         }
     }
     Ok(lan_info_from(session))
@@ -2246,6 +2627,9 @@ pub fn phone_drop_rotate_lan_qr(app: AppHandle) -> Result<LanSessionInfo, String
         }
         if let Ok(mut p) = session.pairing.lock() {
             *p = LanPairingState::default();
+        }
+        if let Ok(mut tickets) = session.download_tickets.lock() {
+            tickets.clear();
         }
         if let Ok(mut last) = session.last_activity.lock() {
             *last = Instant::now();
@@ -2353,6 +2737,9 @@ pub async fn phone_drop_reject_device(app: AppHandle, mode: String) -> Result<Ph
                     p.code = None;
                     p.requested_at = None;
                 }
+                if let Ok(mut tickets) = session.download_tickets.lock() {
+                    tickets.clear();
+                }
                 session.phone_connected.store(false, Ordering::Relaxed);
             }
         }
@@ -2459,7 +2846,7 @@ fn spawn_cloud_poller(
                 .unwrap_or((false, false));
             let remote_hot = last_remote_at.is_some_and(|t| t.elapsed() < Duration::from_secs(15));
             let sleep_ms = if is_pending || remote_hot {
-                550
+                850
             } else if crate::power_mode::battery_lite() {
                 4500
             } else if is_approved {
@@ -2987,7 +3374,13 @@ pub async fn phone_drop_cloud_send_files(paths: Vec<String>) -> Result<usize, St
         let read_res = tokio::task::spawn_blocking(move || -> Result<Option<(String, Vec<u8>)>, String> {
             let p = PathBuf::from(&raw_read);
             let Ok(meta) = fs::metadata(&p) else { return Ok(None) };
-            if !meta.is_file() || meta.len() == 0 || meta.len() > CLOUD_MAX_FILE_BYTES {
+            if !meta.is_file() {
+                return Err("file_not_found".to_string());
+            }
+            if meta.len() == 0 {
+                return Err("empty_file".to_string());
+            }
+            if meta.len() > CLOUD_MAX_FILE_BYTES {
                 return Err("file_too_large_for_cloud".to_string());
             }
             let name = p
@@ -3001,12 +3394,13 @@ pub async fn phone_drop_cloud_send_files(paths: Vec<String>) -> Result<usize, St
         .map_err(|e| format!("read_join_error: {e}"))??;
 
         let Some((name, bytes)) = read_res else { continue };
+        let mime = guess_mime_type(&name);
         upload_cloud_item(
             &room_id,
             &room_token,
             &aes_key,
             "file",
-            serde_json::json!({ "name": name, "size": bytes.len() }),
+            serde_json::json!({ "name": name, "mime": mime, "size": bytes.len() }),
             &bytes,
         )
         .await?;
@@ -3185,5 +3579,107 @@ mod tests {
         assert!(!is_same_origin_allowed("https://evil.example", "192.168.1.5:51234"));
         assert!(!is_same_origin_allowed("http://192.168.1.5:9999", "192.168.1.5:51234"));
         assert!(!is_same_origin_allowed("null", "192.168.1.5:51234"));
+    }
+
+    #[test]
+    fn content_disposition_supports_turkish_utf8_and_sanitizes_quotes() {
+        let disp = format_content_disposition("Ekran Görüntüsü \"2026\";test.png");
+        assert!(disp.starts_with("attachment; filename=\""));
+        assert!(disp.contains("filename*=UTF-8''"));
+        assert!(disp.contains("Ekran%20G%C3%B6r%C3%BCnt%C3%BCs%C3%BC"));
+        let quoted_part = disp.split("filename=\"").nth(1).unwrap().split('"').next().unwrap();
+        assert!(quoted_part.is_ascii());
+        assert!(!quoted_part.contains(';'));
+    }
+
+    #[test]
+    fn parse_single_range_handles_standard_and_invalid_ranges() {
+        assert_eq!(parse_single_range("bytes=0-1023", 4096), Some((0, 1023)));
+        assert_eq!(parse_single_range("bytes=100-", 500), Some((100, 499)));
+        assert_eq!(parse_single_range("bytes=-50", 500), Some((450, 499)));
+        assert_eq!(parse_single_range("bytes=-9999", 500), Some((0, 499)));
+        assert_eq!(parse_single_range("bytes=500-600", 500), None);
+        assert_eq!(parse_single_range("bytes=200-100", 500), None);
+        assert_eq!(parse_single_range("bytes=0-10,20-30", 500), None);
+        assert_eq!(parse_single_range("items=0-10", 500), None);
+    }
+
+    #[test]
+    fn download_tickets_enforce_file_id_and_ip() {
+        let tickets: DownloadTicketMap = Arc::new(Mutex::new(HashMap::new()));
+        let ip1: IpAddr = "192.168.1.10".parse().unwrap();
+        let ip2: IpAddr = "192.168.1.11".parse().unwrap();
+        #[cfg(any(kiro_windows, unix))]
+        let t1 = issue_download_ticket(&tickets, "f1", ip1).unwrap();
+        #[cfg(all(not(kiro_windows), not(unix)))]
+        let t1 = {
+            // KIRO_FORCE_UNIX=1 on Windows has no /dev/urandom, so seed the map directly.
+            let seed = "00112233445566778899aabbccddeeff".to_string();
+            tickets
+                .lock()
+                .unwrap()
+                .insert(seed.clone(), ("f1".to_string(), ip1, Instant::now() + LAN_DL_TICKET_TTL));
+            seed
+        };
+        let t1_reused = issue_download_ticket(&tickets, "f1", ip1).unwrap();
+        assert_eq!(t1, t1_reused);
+        assert!(verify_download_ticket(&tickets, &t1, "f1", ip1));
+        assert!(!verify_download_ticket(&tickets, &t1, "f2", ip1));
+        assert!(!verify_download_ticket(&tickets, &t1, "f1", ip2));
+        assert!(!verify_download_ticket(&tickets, "wrong", "f1", ip1));
+    }
+
+    #[test]
+    fn blocking_transfer_roundtrip_on_nonblocking_listener() {
+        // Mirrors start_lan_inner: non-blocking TcpListener where Windows Winsock2
+        // makes accepted TcpStreams non-blocking unless set_nonblocking(false) is called.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let payload_len = 2 * 1024 * 1024;
+        let payload: Vec<u8> = (0..payload_len).map(|i| (i % 251) as u8).collect();
+        let payload_for_srv = payload.clone();
+
+        let srv = std::thread::spawn(move || {
+            let mut accepted = loop {
+                match listener.accept() {
+                    Ok((s, _)) => break s,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(e) => panic!("accept failed: {e}"),
+                }
+            };
+            accepted.set_nonblocking(false).unwrap();
+            let _ = accepted.set_nodelay(true);
+            let mut req = [0u8; 256];
+            let _ = read_blocking(&mut accepted, &mut req).unwrap();
+            let disp = format_content_disposition("Ekran Görüntüsü 2026.bin");
+            let hdr = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nContent-Disposition: {disp}\r\nConnection: close\r\n\r\n",
+                payload_for_srv.len()
+            );
+            write_all_blocking(&mut accepted, hdr.as_bytes()).unwrap();
+            write_all_blocking(&mut accepted, &payload_for_srv).unwrap();
+            accepted.flush().unwrap();
+            let _ = accepted.shutdown(Shutdown::Write);
+        });
+
+        let mut client = TcpStream::connect(addr).unwrap();
+        client
+            .write_all(b"GET /api/file/f1 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .unwrap();
+        let mut resp = Vec::new();
+        client.read_to_end(&mut resp).unwrap();
+        srv.join().unwrap();
+
+        let hdr_end = find_header_end(&resp).unwrap();
+        let hdr_str = String::from_utf8_lossy(&resp[..hdr_end]);
+        assert!(hdr_str.starts_with("HTTP/1.1 200 OK"));
+        assert!(hdr_str.contains("filename*=UTF-8''"));
+        let body = &resp[hdr_end + 4..];
+        assert_eq!(body.len(), payload.len());
+        assert_eq!(body, payload.as_slice());
     }
 }

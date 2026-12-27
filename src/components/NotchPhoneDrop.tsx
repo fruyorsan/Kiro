@@ -336,6 +336,10 @@ export function NotchPhoneDrop({
       const msg = String(e);
       if (msg.includes("file_too_large_for_cloud")) {
         setError(t("drop.error.tooLarge"));
+      } else if (msg.includes("empty_file")) {
+        setError(t("drop.error.send"));
+      } else if (msg.includes("file_not_found")) {
+        setError(t("drop.error.send"));
       } else {
         setError(t("drop.error.send"));
       }
