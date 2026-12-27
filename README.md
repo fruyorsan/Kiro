@@ -168,12 +168,13 @@ Pets are their own pack: **Kiro Pets** (₺149) unlocks every pet on both the do
 and the notch — including cursor-following companions, petting, and every pet
 added later at no extra cost. The theme decides which one walks the edge.
 
-**Kiro Themes Lifetime** — ₺215 unlocks every premium theme *and* every pet,
+**Kiro Themes Lifetime** — unlocks every premium theme *and* every pet,
 including everything released later, plus **Kiro Boost+** (the forced GPU
 profile, Game DVR off and a higher process priority while you play), the
-audio-reactive glow and **Kiro Drop Cloud** with Live Universal Clipboard.
-Single themes are ₺99 each and the pets pack is ₺149. Prices follow your region:
-₺99 / ₺149 / ₺215 in Türkiye, $2.99 / $4.49 / $5.99 everywhere else. Keys are
+audio-reactive glow, **Kiro Remote** and **Kiro Drop Cloud** with Live Universal
+Clipboard. **Christmas Sale (ends Jan 1): ₺189 / ~$4.99** (normally ₺215 /
+$5.99) — [Buy with CHRISTMAS26](https://buy.polar.sh/polar_cl_qHZCqyazjtSRRg3WBf0TW1gYZqC9G97Dy934f4c9x9W?discount_code=CHRISTMAS26).
+Single themes are ₺99 ($2.99) each and the pets pack is ₺149 ($4.49). Keys are
 issued by Polar and pasted in Settings → Store.
 
 A key is activated on the machine it is pasted on: Kiro asks Polar for a
