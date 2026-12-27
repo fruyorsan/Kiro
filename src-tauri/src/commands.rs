@@ -188,9 +188,16 @@ pub async fn update_dock_rect(window: Window, rect: IntRect) {
 
 #[tauri::command]
 pub async fn update_notch_rect(window: Window, rect: IntRect) {
-    let rect = clamp_region(&window, rect);
+    let input_positive = rect.width > 0 && rect.height > 0;
+    let clamped = clamp_region(&window, rect);
     if let Ok(mut m) = crate::state::notch_rects().lock() {
-        m.insert(window.label().to_string(), rect);
+        let label = window.label();
+        if input_positive && (clamped.width <= 0 || clamped.height <= 0) {
+            if m.get(label).is_some_and(|existing| existing.width > 0 && existing.height > 0) {
+                return;
+            }
+        }
+        m.insert(label.to_string(), clamped);
     }
 }
 
@@ -580,30 +587,54 @@ pub async fn init_notch_window(app: &AppHandle, main_win: tauri::WebviewWindow, 
                 }
             });
         }
-    }
-    if let Some(monitor) = crate::monitors::monitor_for_window_label(app, crate::types::WindowKind::Notch, &label) {
-        let m_pos = monitor.position();
-        let m_size = monitor.size();
-        let scale = monitor.scale_factor();
-        let kiro_scale = crate::utils::get_kiro_scale(app);
-        let target_height = (420.0 * kiro_scale * scale) as u32;
-        if bottom_right {
-            let target_width = (crate::services::NOTCH_BR_WINDOW_W * kiro_scale * scale) as u32;
-            let _ = main_win.set_position(tauri::PhysicalPosition::new(
-                m_pos.x + m_size.width as i32 - target_width as i32,
-                m_pos.y + m_size.height as i32 - target_height as i32,
-            ));
-            let _ = main_win.set_size(tauri::PhysicalSize::new(target_width, target_height));
-        } else if crate::services::notch_corners_enabled(app) {
-            // Rounded screen corners live at left:0 / right:0 of the notch window,
-            // so the window must span the full monitor width while corners are on.
-            let _ = main_win.set_position(tauri::PhysicalPosition::new(m_pos.x, m_pos.y));
-            let _ = main_win.set_size(tauri::PhysicalSize::new(m_size.width, target_height));
-        } else {
-            let target_width = ((760.0 * kiro_scale * scale).round() as u32).min(m_size.width);
-            let target_x = m_pos.x + (m_size.width as i32 - target_width as i32) / 2;
-            let _ = main_win.set_position(tauri::PhysicalPosition::new(target_x, m_pos.y));
-            let _ = main_win.set_size(tauri::PhysicalSize::new(target_width, target_height));
+        if let Some(monitor) = crate::monitors::monitor_for_window_label(app, crate::types::WindowKind::Notch, &label) {
+            let m_pos = monitor.position();
+            let m_size = monitor.size();
+            let scale = monitor.scale_factor();
+            let kiro_scale = crate::utils::get_kiro_scale(app);
+            let target_height = (420.0 * kiro_scale * scale) as u32;
+            let (target_x, target_y, target_width) = if crate::services::notch_corners_enabled(app) {
+                // Rounded screen corners live at left:0 / right:0 of the notch window,
+                // so the window must span the full monitor width while corners are on.
+                (m_pos.x, m_pos.y, m_size.width)
+            } else {
+                let w = ((760.0 * kiro_scale * scale).round() as u32).min(m_size.width);
+                let x = m_pos.x + (m_size.width as i32 - w as i32) / 2;
+                (x, m_pos.y, w)
+            };
+            let positioned = if let Ok(hwnd) = main_win.hwnd() {
+                unsafe {
+                    use windows::Win32::UI::WindowsAndMessaging::{
+                        SetWindowPos, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
+                    };
+                    SetWindowPos(
+                        hwnd,
+                        None,
+                        target_x,
+                        target_y,
+                        target_width as i32,
+                        target_height as i32,
+                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                    )
+                    .is_ok()
+                }
+            } else {
+                false
+            };
+            if !positioned {
+                let _ = main_win.set_position(tauri::PhysicalPosition::new(target_x, target_y));
+                let _ = main_win.set_size(tauri::PhysicalSize::new(target_width, target_height));
+            }
+            if let Ok(mut m) = crate::state::main_window_rects().lock() {
+                m.insert(
+                    label.clone(),
+                    (
+                        tauri::PhysicalPosition::new(target_x, target_y),
+                        tauri::PhysicalSize::new(target_width, target_height),
+                    ),
+                );
+            }
+            let _ = app.emit_to(label.as_str(), "notch-geometry-changed", ());
         }
     }
 
@@ -5656,17 +5687,18 @@ fn registered_uninstaller() -> Option<std::path::PathBuf> {
 pub async fn uninstall_kiro(handle: AppHandle) -> Result<(), String> {
     crate::uninstall_registry::heal_uninstall_registration();
 
-    let mut uninstaller = std::env::current_exe()
-        .map_err(|e| e.to_string())?
+    let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let install_dir = current_exe
         .parent()
-        .ok_or_else(|| "Could not resolve install directory".to_string())?
-        .join("uninstall.exe");
+        .ok_or_else(|| "Could not resolve install directory".to_string())?;
 
-    if !uninstaller.exists() {
-        uninstaller = registered_uninstaller().ok_or_else(|| {
+    let uninstaller = if crate::uninstall_registry::install_scope(install_dir).is_some() {
+        current_exe
+    } else {
+        registered_uninstaller().ok_or_else(|| {
             "This copy of Kiro isn't an installed one (it's a portable or development build), so there's nothing to uninstall. Run it from its install folder, or use Windows Settings > Apps.".to_string()
-        })?;
-    }
+        })?
+    };
 
     std::process::Command::new(&uninstaller)
         .arg("--uninstall")

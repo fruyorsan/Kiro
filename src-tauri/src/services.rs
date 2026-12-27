@@ -3332,6 +3332,50 @@ fn hit_test_suspended(_perf_active: bool, game_boost_active: bool) -> bool {
     game_boost_active
 }
 
+fn compute_notch_hit_box(
+    win_pos: (i32, i32),
+    win_size: (u32, u32),
+    r: Option<crate::types::IntRect>,
+    scale: f64,
+    hyst: i32,
+    bottom_right: bool,
+) -> (i32, i32, i32, i32) {
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    if let Some(r) = r.filter(|r| r.width > 0 && r.height > 0) {
+        let pad_x = (20.0 * scale) as i32;
+        let pad_y_bottom = (5.0 * scale) as i32;
+        // Winter pile sits on the visible ridge. On the floating bottom-right
+        // pill that ridge is the element's top border, so the snow lives *above*
+        // the documented rect.
+        let pad_y_top = (40.0 * scale) as i32;
+        let safe_y = if bottom_right {
+            r.y.clamp(0, (win_size.1 as f64 / scale).round() as i32)
+        } else {
+            r.y.max(0)
+        };
+        let rx = win_pos.0 + (r.x as f64 * scale) as i32 - pad_x - hyst;
+        let rw = (r.width as f64 * scale) as i32 + (pad_x * 2) + (hyst * 2);
+        let ry_top = win_pos.1 + (safe_y as f64 * scale) as i32 - pad_y_top;
+        let ry_bottom = win_pos.1 + ((safe_y + r.height) as f64 * scale) as i32 + pad_y_bottom + hyst;
+        (rx, ry_top, rw, ry_bottom)
+    } else {
+        let fallback_w = ((320.0 * scale) as i32).min(win_size.0 as i32);
+        let fallback_h = ((48.0 * scale) as i32).min(win_size.1 as i32);
+        let rx = if bottom_right {
+            win_pos.0 + win_size.0 as i32 - fallback_w
+        } else {
+            win_pos.0 + (win_size.0 as i32 - fallback_w) / 2
+        };
+        let (ry_top, ry_bottom) = if bottom_right {
+            let bottom = win_pos.1 + win_size.1 as i32;
+            (bottom - fallback_h, bottom)
+        } else {
+            (win_pos.1, win_pos.1 + fallback_h)
+        };
+        (rx, ry_top, fallback_w, ry_bottom)
+    }
+}
+
 fn dock_edge_hover_allowed(fullscreen_on_dock: bool, at_bottom_edge: bool, dock_hovered: bool) -> bool {
     !fullscreen_on_dock && (at_bottom_edge || dock_hovered)
 }
@@ -3686,7 +3730,7 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                             MH_TOPBAR_EXPIRY_MS.store(0, Ordering::Relaxed);
                         }
                         if at_top_edge {
-                            MH_TOPBAR_OPEN_GRACE_MS.store(now + 450, Ordering::Relaxed);
+                            MH_TOPBAR_OPEN_GRACE_MS.store(now + 750, Ordering::Relaxed);
                         }
                         if at_top_edge || in_notch_hover {
                             is_notch_hovered = true;
@@ -3705,76 +3749,65 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                         let main_rect_val = crate::state::main_window_rects().lock().ok().and_then(|m| m.get("main").copied());
 
                         if let Some((win_pos, win_size)) = main_rect_val {
-                            if let Ok(region) = crate::state::notch_rects().try_lock() {
-                                if let Some(r) = region.get("main").copied() {
-                                    let scale = main_win.scale_factor().unwrap_or(1.0);
-                                    let pad_x = (20.0 * scale) as i32;
-                                    let pad_y_bottom = (5.0 * scale) as i32;
-                                    // Winter pile sits on the visible ridge. On the
-                                    // floating bottom-right pill that ridge is the
-                                    // element's top border, so the snow lives *above*
-                                    // the documented rect. Without this strip the
-                                    // window stays click-through there and the snow
-                                    // can only be swept away after opening the notch.
-                                    let pad_y_top = (40.0 * scale) as i32;
-                                    // Hysteresis keeps the notch interactive a little past
-                                    // its bounds once grabbed, so removing the edge-forced
-                                    // interactivity doesn't reintroduce boundary flicker.
-                                    let hyst = if MH_LAST_MAIN_IGNORE.load(Ordering::Relaxed) == 0 { (10.0 * scale) as i32 } else { 0 };
-                                    // Use the element's real offset inside the window: the notch
-                                    // sits at the top edge in default mode (y ~ 0) and at the
-                                    // bottom edge in bottom-right mode.
-                                    let rx = win_pos.x + (r.x as f64 * scale) as i32 - pad_x - hyst;
-                                    let rw = (r.width as f64 * scale) as i32 + (pad_x * 2) + (hyst * 2);
-                                    let ry_top = win_pos.y + (r.y as f64 * scale) as i32 - pad_y_top;
-                                    let ry_bottom = ry_top + pad_y_top + (r.height as f64 * scale) as i32 + pad_y_bottom + hyst;
+                            let r_opt = crate::state::notch_rects().try_lock().ok().and_then(|region| region.get("main").copied());
+                            let scale = main_win.scale_factor().unwrap_or(1.0);
+                            // Hysteresis keeps the notch interactive a little past
+                            // its bounds once grabbed, so removing the edge-forced
+                            // interactivity doesn't reintroduce boundary flicker.
+                            let hyst = if MH_LAST_MAIN_IGNORE.load(Ordering::Relaxed) == 0 { (10.0 * scale) as i32 } else { 0 };
+                            let (rx, ry_top, rw, ry_bottom) = compute_notch_hit_box(
+                                (win_pos.x, win_pos.y),
+                                (win_size.width, win_size.height),
+                                r_opt,
+                                scale,
+                                hyst,
+                                notch_br,
+                            );
 
-                                    // A hidden notch must not eat clicks, in smart/peek it's off screen most of the time.
-                                    let notch_hidden = crate::state::get_flag(crate::state::notch_hidden(), "main");
-                                    let hover_active = is_notch_hovered || now < MH_TOPBAR_EXPIRY_MS.load(Ordering::Relaxed);
-                                    if (!notch_hidden || hover_active)
-                                        && cursor.x >= rx && cursor.x <= (rx + rw) && cursor.y >= ry_top && cursor.y <= ry_bottom {
-                                        is_click_interactive = true;
-                                    }
-                                    dbg_box = Some((rx, ry_top, rw, ry_bottom - ry_top));
-                                    dbg_rect = Some(r);
+                            // A hidden notch must not eat clicks, in smart/peek it's off screen most of the time.
+                            let notch_hidden = crate::state::get_flag(crate::state::notch_hidden(), "main");
+                            let hover_active = is_notch_hovered || now < MH_TOPBAR_EXPIRY_MS.load(Ordering::Relaxed);
+                            if (!notch_hidden || hover_active)
+                                && cursor.x >= rx && cursor.x <= (rx + rw) && cursor.y >= ry_top && cursor.y <= ry_bottom {
+                                is_click_interactive = true;
+                            }
+                            dbg_box = Some((rx, ry_top, rw, ry_bottom - ry_top));
+                            dbg_rect = r_opt;
 
-                                    // Approaching along the top edge keeps the window
-                                    // interactive while near the notch's horizontal
-                                    // span, so peek/hover can't flicker at the
-                                    // boundary. The screen corners stay click-through.
-                                    // Keep this immediate (not dwell-gated), the notch rect lags the animation and flipping
-                                    // click-through mid-hover makes it flicker. Still gated on the notch being visible or hovered.
-                                    let edge_pad = (60.0 * scale) as i32;
-                                    if !notch_fs && in_top_band && (!notch_hidden || hover_active)
-                                        && cursor.x >= rx - edge_pad && cursor.x <= rx + rw + edge_pad {
-                                        is_click_interactive = true;
-                                    }
+                            // Approaching along the top edge keeps the window
+                            // interactive while near the notch's horizontal
+                            // span, so peek/hover can't flicker at the
+                            // boundary. The screen corners stay click-through.
+                            // Keep this immediate (not dwell-gated), the notch rect lags the animation and flipping
+                            // click-through mid-hover makes it flicker. Still gated on the notch being visible or hovered.
+                            let edge_pad = (60.0 * scale) as i32;
+                            if !notch_fs && in_top_band && (!notch_hidden || hover_active)
+                                && cursor.x >= rx - edge_pad && cursor.x <= rx + rw + edge_pad {
+                                is_click_interactive = true;
+                            }
 
-                                    if left_button_held() {
-                                        let over_span = cursor.x >= rx - edge_pad && cursor.x <= rx + rw + edge_pad;
-                                        let over_box = cursor.x >= rx && cursor.x <= rx + rw && cursor.y >= ry_top && cursor.y <= ry_bottom;
-                                        if over_box || (in_top_band && over_span) {
-                                            is_click_interactive = true;
-                                        }
-                                    }
+                            if left_button_held() {
+                                let over_span = cursor.x >= rx - edge_pad && cursor.x <= rx + rw + edge_pad;
+                                let over_box = cursor.x >= rx && cursor.x <= rx + rw && cursor.y >= ry_top && cursor.y <= ry_bottom;
+                                if over_box || (in_top_band && over_span) {
+                                    is_click_interactive = true;
+                                }
+                            }
 
-                                    // While the notch is actively hovered (or during its brief 450ms
-                                    // edge-open grace), claim a bounded expansion margin around the
-                                    // notch rect so a growing panel isn't clicked through before
-                                    // `update_notch_rect` arrives — never the full 1920px window!
-                                    let open_grace = now < MH_TOPBAR_OPEN_GRACE_MS.load(Ordering::Relaxed);
-                                    if (in_notch_hover || open_grace) && !notch_fs {
-                                        let expand_x = (160.0 * scale) as i32;
-                                        let expand_y = (80.0 * scale) as i32;
-                                        let ex_left = (rx - expand_x).max(win_pos.x);
-                                        let ex_right = (rx + rw + expand_x).min(win_pos.x + win_size.width as i32);
-                                        let ex_top = (ry_top - expand_y).max(win_pos.y);
-                                        let ex_bottom = (ry_bottom + expand_y).min(win_pos.y + win_size.height as i32);
-                                        if cursor.x >= ex_left && cursor.x <= ex_right && cursor.y >= ex_top && cursor.y <= ex_bottom {
-                                            is_click_interactive = true;
-                                        }
-                                    }
+                            // While the notch is actively hovered (or during its brief 750ms
+                            // edge-open grace), claim a bounded expansion margin around the
+                            // notch rect so a growing panel isn't clicked through before
+                            // `update_notch_rect` arrives — never the full 1920px window!
+                            let open_grace = now < MH_TOPBAR_OPEN_GRACE_MS.load(Ordering::Relaxed);
+                            if (in_notch_hover || open_grace) && !notch_fs {
+                                let expand_x = (180.0 * scale) as i32;
+                                let expand_y = (260.0 * scale) as i32;
+                                let ex_left = (rx - expand_x).max(win_pos.x);
+                                let ex_right = (rx + rw + expand_x).min(win_pos.x + win_size.width as i32);
+                                let ex_top = (ry_top - expand_y).max(win_pos.y);
+                                let ex_bottom = (ry_bottom + expand_y).min(win_pos.y + win_size.height as i32);
+                                if cursor.x >= ex_left && cursor.x <= ex_right && cursor.y >= ex_top && cursor.y <= ex_bottom {
+                                    is_click_interactive = true;
                                 }
                             }
                         }
@@ -4186,7 +4219,7 @@ fn hit_test_extra_notch_windows(app_handle: &AppHandle, cursor: windows::Win32::
             crate::state::set_i64(crate::state::notch_extra_expiry_ms(), &label, 0);
         }
         if at_top_edge {
-            crate::state::set_i64(crate::state::notch_extra_open_grace_ms(), &label, now + 450);
+            crate::state::set_i64(crate::state::notch_extra_open_grace_ms(), &label, now + 750);
         }
         if at_top_edge || in_notch_hover {
             is_notch_hovered = true;
@@ -4197,52 +4230,50 @@ fn hit_test_extra_notch_windows(app_handle: &AppHandle, cursor: windows::Win32::
         let mut is_click_interactive = false;
         let main_rect_val = crate::state::main_window_rects().lock().ok().and_then(|m| m.get(&label).copied());
         if let Some((win_pos, win_size)) = main_rect_val {
-            if let Some(r) = crate::state::notch_rects().lock().ok().and_then(|m| m.get(&label).copied()) {
-                let pad_x = (20.0 * scale) as i32;
-                let pad_y_bottom = (5.0 * scale) as i32;
-                // Same winter-pile strip as the primary notch: the floating pill
-                // carries its snow on top of the element rect.
-                let pad_y_top = (40.0 * scale) as i32;
-                let last_ignore = crate::state::get_i32(crate::state::notch_extra_last_ignore(), &label, -1);
-                let hyst = if last_ignore == 0 { (10.0 * scale) as i32 } else { 0 };
-                let rx = win_pos.x + (r.x as f64 * scale) as i32 - pad_x - hyst;
-                let rw = (r.width as f64 * scale) as i32 + (pad_x * 2) + (hyst * 2);
-                let ry_top = win_pos.y + (r.y as f64 * scale) as i32 - pad_y_top;
-                let ry_bottom = ry_top + pad_y_top + (r.height as f64 * scale) as i32 + pad_y_bottom + hyst;
+            let r_opt = crate::state::notch_rects().lock().ok().and_then(|m| m.get(&label).copied());
+            let last_ignore = crate::state::get_i32(crate::state::notch_extra_last_ignore(), &label, -1);
+            let hyst = if last_ignore == 0 { (10.0 * scale) as i32 } else { 0 };
+            let (rx, ry_top, rw, ry_bottom) = compute_notch_hit_box(
+                (win_pos.x, win_pos.y),
+                (win_size.width, win_size.height),
+                r_opt,
+                scale,
+                hyst,
+                false,
+            );
 
-                let notch_hidden = crate::state::get_flag(crate::state::notch_hidden(), &label);
-                let hover_active = is_notch_hovered
-                    || now < crate::state::get_i64(crate::state::notch_extra_expiry_ms(), &label, 0);
-                if (!notch_hidden || hover_active)
-                    && cursor.x >= rx && cursor.x <= (rx + rw) && cursor.y >= ry_top && cursor.y <= ry_bottom {
+            let notch_hidden = crate::state::get_flag(crate::state::notch_hidden(), &label);
+            let hover_active = is_notch_hovered
+                || now < crate::state::get_i64(crate::state::notch_extra_expiry_ms(), &label, 0);
+            if (!notch_hidden || hover_active)
+                && cursor.x >= rx && cursor.x <= (rx + rw) && cursor.y >= ry_top && cursor.y <= ry_bottom {
+                is_click_interactive = true;
+            }
+
+            let edge_pad = (60.0 * scale) as i32;
+            if !notch_fs && in_top_band && (!notch_hidden || hover_active)
+                && cursor.x >= rx - edge_pad && cursor.x <= rx + rw + edge_pad {
+                is_click_interactive = true;
+            }
+
+            if left_button_held() {
+                let over_span = cursor.x >= rx - edge_pad && cursor.x <= rx + rw + edge_pad;
+                let over_box = cursor.x >= rx && cursor.x <= rx + rw && cursor.y >= ry_top && cursor.y <= ry_bottom;
+                if over_box || (in_top_band && over_span) {
                     is_click_interactive = true;
                 }
+            }
 
-                let edge_pad = (60.0 * scale) as i32;
-                if !notch_fs && in_top_band && (!notch_hidden || hover_active)
-                    && cursor.x >= rx - edge_pad && cursor.x <= rx + rw + edge_pad {
+            let open_grace = now < crate::state::get_i64(crate::state::notch_extra_open_grace_ms(), &label, 0);
+            if (in_notch_hover || open_grace) && !notch_fs {
+                let expand_x = (180.0 * scale) as i32;
+                let expand_y = (260.0 * scale) as i32;
+                let ex_left = (rx - expand_x).max(win_pos.x);
+                let ex_right = (rx + rw + expand_x).min(win_pos.x + win_size.width as i32);
+                let ex_top = (ry_top - expand_y).max(win_pos.y);
+                let ex_bottom = (ry_bottom + expand_y).min(win_pos.y + win_size.height as i32);
+                if cursor.x >= ex_left && cursor.x <= ex_right && cursor.y >= ex_top && cursor.y <= ex_bottom {
                     is_click_interactive = true;
-                }
-
-                if left_button_held() {
-                    let over_span = cursor.x >= rx - edge_pad && cursor.x <= rx + rw + edge_pad;
-                    let over_box = cursor.x >= rx && cursor.x <= rx + rw && cursor.y >= ry_top && cursor.y <= ry_bottom;
-                    if over_box || (in_top_band && over_span) {
-                        is_click_interactive = true;
-                    }
-                }
-
-                let open_grace = now < crate::state::get_i64(crate::state::notch_extra_open_grace_ms(), &label, 0);
-                if (in_notch_hover || open_grace) && !notch_fs {
-                    let expand_x = (160.0 * scale) as i32;
-                    let expand_y = (80.0 * scale) as i32;
-                    let ex_left = (rx - expand_x).max(win_pos.x);
-                    let ex_right = (rx + rw + expand_x).min(win_pos.x + win_size.width as i32);
-                    let ex_top = (ry_top - expand_y).max(win_pos.y);
-                    let ex_bottom = (ry_bottom + expand_y).min(win_pos.y + win_size.height as i32);
-                    if cursor.x >= ex_left && cursor.x <= ex_right && cursor.y >= ex_top && cursor.y <= ex_bottom {
-                        is_click_interactive = true;
-                    }
                 }
             }
         }
@@ -4730,6 +4761,16 @@ pub fn register_appbar(window: tauri::WebviewWindow) {
 
             if !already_positioned {
                 let _ = SetWindowPos(hwnd, None, target_left, target_top, target_width, ph, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                if let Ok(mut m) = crate::state::main_window_rects().lock() {
+                    m.insert(
+                        label.clone(),
+                        (
+                            tauri::PhysicalPosition::new(target_left, target_top),
+                            tauri::PhysicalSize::new(target_width as u32, ph as u32),
+                        ),
+                    );
+                }
+                let _ = window.app_handle().emit_to(label.as_str(), "notch-geometry-changed", ());
             }
 
             // Re-assert topmost after repositioning — use re_assert_topmost instead of
@@ -5712,5 +5753,33 @@ mod tests {
         assert!(!is_helper_name("Brave"));
         assert!(!is_launchable_entry("Docs", "https://example.com"));
         assert!(is_launchable_entry("Brave", r"C:\Program Files\Brave\brave.exe"));
+    }
+
+    #[test]
+    fn notch_hit_box_stays_centered_on_full_width_window() {
+        let r = crate::types::IntRect { x: 860, y: 0, width: 200, height: 36 };
+        let (rx, _ry_top, rw, ry_bottom) = super::compute_notch_hit_box((0, 0), (1920, 420), Some(r), 1.0, 0, false);
+        assert_eq!(rx, 840);
+        assert_eq!(rw, 240);
+        assert_eq!(rx + rw / 2, 960);
+        assert_eq!(ry_bottom, 41);
+    }
+
+    #[test]
+    fn notch_hit_box_clamps_offscreen_negative_y() {
+        let r = crate::types::IntRect { x: 860, y: -100, width: 200, height: 36 };
+        let (_rx, _ry_top, _rw, ry_bottom) = super::compute_notch_hit_box((0, 0), (1920, 420), Some(r), 1.0, 0, false);
+        assert!(ry_bottom > 0, "ry_bottom must stay on screen when rect.y is negative, got {ry_bottom}");
+        assert_eq!(ry_bottom, 41);
+    }
+
+    #[test]
+    fn notch_hit_box_zero_rect_falls_back_to_centered_span() {
+        let zero = crate::types::IntRect { x: 860, y: 0, width: 0, height: 0 };
+        let (rx, ry_top, rw, ry_bottom) = super::compute_notch_hit_box((0, 0), (1920, 420), Some(zero), 1.0, 0, false);
+        assert_eq!(rw, 320);
+        assert_eq!(rx, 800);
+        assert_eq!(ry_top, 0);
+        assert_eq!(ry_bottom, 48);
     }
 }

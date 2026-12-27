@@ -164,9 +164,8 @@ pub async fn start_install(
         (Ok(a), Ok(b)) => a == b,
         _ => false,
     };
-    if !same_exe {
-        std::fs::copy(&self_exe, &uninstall_exe)
-            .map_err(|e| format!("Failed to copy uninstaller to {}: {e}", uninstall_exe.display()))?;
+    if !same_exe && uninstall_exe.exists() {
+        let _ = std::fs::remove_file(&uninstall_exe);
     }
 
     let _ = std::fs::write(
@@ -175,7 +174,7 @@ pub async fn start_install(
     );
 
     let size_kb = dir_size_kb(&install_path);
-    let uninstall_string = format!("\"{}\" --uninstall", uninstall_exe.to_string_lossy());
+    let uninstall_string = format!("\"{}\" --uninstall", exe_path.to_string_lossy());
     let install_location = install_path.to_string_lossy().to_string();
     let icon_str = format!("{},0", exe_path.to_string_lossy());
     let info = crate::registry::UninstallInfo {

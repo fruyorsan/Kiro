@@ -12,6 +12,20 @@
  * old behaviour (the published release body), so this file is never required.
  */
 export const RELEASE_NOTES: Record<string, Record<string, string[]>> = {
+  "1.20.43": {
+    en: [
+      "Clean native uninstaller: replaced hidden PowerShell, RunOnce and taskkill loops with a graceful Win32 shutdown event (KiroShutdown) and direct file cleanup — faster uninstall, no CPU spikes, fewer AV false positives.",
+      "Safer uninstall registration: Kiro no longer copies Kiro-Setup.exe (embedded payload) or kiro.exe to uninstall.exe or scans the binary on startup; Windows now runs kiro.exe --uninstall directly.",
+      "Rounded Screen Corners fix: fixed the top notch collapsing immediately when moving the cursor down into an opening panel (atomic resize, preserved resting hitbox, extended hover/expansion grace).",
+      "Complete autostart cleanup: uninstalling now clears both Kiro and kiro entries from Run and StartupApproved\\Run.",
+    ],
+    tr: [
+      "Temiz yerel kaldırıcı: gizli PowerShell, RunOnce ve taskkill döngüleri kaldırıldı; yerine KiroShutdown Win32 olayı ve doğrudan dosya temizliği geldi — daha hızlı kaldırma, CPU sıçraması yok, daha az antivirüs yanlış pozitifi.",
+      "Güvenli kaldırma kaydı: Kiro artık Kiro-Setup.exe veya kiro.exe'yi uninstall.exe olarak kopyalamıyor ve açılışta binary taramıyor; Windows doğrudan kiro.exe --uninstall çalıştırıyor.",
+      "Yuvarlatılmış ekran köşeleri düzeltmesi: ayar açıkken mouse aşağı indirilince üst çentiğin anında kapanma sorunu giderildi (atomik boyutlandırma, korunan hitbox ve genişletilmiş hover payı).",
+      "Tam başlangıç temizliği: kaldırma sırasında Run ve StartupApproved\\Run altındaki hem Kiro hem kiro kayıtları temizleniyor.",
+    ],
+  },
   "1.20.42": {
     en: [
       "Christmas Sale: Kiro Themes Lifetime is ₺189 (was ₺215, ends Jan 1) — includes all premium themes, pets, Drop Cloud and Kiro Remote from any network.",

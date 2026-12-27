@@ -207,6 +207,8 @@ pub static SEASON_POINTER_WANTED: AtomicBool = AtomicBool::new(false);
 pub static SINGLE_INSTANCE_MUTEX_HANDLE: OnceLock<isize> = OnceLock::new();
 #[cfg(kiro_windows)]
 pub static SINGLE_INSTANCE_EVENT_HANDLE: OnceLock<isize> = OnceLock::new();
+#[cfg(kiro_windows)]
+pub static SINGLE_INSTANCE_SHUTDOWN_HANDLE: OnceLock<isize> = OnceLock::new();
 
 #[cfg(kiro_windows)]
 pub fn close_single_instance_handles() {
@@ -218,6 +220,11 @@ pub fn close_single_instance_handles() {
         }
     }
     if let Some(&h) = SINGLE_INSTANCE_EVENT_HANDLE.get() {
+        if h != 0 {
+            unsafe { let _ = CloseHandle(HANDLE(h as *mut _)); }
+        }
+    }
+    if let Some(&h) = SINGLE_INSTANCE_SHUTDOWN_HANDLE.get() {
         if h != 0 {
             unsafe { let _ = CloseHandle(HANDLE(h as *mut _)); }
         }

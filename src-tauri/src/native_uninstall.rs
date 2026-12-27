@@ -1,18 +1,26 @@
-
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use std::time::{Duration, Instant};
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, HANDLE};
 use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_DELAY_UNTIL_REBOOT};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
 use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegDeleteTreeW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
 };
-use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, OpenEventW, OpenProcess, OpenProcessToken, SetEvent, TerminateProcess,
+    WaitForSingleObject, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, SYNCHRONIZATION_ACCESS_RIGHTS,
+};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    MessageBoxW, IDYES, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_TOPMOST, MB_YESNO, SW_SHOWNORMAL,
+    MessageBoxW, IDYES, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_TOPMOST, MB_YESNO,
+    SW_SHOWNORMAL,
 };
-use windows::core::PCWSTR;
 
 use crate::uninstall_registry::{
     desktop_dir, legacy_start_menu_dir, start_menu_programs_dir, wide, UNINSTALL_SUBKEY,
@@ -20,6 +28,18 @@ use crate::uninstall_registry::{
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const TITLE: &str = "Kiro";
+const SHUTDOWN_EVENT_NAME: &str = "KiroShutdown";
+
+// Files Kiro itself puts in the install folder
+const APP_FILES: &[&str] = &[
+    "kiro.exe",
+    "uninstall.exe",
+    ".install-scope",
+    "LICENSE.txt",
+    "NOTICE.txt",
+    "PRIVACY.txt",
+    "TERMS.txt",
+];
 
 pub fn requested() -> bool {
     let by_arg = std::env::args().skip(1).any(|a| a == "--uninstall");
@@ -30,7 +50,10 @@ pub fn requested() -> bool {
     by_arg || by_name
 }
 
-fn message(text: &str, flags: windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_STYLE) -> windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_RESULT {
+fn message(
+    text: &str,
+    flags: windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_STYLE,
+) -> windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_RESULT {
     let text_w = wide(text);
     let title_w = wide(TITLE);
     unsafe { MessageBoxW(None, PCWSTR(text_w.as_ptr()), PCWSTR(title_w.as_ptr()), flags | MB_TOPMOST) }
@@ -62,41 +85,108 @@ fn relaunch_elevated(exe: &Path) -> bool {
     let verb_w = wide("runas");
     let args_w = wide("--uninstall");
     let result = unsafe {
-        ShellExecuteW(None, PCWSTR(verb_w.as_ptr()), PCWSTR(exe_w.as_ptr()), PCWSTR(args_w.as_ptr()), None, SW_SHOWNORMAL)
+        ShellExecuteW(
+            None,
+            PCWSTR(verb_w.as_ptr()),
+            PCWSTR(exe_w.as_ptr()),
+            PCWSTR(args_w.as_ptr()),
+            None,
+            SW_SHOWNORMAL,
+        )
     };
     (result.0 as isize) > 32
 }
 
-fn run_hidden(program: &str, args: &[&str]) -> Option<String> {
-    std::process::Command::new(program)
-        .args(args)
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+fn signal_graceful_shutdown() {
+    let event_w = wide(SHUTDOWN_EVENT_NAME);
+    unsafe {
+        // EVENT_MODIFY_STATE (0x0002)
+        if let Ok(handle) = OpenEventW(
+            SYNCHRONIZATION_ACCESS_RIGHTS(0x0002),
+            false,
+            PCWSTR(event_w.as_ptr()),
+        ) {
+            let _ = SetEvent(handle);
+            let _ = CloseHandle(handle);
+        }
+    }
 }
 
-fn stop_running_kiro() {
-    let not_self = format!("PID ne {}", std::process::id());
-    let filters = ["/FI", "IMAGENAME eq kiro.exe", "/FI", not_self.as_str()];
+fn find_other_kiro_pids() -> Vec<u32> {
+    let self_pid = std::process::id();
+    let mut pids = Vec::new();
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return pids;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(snapshot, &mut entry).is_ok() {
+            loop {
+                let len = entry
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+                if name.eq_ignore_ascii_case("kiro.exe") && entry.th32ProcessID != self_pid {
+                    pids.push(entry.th32ProcessID);
+                }
+                if Process32NextW(snapshot, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    pids
+}
 
-    let still_running = || {
-        run_hidden("tasklist", &filters).is_some_and(|out| out.to_lowercase().contains("kiro.exe"))
-    };
-
-    let _ = run_hidden("taskkill", &filters);
-    for _ in 0..16 {
-        if !still_running() { return; }
-        std::thread::sleep(std::time::Duration::from_millis(250));
+/// Stops any other running `kiro.exe` instance cleanly using a named shutdown
+/// event and Win32 Toolhelp/Wait APIs (no `tasklist`/`taskkill` subprocesses).
+/// Returns `true` if a running instance could not be opened due to access denied.
+fn stop_running_kiro() -> bool {
+    let pids = find_other_kiro_pids();
+    if pids.is_empty() {
+        return false;
     }
 
-    let mut forced = vec!["/F"];
-    forced.extend_from_slice(&filters);
-    let _ = run_hidden("taskkill", &forced);
-    for _ in 0..8 {
-        if !still_running() { return; }
-        std::thread::sleep(std::time::Duration::from_millis(250));
+    signal_graceful_shutdown();
+
+    let deadline = Instant::now() + Duration::from_millis(2500);
+    for pid in pids {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        unsafe {
+            if let Ok(handle) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+                let _ = WaitForSingleObject(handle, remaining.as_millis() as u32);
+                let _ = CloseHandle(handle);
+            }
+        }
     }
+
+    let mut access_denied = false;
+    for pid in find_other_kiro_pids() {
+        unsafe {
+            match OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, pid) {
+                Ok(handle) => {
+                    let _ = TerminateProcess(handle, 0);
+                    let _ = WaitForSingleObject(handle, 2000);
+                    let _ = CloseHandle(handle);
+                }
+                Err(e) => {
+                    if e.code() == windows::core::HRESULT::from_win32(ERROR_ACCESS_DENIED.0) {
+                        access_denied = true;
+                    }
+                }
+            }
+        }
+    }
+    access_denied
 }
 
 fn restore_taskbar_if_left_hidden() {
@@ -128,14 +218,13 @@ fn remove_registry(all_users: bool) {
 
         let run_key = wide(r"Software\Microsoft\Windows\CurrentVersion\Run");
         let approved_key = wide(r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run");
-        let value = wide("kiro");
-        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, PCWSTR(run_key.as_ptr()), PCWSTR(value.as_ptr()));
-        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, PCWSTR(approved_key.as_ptr()), PCWSTR(value.as_ptr()));
+        for name in ["Kiro", "kiro"] {
+            let value = wide(name);
+            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, PCWSTR(run_key.as_ptr()), PCWSTR(value.as_ptr()));
+            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, PCWSTR(approved_key.as_ptr()), PCWSTR(value.as_ptr()));
+        }
     }
 }
-
-// Files Kiro itself puts in the install folder (the payload is just kiro.exe)
-const APP_FILES: &[&str] = &["kiro.exe", "uninstall.exe", ".install-scope"];
 
 // True when the folder belongs to Kiro alone and can be removed as a whole
 fn is_dedicated_install_dir(dir: &Path) -> bool {
@@ -164,62 +253,66 @@ fn is_dedicated_install_dir(dir: &Path) -> bool {
     true
 }
 
-fn encode_ps_command(script: &str) -> String {
-    use base64::Engine;
-    let utf16_bytes: Vec<u8> = script
-        .encode_utf16()
-        .flat_map(|unit| unit.to_le_bytes())
-        .collect();
-    base64::engine::general_purpose::STANDARD.encode(utf16_bytes)
+fn same_path(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| {
+        std::fs::canonicalize(p)
+            .unwrap_or_else(|_| p.to_path_buf())
+            .to_string_lossy()
+            .to_lowercase()
+    };
+    norm(a) == norm(b)
 }
 
-fn remove_dir_command(install_dir: &Path, run_once: &str) -> String {
-    let dir = install_dir.to_string_lossy().replace('\'', "''");
-    let inner = format!(
-        "Remove-Item -LiteralPath '{dir}' -Recurse -Force -ErrorAction SilentlyContinue"
-    );
-    let inner_b64 = encode_ps_command(&inner);
-    let run_once_esc = run_once.replace('\'', "''");
-    format!(
-        "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
-         for ($i = 0; $i -lt 40 -and (Test-Path -LiteralPath '{dir}'); $i++) {{ \
-           Remove-Item -LiteralPath '{dir}' -Recurse -Force -ErrorAction SilentlyContinue -ErrorVariable failed; \
-           if (Test-Path -LiteralPath '{dir}') {{ Start-Sleep -Milliseconds 500 }} \
-         }}; \
-         if (Test-Path -LiteralPath '{dir}') {{ \
-           Add-Content (Join-Path $env:TEMP 'kiro-uninstall.log') ('Could not remove {dir}: ' + ($failed | Out-String)); \
-           New-ItemProperty -Path '{run_once_esc}' -Name 'KiroCleanup' -Value 'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {inner_b64}' -Force -ErrorAction SilentlyContinue | Out-Null \
-         }}",
-        pid = std::process::id(),
-    )
+fn remove_other_app_files(install_dir: &Path, current_exe: &Path) {
+    for file_name in APP_FILES {
+        let target = install_dir.join(file_name);
+        if !target.exists() || same_path(&target, current_exe) {
+            continue;
+        }
+        for attempt in 0..10 {
+            if std::fs::remove_file(&target).is_ok() || !target.exists() {
+                break;
+            }
+            if attempt < 9 {
+                std::thread::sleep(Duration::from_millis(150));
+            }
+        }
+    }
 }
 
-fn remove_app_files_command(install_dir: &Path, run_once: &str) -> String {
-    let dir = install_dir.to_string_lossy().replace('\'', "''");
-    let paths: Vec<String> = APP_FILES
-        .iter()
-        .map(|f| install_dir.join(f).to_string_lossy().replace('\'', "''"))
-        .collect();
-    let files = paths.iter().map(|p| format!("'{p}'")).collect::<Vec<_>>().join(", ");
-    let inner = format!(
-        "Remove-Item -LiteralPath @({files}) -Force -ErrorAction SilentlyContinue"
-    );
-    let inner_b64 = encode_ps_command(&inner);
-    let run_once_esc = run_once.replace('\'', "''");
-    format!(
-        "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
-         $files = @({files}); \
-         $left = {{ @($files | Where-Object {{ Test-Path -LiteralPath $_ }}) }}; \
-         for ($i = 0; $i -lt 40 -and (& $left).Count; $i++) {{ \
-           & $left | ForEach-Object {{ Remove-Item -LiteralPath $_ -Force -ErrorAction SilentlyContinue -ErrorVariable +failed }}; \
-           if ((& $left).Count) {{ Start-Sleep -Milliseconds 500 }} \
-         }}; \
-         if ((& $left).Count) {{ \
-           Add-Content (Join-Path $env:TEMP 'kiro-uninstall.log') ('Could not remove Kiro files from {dir}: ' + ($failed | Out-String)); \
-           New-ItemProperty -Path '{run_once_esc}' -Name 'KiroCleanup' -Value 'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {inner_b64}' -Force -ErrorAction SilentlyContinue | Out-Null \
-         }}",
-        pid = std::process::id(),
-    )
+fn schedule_delete_on_reboot(path: &Path) {
+    let path_w: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    unsafe {
+        let _ = MoveFileExW(PCWSTR(path_w.as_ptr()), None, MOVEFILE_DELAY_UNTIL_REBOOT);
+    }
+}
+
+fn self_delete_cmd_args(dedicated_dir: bool) -> &'static str {
+    if dedicated_dir {
+        r#"ping 127.0.0.1 -n 3 >nul & del /F /Q "%KIRO_CLEANUP_EXE%" & rmdir "%KIRO_CLEANUP_DIR%""#
+    } else {
+        r#"ping 127.0.0.1 -n 3 >nul & del /F /Q "%KIRO_CLEANUP_EXE%""#
+    }
+}
+
+fn schedule_self_delete(self_exe: &Path, dedicated_dir: Option<&Path>) -> bool {
+    if is_elevated() {
+        schedule_delete_on_reboot(self_exe);
+        if let Some(dir) = dedicated_dir {
+            schedule_delete_on_reboot(dir);
+        }
+    }
+
+    let mut cmd = std::process::Command::new("cmd.exe");
+    cmd.env("KIRO_CLEANUP_EXE", self_exe);
+    if let Some(dir) = dedicated_dir {
+        cmd.env("KIRO_CLEANUP_DIR", dir);
+    }
+    cmd.args(["/C", self_delete_cmd_args(dedicated_dir.is_some())])
+        .current_dir(std::env::temp_dir())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .is_ok()
 }
 
 pub fn run() {
@@ -230,7 +323,10 @@ pub fn run() {
 
     if all_users && !is_elevated() {
         if !relaunch_elevated(&exe) {
-            message("Kiro was installed for all users, so uninstalling it needs administrator permission.", MB_OK | MB_ICONINFORMATION);
+            message(
+                "Kiro was installed for all users, so uninstalling it needs administrator permission.",
+                MB_OK | MB_ICONINFORMATION,
+            );
         }
         return;
     }
@@ -243,50 +339,41 @@ pub fn run() {
         return;
     }
 
-    stop_running_kiro();
-    restore_taskbar_if_left_hidden();
-    remove_shortcuts(all_users);
-    remove_registry(all_users);
-
-    let dedicated = is_dedicated_install_dir(&install_dir);
-    let run_once = if all_users {
-        r"HKLM:\Software\Microsoft\Windows\CurrentVersion\RunOnce"
-    } else {
-        r"HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce"
-    };
-    let ps_command = if dedicated {
-        remove_dir_command(&install_dir, run_once)
-    } else {
-        // Shared folder (e.g. D:\Apps): remove only Kiro's own files, never the folder
-        remove_app_files_command(&install_dir, run_once)
-    };
-    let ps_encoded = encode_ps_command(&ps_command);
-    let spawn = |flags: u32| {
-        std::process::Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-WindowStyle",
-                "Hidden",
-                "-EncodedCommand",
-                &ps_encoded,
-            ])
-            .current_dir(std::env::temp_dir())
-            .creation_flags(flags)
-            .spawn()
-    };
-    let spawned = spawn(CREATE_NO_WINDOW | 0x0100_0000).or_else(|_| spawn(CREATE_NO_WINDOW));
-
-    if spawned.is_err() {
-        let text = if dedicated {
-            format!("Kiro was unregistered, but its folder couldn't be removed automatically. You can delete it yourself:\n\n{}", install_dir.display())
-        } else {
-            format!("Kiro was unregistered, but its files couldn't be removed automatically. You can delete {} yourself from:\n\n{}", APP_FILES.join(", "), install_dir.display())
-        };
-        message(&text, MB_OK | MB_ICONINFORMATION);
+    let denied = stop_running_kiro();
+    if denied && !is_elevated() {
+        if !relaunch_elevated(&exe) {
+            message(
+                "Kiro is running with administrator permission. Please close it or run the uninstaller as Administrator.",
+                MB_OK | MB_ICONINFORMATION,
+            );
+        }
         return;
     }
+
+    restore_taskbar_if_left_hidden();
+    crate::agent_api::set_hooks(false);
+    remove_shortcuts(all_users);
+    remove_registry(all_users);
+    remove_other_app_files(&install_dir, &exe);
+
+    let dedicated = is_dedicated_install_dir(&install_dir);
     message("Kiro has been uninstalled.", MB_OK | MB_ICONINFORMATION);
+
+    if !schedule_self_delete(&exe, dedicated.then_some(install_dir.as_path())) {
+        let text = if dedicated {
+            format!(
+                "Kiro was unregistered, but its folder couldn't be removed automatically. You can delete it yourself:\n\n{}",
+                install_dir.display()
+            )
+        } else {
+            format!(
+                "Kiro was unregistered, but its files couldn't be removed automatically. You can delete {} yourself from:\n\n{}",
+                APP_FILES.join(", "),
+                install_dir.display()
+            )
+        };
+        message(&text, MB_OK | MB_ICONINFORMATION);
+    }
 }
 
 #[cfg(test)]
@@ -306,22 +393,24 @@ mod tests {
     }
 
     #[test]
-    fn run_once_uses_encoded_command_for_quoted_paths() {
-        let cmd = remove_dir_command(
-            Path::new(r"C:\Users\O'Brien\Kiro"),
-            r"HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce",
-        );
-        assert!(cmd.contains("-EncodedCommand "));
-        assert!(!cmd.contains("''C:\\Users\\O"));
-        assert!(cmd.contains("O''Brien"));
+    fn dedicated_self_delete_uses_plain_rmdir_without_powershell() {
+        let cmd = self_delete_cmd_args(true);
+        assert!(cmd.contains(r#"del /F /Q "%KIRO_CLEANUP_EXE%""#));
+        assert!(cmd.contains(r#"rmdir "%KIRO_CLEANUP_DIR%""#));
+        assert!(!cmd.to_lowercase().contains("powershell"));
+        assert!(!cmd.to_lowercase().contains("encodedcommand"));
+        assert!(!cmd.to_lowercase().contains("runonce"));
+        assert!(!cmd.to_lowercase().contains("rd /s"));
+        assert!(!cmd.to_lowercase().contains("rmdir /s"));
     }
 
     #[test]
-    fn shared_folder_cleanup_only_targets_app_files() {
-        let cmd = remove_app_files_command(Path::new(r"D:\Apps"), r"HKCU:\RunOnce");
-        assert!(cmd.contains(r"'D:\Apps\kiro.exe'"));
-        assert!(cmd.contains(r"'D:\Apps\uninstall.exe'"));
-        assert!(!cmd.contains("-Recurse"));
-        assert!(!cmd.contains("rd /s"));
+    fn shared_folder_self_delete_only_deletes_exe() {
+        let cmd = self_delete_cmd_args(false);
+        assert!(cmd.contains(r#"del /F /Q "%KIRO_CLEANUP_EXE%""#));
+        assert!(!cmd.to_lowercase().contains("rmdir"));
+        assert!(!cmd.to_lowercase().contains("powershell"));
+        assert!(!cmd.to_lowercase().contains("encodedcommand"));
+        assert!(!cmd.to_lowercase().contains("runonce"));
     }
 }

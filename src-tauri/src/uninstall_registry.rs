@@ -120,30 +120,6 @@ fn migrate_start_menu_shortcut(exe: &Path, all_users: bool) {
     let _ = std::fs::remove_file(&legacy);
 }
 
-fn installer_marker() -> Vec<u8> {
-    let reversed: &[u8] = std::hint::black_box(b"ssergorp-llatsninu");
-    reversed.iter().rev().copied().collect()
-}
-
-fn is_installer_binary(path: &Path) -> bool {
-    let marker = installer_marker();
-    let Ok(bytes) = std::fs::read(path) else { return false };
-    bytes.windows(marker.len()).any(|w| w == marker.as_slice())
-}
-
-fn repair_uninstaller(exe: &Path, uninstall_exe: &Path) {
-    let Ok(exe_meta) = std::fs::metadata(exe) else { return };
-    if let Ok(meta) = std::fs::metadata(uninstall_exe) {
-        if meta.len() == exe_meta.len() && meta.modified().ok() == exe_meta.modified().ok() {
-            return;
-        }
-        if is_installer_binary(uninstall_exe) {
-            return;
-        }
-    }
-    let _ = std::fs::copy(exe, uninstall_exe);
-}
-
 pub fn install_scope(install_dir: &Path) -> Option<bool> {
     if let Ok(scope) = std::fs::read_to_string(install_dir.join(".install-scope")) {
         return Some(scope.trim() == "all-users");
@@ -171,11 +147,9 @@ pub fn heal_uninstall_registration() {
         let _ = std::fs::write(&scope_file, if all_users { "all-users" } else { "user" });
     }
 
-    let uninstall_exe = install_dir.join("uninstall.exe");
-    repair_uninstaller(&current_exe, &uninstall_exe);
     migrate_start_menu_shortcut(&current_exe, all_users);
 
-    let uninstall_string = format!("\"{}\" --uninstall", uninstall_exe.to_string_lossy());
+    let uninstall_string = format!("\"{}\" --uninstall", current_exe.to_string_lossy());
     let install_location = install_dir.to_string_lossy().to_string();
     let icon_str = format!("{},0", current_exe.to_string_lossy());
     let size_kb = dir_size_kb(install_dir);
@@ -211,15 +185,5 @@ pub fn heal_uninstall_registration() {
         let _ = set_dword(hkey, "EstimatedSize", size_kb);
 
         let _ = RegCloseKey(hkey);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn installer_marker_spells_the_event_name() {
-        assert_eq!(String::from_utf8(installer_marker()).unwrap(), "uninstall-progress");
     }
 }

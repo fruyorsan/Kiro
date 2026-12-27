@@ -81,20 +81,27 @@ pub fn remove_uninstall_entry(all_users: bool) -> windows::core::Result<()> {
 
 pub fn remove_autostart_entry() {
     unsafe {
-        let run_key = wide(r"Software\Microsoft\Windows\CurrentVersion\Run");
-        let mut hkey = HKEY::default();
-        if RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            PCWSTR(run_key.as_ptr()),
-            Some(0),
-            KEY_SET_VALUE,
-            &mut hkey,
-        )
-        .is_ok()
-        {
-            let value_w = wide("Kiro");
-            let _ = RegDeleteValueW(hkey, PCWSTR(value_w.as_ptr()));
-            let _ = RegCloseKey(hkey);
+        for subkey in [
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run",
+        ] {
+            let key_w = wide(subkey);
+            let mut hkey = HKEY::default();
+            if RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(key_w.as_ptr()),
+                Some(0),
+                KEY_SET_VALUE,
+                &mut hkey,
+            )
+            .is_ok()
+            {
+                for name in ["Kiro", "kiro"] {
+                    let value_w = wide(name);
+                    let _ = RegDeleteValueW(hkey, PCWSTR(value_w.as_ptr()));
+                }
+                let _ = RegCloseKey(hkey);
+            }
         }
     }
 }

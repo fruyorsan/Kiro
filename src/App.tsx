@@ -1389,12 +1389,25 @@ function App() {
     };
   }, [aiOpen, closeAi]);
 
+  const [settingsCornersEnabled, setSettingsCornersEnabled] = useState(() => localStorage.getItem("kiro-corners-enabled") === "true");
+  const [windowFullWidth, setWindowFullWidth] = useState(
+    () => typeof window !== "undefined" && window.innerWidth >= window.screen.width - 16
+  );
+  useEffect(() => {
+    const check = () => setWindowFullWidth(window.innerWidth >= window.screen.width - 16);
+    check();
+    window.addEventListener("resize", check);
+    return () => window.removeEventListener("resize", check);
+  }, []);
+
   useEffect(() => {
     let lastSent = "";
     let rafId = 0;
+    let resyncTimer: ReturnType<typeof setTimeout> | undefined;
     const updateRect = () => {
       if (kiroRef.current && isNotchWindow) {
         const rect = kiroRef.current.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
         // Use local offsetHeight/fixed headroom instead of live transformed `getBoundingClientRect().top`
         // on hopping pets so pet bobbing never triggers 500ms `update_notch_rect` IPC churn.
         const petsOrSnowmen = Array.from(
@@ -1410,14 +1423,22 @@ function App() {
             liftTop = Math.max(liftTop, headroom);
           }
         }
-        const top = rect.top - liftTop;
-        const bottom = rect.bottom + liftBottom;
+        const slidOffscreen = !notchBottomRight
+          ? rect.bottom <= 2
+          : rect.top >= window.innerHeight - 2;
+        const top = isHidden || slidOffscreen
+          ? (notchBottomRight ? Math.max(0, window.innerHeight - rect.height - 10) - liftTop : -liftTop)
+          : rect.top - liftTop;
+        const bottom = isHidden || slidOffscreen
+          ? top + rect.height + liftTop + liftBottom
+          : rect.bottom + liftBottom;
         const next = {
           x: Math.round(rect.x),
           y: Math.round(top),
           width: Math.round(rect.width),
           height: Math.round(bottom - top)
         };
+        if (next.width <= 0 || next.height <= 0) return;
         const key = `${next.x},${next.y},${next.width},${next.height}`;
         if (key === lastSent) return;
         lastSent = key;
@@ -1438,9 +1459,17 @@ function App() {
       });
     };
 
+    const forceResync = () => {
+      lastSent = "";
+      scheduleRect();
+      if (resyncTimer !== undefined) clearTimeout(resyncTimer);
+      resyncTimer = setTimeout(updateRect, 150);
+    };
+
     updateRect();
-    window.addEventListener('resize', scheduleRect);
+    window.addEventListener('resize', forceResync);
     window.addEventListener('kiro-snowman-change', updateRect);
+    const unlistenGeometry = getCurrentWebviewWindow().listen('notch-geometry-changed', forceResync);
     const observer = new ResizeObserver(scheduleRect);
     if (kiroRef.current) observer.observe(kiroRef.current);
 
@@ -1457,12 +1486,14 @@ function App() {
 
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', scheduleRect);
+      if (resyncTimer !== undefined) clearTimeout(resyncTimer);
+      window.removeEventListener('resize', forceResync);
       window.removeEventListener('kiro-snowman-change', updateRect);
+      unlistenGeometry.then((fn) => fn());
       observer.disconnect();
       if (transitionTimer !== undefined) clearInterval(transitionTimer);
     };
-  }, [isExpanded, isHidden, windowLabel, scale, notchBottomRight]);
+  }, [isExpanded, isHidden, isHovered, kiroMode, windowLabel, scale, notchBottomRight, settingsCornersEnabled, windowFullWidth]);
 
   useEffect(() => {
     if (!windowLabel) return;
@@ -1688,16 +1719,6 @@ function App() {
   const [settingsAmbienceEnabled, setSettingsAmbienceEnabled] = useState(() => localStorage.getItem("kiro-media-ambience-enabled") !== "false");
   const [settingsCompactGlowEnabled, setSettingsCompactGlowEnabled] = useState(() => localStorage.getItem("kiro-media-compact-glow-enabled") !== "false");
   const [settingsArtworkTheme, setSettingsArtworkTheme] = useState(() => localStorage.getItem("kiro-media-artwork-theme") === "true");
-  const [settingsCornersEnabled, setSettingsCornersEnabled] = useState(() => localStorage.getItem("kiro-corners-enabled") === "true");
-  const [windowFullWidth, setWindowFullWidth] = useState(
-    () => typeof window !== "undefined" && window.innerWidth >= window.screen.width - 16
-  );
-  useEffect(() => {
-    const check = () => setWindowFullWidth(window.innerWidth >= window.screen.width - 16);
-    check();
-    window.addEventListener("resize", check);
-    return () => window.removeEventListener("resize", check);
-  }, []);
   const [mediaLayout, setMediaLayout] = useState<'classic' | 'compact'>(() => (localStorage.getItem("kiro-media-layout") as 'classic' | 'compact') || 'classic');
   const [compactVolumeExpanded, setCompactVolumeExpanded] = useState(false);
   const [mediaSkin, setMediaSkin] = useState<MediaSkin>(

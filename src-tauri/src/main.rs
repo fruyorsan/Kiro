@@ -131,6 +131,7 @@ fn main() {
 
         let mutex_name: Vec<u16> = "KiroSingleInstance".encode_utf16().chain(std::iter::once(0)).collect();
         let event_name: Vec<u16> = "KiroOpenSettings".encode_utf16().chain(std::iter::once(0)).collect();
+        let shutdown_name: Vec<u16> = "KiroShutdown".encode_utf16().chain(std::iter::once(0)).collect();
 
         let h_mutex = CreateMutexW(None, true, windows::core::PCWSTR(mutex_name.as_ptr())).ok();
         let err = GetLastError();
@@ -147,6 +148,9 @@ fn main() {
 
         if let Ok(h_event) = CreateEventW(None, false, false, windows::core::PCWSTR(event_name.as_ptr())) {
             let _ = SINGLE_INSTANCE_EVENT_HANDLE.set(h_event.0 as isize);
+        }
+        if let Ok(h_shutdown) = CreateEventW(None, false, false, windows::core::PCWSTR(shutdown_name.as_ptr())) {
+            let _ = SINGLE_INSTANCE_SHUTDOWN_HANDLE.set(h_shutdown.0 as isize);
         }
         if let Some(h) = h_mutex { let _ = SINGLE_INSTANCE_MUTEX_HANDLE.set(h.0 as isize); }
     }
@@ -581,6 +585,23 @@ fn main() {
                             } else {
                                 break;
                             }
+                        }
+                    });
+                }
+            }
+
+            // Listen for graceful shutdown signal from the uninstaller / installer
+            #[cfg(kiro_windows)]
+            if let Some(&h_shutdown) = SINGLE_INSTANCE_SHUTDOWN_HANDLE.get() {
+                if h_shutdown != 0 {
+                    let app_handle = app.handle().clone();
+                    std::thread::spawn(move || {
+                        use windows::Win32::System::Threading::{WaitForSingleObject, INFINITE};
+                        use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
+                        let h_shutdown = HANDLE(h_shutdown as *mut _);
+                        let result = unsafe { WaitForSingleObject(h_shutdown, INFINITE) };
+                        if result == WAIT_OBJECT_0 {
+                            crate::commands::restore_taskbar_and_exit(&app_handle);
                         }
                     });
                 }

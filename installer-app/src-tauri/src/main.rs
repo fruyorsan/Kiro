@@ -54,6 +54,11 @@ fn main() {
             });
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running the installer");
+        .build(tauri::generate_context!())
+        .expect("error while building the installer")
+        .run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                uninstall::run_pending_cleanup();
+            }
+        });
 }

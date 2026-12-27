@@ -99,22 +99,9 @@ Function KiroMinimizeClick
   System::Call 'user32::ShowWindow(i $HWNDPARENT, i ${SW_MINIMIZE_VAL})'
 FunctionEnd
 
-!macro NSIS_HOOK_PREINSTALL
-  ${GetSize} "$INSTDIR" "/M=uninstall.exe /S=0K /G=0" $0 $1 $2
-  ${If} $0 > 1024
-    CopyFiles /SILENT "$INSTDIR\uninstall.exe" "$TEMP\kiro-uninstall.keep"
-  ${EndIf}
-!macroend
-
 !macro NSIS_HOOK_POSTINSTALL
-  ${If} ${FileExists} "$TEMP\kiro-uninstall.keep"
-    CopyFiles /SILENT "$TEMP\kiro-uninstall.keep" "$INSTDIR\uninstall.exe"
-    Delete "$TEMP\kiro-uninstall.keep"
-    WriteRegStr SHCTX "${UNINSTKEY}" "UninstallString" "$\"$INSTDIR\uninstall.exe$\" --uninstall"
-  ${Else}
-    Delete "$INSTDIR\uninstall.exe"
-    WriteRegStr SHCTX "${UNINSTKEY}" "UninstallString" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" --uninstall"
-  ${EndIf}
+  Delete "$INSTDIR\uninstall.exe"
+  WriteRegStr SHCTX "${UNINSTKEY}" "UninstallString" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" --uninstall"
   FileOpen $0 "$INSTDIR\.install-scope" w
   ${If} $MultiUser.InstallMode == "AllUsers"
     FileWrite $0 "all-users"
