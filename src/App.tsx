@@ -31,6 +31,7 @@ import { useStopwatch } from "./hooks/useStopwatch";
 import { t as translate, useT, dateLocale } from "./i18n";
 import { NotchShelf, useShelf } from "./components/NotchShelf";
 import { NotchPhoneDrop } from "./components/NotchPhoneDrop";
+const NotchJarvis = lazy(() => import("./components/NotchJarvis"));
 import { parseCcLayout, parsePanelOrder, resolveCcLayout, type CcKind } from "./panelOrder";
 import { NotchProgressBorder } from "./components/NotchProgressBorder";
 import { WellbeingHubIcon, WellbeingHubPanel, type WellbeingTab } from "./components/FocusPomodoroPanel";
@@ -92,6 +93,7 @@ import {
   Music,
   CalendarDays,
   QrCode,
+  Sparkles,
 } from "lucide-react";
 import {
   NotchMascotEyes,
@@ -768,6 +770,9 @@ function App() {
   const [phoneDropPinned, setPhoneDropPinned] = useState(false);
   const [phoneDropPickerOpen, setPhoneDropPickerOpen] = useState(false);
   const [phoneDropActive, setPhoneDropActive] = useState(false);
+  const [jarvisPinned, setJarvisPinned] = useState(false);
+  const [jarvisBusy, setJarvisBusy] = useState(false);
+  const [jarvisInputFocused, setJarvisInputFocused] = useState(false);
   useEffect(() => {
     let lanOn = false;
     let cloudOn = false;
@@ -1685,8 +1690,8 @@ function App() {
   const [ccLayout, setCcLayout] = useState(() => parseCcLayout(localStorage.getItem("kiro-cc-layout")));
   const ccResolved = resolveCcLayout(ccLayout);
   // Control center pager: 0 is the tiles/actions/sliders page, 1 is the
-  // system/widgets page, 2 is Kiro Drop (QR phone file transfer).
-  const CC_PAGE_COUNT = 3;
+  // system/widgets page, 2 is Kiro Drop (QR phone file transfer), 3 is J.A.R.V.I.S.
+  const CC_PAGE_COUNT = 4;
   const [ccPage, setCcPage] = useState(0);
   const [desktopWidgets, setDesktopWidgets] = useState<DesktopWidgetsState>({ enabled: [], positions: {} });
   const [powerConfirm, setPowerConfirm] = useState<null | "sleep" | "restart" | "shutdown">(null);
@@ -2241,15 +2246,30 @@ function App() {
 
   const phoneDropHeld =
     kiroMode === 'command-center' && ccPage === 2 && (phoneDropPinned || phoneDropPickerOpen);
+  const jarvisHeld =
+    kiroMode === 'command-center' && ccPage === 3 && (jarvisPinned || jarvisBusy || jarvisInputFocused);
+  const panelHeld = phoneDropHeld || jarvisHeld;
+
+  useEffect(() => {
+    if (kiroMode !== 'command-center' || ccPage !== 3 || !jarvisInputFocused) return;
+    invoke("set_window_keyboard_focus", { enabled: true }).catch(() => {});
+    return () => {
+      invoke("set_window_keyboard_focus", { enabled: false, restorePrevious: false }).catch(() => {});
+    };
+  }, [kiroMode, ccPage, jarvisInputFocused]);
 
   useEffect(() => {
     if (ccView !== 'main' && (!isHovered || kiroMode !== 'command-center')) setCcView('main');
-    if (ccPage !== 0 && !phoneDropHeld && (!isHovered || kiroMode !== 'command-center')) setCcPage(0);
+    if (ccPage !== 0 && !panelHeld && (!isHovered || kiroMode !== 'command-center')) setCcPage(0);
+    if (ccPage !== 3 && (jarvisPinned || jarvisInputFocused)) {
+      setJarvisPinned(false);
+      setJarvisInputFocused(false);
+    }
     if (wellbeingOpen && ((!isHovered && !(wellbeingTab === "breath" && breathPinned)) || kiroMode !== 'command-center')) {
       setWellbeingOpen(false);
       setBreathPinned(false);
     }
-  }, [ccView, ccPage, phoneDropHeld, wellbeingOpen, wellbeingTab, breathPinned, isHovered, kiroMode]);
+  }, [ccView, ccPage, panelHeld, jarvisPinned, jarvisInputFocused, wellbeingOpen, wellbeingTab, breathPinned, isHovered, kiroMode]);
 
   // Lightweight 60s hydration reminder check (runs only on primary notch window).
   useEffect(() => {
@@ -2316,7 +2336,7 @@ function App() {
     const stops: { mode: typeof kiroMode; page?: number }[] = [];
     for (const m of availableNotchModes()) {
       if (m === 'status' || m === 'shelf') continue;
-      if (m === 'command-center') stops.push({ mode: m, page: 0 }, { mode: m, page: 1 }, { mode: m, page: 2 });
+      if (m === 'command-center') stops.push({ mode: m, page: 0 }, { mode: m, page: 1 }, { mode: m, page: 2 }, { mode: m, page: 3 });
       else stops.push({ mode: m });
     }
     return stops;
@@ -3730,7 +3750,7 @@ function App() {
       return Math.max(330, Math.min(150 + shelf.items.length * 78, 520));
     }
     if (isCalendarMode) return Math.max(calendarColumn && showClockColumn ? 480 : calendarColumn ? 310 : 270, 140 + dualClockExtra);
-    if (kiroMode === 'command-center' && (isHovered || phoneDropHeld)) {
+    if (kiroMode === 'command-center' && (isHovered || panelHeld)) {
       const totalWidgets = statusWidgets.left.length + statusWidgets.right.length;
       return Math.max(390, Math.min(200 + totalWidgets * 65, 480)) + dualClockExtra;
     }
@@ -3738,7 +3758,7 @@ function App() {
       const totalWidgets = statusWidgets.left.length + statusWidgets.right.length;
       return Math.min(200 + totalWidgets * 65, 460) + dualClockExtra;
     }
-    if (isMusicMode && isHovered) return mediaLayout === 'compact' ? (lyricsOpen ? 340 : 300) : 340;
+    if (isMusicMode && isHovered) return mediaLayout === 'compact' ? (lyricsOpen ? 364 : 300) : (lyricsOpen ? 372 : 340);
     if (activeNotif && !isHovered) return 356;
     if ((showPowerPulse || showLowBatteryPulse || showUpdatePulse) && !isHovered) return 200;
 
@@ -3786,7 +3806,7 @@ function App() {
     }
     if (kiroMode === 'calendar') return calendarColumn ? (caldav.connected ? 372 : 330) : 262;
     if (kiroMode === 'command-center') {
-      if (!isHovered && !phoneDropHeld) return 36;
+      if (!isHovered && !panelHeld) return 36;
       const tileRows = Math.ceil(ccResolved.tiles.length / 2);
       const tilesH = tileRows ? tileRows * 42 + (tileRows - 1) * 10 + 14 : 0;
       const buttonsH = ccResolved.buttons.length ? 44 : 0;
@@ -3800,7 +3820,7 @@ function App() {
       if (mediaLayout === 'compact') {
         if (compactVolumeExpanded) h += 36;
       }
-      if (lyricsOpen) h += 72;
+      if (lyricsOpen) h += 104;
       return h;
     }
     return 36;
@@ -3941,7 +3961,7 @@ function App() {
           clearTimeout(shelfCollapseTimer.current);
           expandedSinceRef.current = 0;
           setIsHovered(true);
-          if (aiOpen || (breathActive && breathPinned) || (isMusicMode && musicPinned) || phoneDropHeld || pomoAlert) return;
+          if (aiOpen || (breathActive && breathPinned) || (isMusicMode && musicPinned) || panelHeld || pomoAlert) return;
           // An update card that has not been dismissed yet owns the first
           // reveal: it is the reason the user is looking at the notch.
           if (whatsNewOpen && kiroMode !== 'whats-new') {
@@ -3978,7 +3998,7 @@ function App() {
           if (e && pointerOnSnowman(e)) return;
           // Keep the notch open while the AI conversation is on screen so the
           // user can type and read without the panel collapsing under them.
-          if (aiOpen || (breathActive && breathPinned) || (isMusicMode && musicPinned) || phoneDropHeld) return;
+          if (aiOpen || (breathActive && breathPinned) || (isMusicMode && musicPinned) || panelHeld) return;
           if (pomoAlert) {
             setIsHovered(false);
             return;
@@ -4777,6 +4797,22 @@ function App() {
                             </button>
                             <button
                               type="button"
+                              className="ai-key-btn"
+                              title="J.A.R.V.I.S."
+                              aria-label="J.A.R.V.I.S."
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                closeAi();
+                                setPhoneDropPinned(false);
+                                setCcView('main');
+                                setJarvisPinned(true);
+                                setCcPage(3);
+                              }}
+                            >
+                              <Sparkles size={12.5} strokeWidth={2} />
+                            </button>
+                            <button
+                              type="button"
                               className="ai-close"
                               aria-label={t("ai.close")}
                               onClick={closeAi}
@@ -5260,6 +5296,60 @@ function App() {
                       </div>
                     </div>
                     </div>
+                    ) : ccPage === 3 ? (
+                    <div className="cc-page cc-page-jarvis">
+                      <Suspense
+                        fallback={
+                          <div className="jarvis-loading">{t("jarvis.status.connecting")}</div>
+                        }
+                      >
+                        <NotchJarvis
+                          pinned={jarvisPinned}
+                          onTogglePin={() => setJarvisPinned((v) => !v)}
+                          onClose={() => {
+                            setJarvisPinned(false);
+                            setJarvisBusy(false);
+                            setJarvisInputFocused(false);
+                            setCcPage(0);
+                          }}
+                          onOpenStore={() => {
+                            setJarvisPinned(false);
+                            setJarvisInputFocused(false);
+                            void openStoreWindow();
+                          }}
+                          onBusyChange={setJarvisBusy}
+                          onInputFocusChange={setJarvisInputFocused}
+                          actionHooks={{
+                            onStartTimer: (sec) => {
+                              startTimerSeconds(sec);
+                            },
+                            onOpenPomodoro: () => {
+                              setJarvisPinned(false);
+                              setJarvisInputFocused(false);
+                              setWellbeingTab("pomodoro");
+                              setWellbeingOpen(true);
+                            },
+                            onToggleWidget: (id) => {
+                              toggleDesktopWidget(id);
+                            },
+                            onDndChange: (en) => setDndActive(en),
+                            onVolumeChange: (val) => setVolume(val),
+                            onBrightnessChange: (val) => setCurrentBrightness(val),
+                          }}
+                          contextSnapshot={{
+                            battery: batteryLevel,
+                            volume: Math.round(displayVolume * 100),
+                            brightness: currentBrightness,
+                            wifi: wifiEnabled,
+                            bluetooth: bluetoothEnabled,
+                            dnd: dndActive,
+                            mediaTitle: mediaInfo.title,
+                            mediaArtist: mediaInfo.artist,
+                            mediaPlaying: isPlaying,
+                          }}
+                        />
+                      </Suspense>
+                    </div>
                     ) : ccPage === 2 ? (
                     <div className="cc-page cc-page-pdrop">
                       <NotchPhoneDrop
@@ -5289,15 +5379,33 @@ function App() {
                             </span>
                           )}
                         </div>
-                        {!powerHint && desktopWidgets.enabled.length > 0 && (
+                        <div className="cc-widget-header-right">
                           <button
                             type="button"
-                            className="cc-widget-clear-btn"
-                            onClick={(e) => { e.stopPropagation(); closeAllDesktopWidgets(); }}
+                            className="cc-jarvis-header-pill"
+                            title={t("jarvis.openTip")}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setPhoneDropPinned(false);
+                              setCcView('main');
+                              setJarvisPinned(true);
+                              setCcPage(3);
+                            }}
                           >
-                            {t("cc.widgets.closeAll")}
+                            <Sparkles size={10} strokeWidth={2.2} />
+                            <span>J.A.R.V.I.S.</span>
+                            <span className="jarvis-beta-pill is-mini">BETA</span>
                           </button>
-                        )}
+                          {!powerHint && desktopWidgets.enabled.length > 0 && (
+                            <button
+                              type="button"
+                              className="cc-widget-clear-btn"
+                              onClick={(e) => { e.stopPropagation(); closeAllDesktopWidgets(); }}
+                            >
+                              {t("cc.widgets.closeAll")}
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       <div className="cc-widget-grid">

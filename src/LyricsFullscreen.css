@@ -1,0 +1,653 @@
+:root {
+  --lfs-font: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #07080d;
+  color: #f8fafc;
+  font-family: var(--lfs-font);
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+.lfs-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  cursor: none;
+}
+
+.lfs-root.hud-on {
+  cursor: default;
+}
+
+/* ── Optimized Ambient Backdrop (48x48 pre-downscaled texture) ── */
+.lfs-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  background: #07080d;
+}
+
+.lfs-bg-art {
+  position: absolute;
+  width: 120vw;
+  height: 120vh;
+  object-fit: cover;
+  filter: blur(26px) saturate(1.75) brightness(0.42);
+  opacity: 0.72;
+  will-change: transform;
+  transform: translateZ(0);
+  animation-play-state: paused;
+}
+
+.lfs-backdrop.is-playing .lfs-bg-art {
+  animation-play-state: running;
+}
+
+.lfs-bg-a {
+  top: -12vh;
+  left: -12vw;
+  animation: lfsDriftA 38s ease-in-out infinite alternate;
+}
+
+.lfs-bg-b {
+  bottom: -12vh;
+  right: -12vw;
+  opacity: 0.5;
+  animation: lfsDriftB 46s ease-in-out infinite alternate;
+}
+
+@keyframes lfsDriftA {
+  0% { transform: translate3d(0, 0, 0) scale(1.04); }
+  100% { transform: translate3d(5%, 4%, 0) scale(1.12); }
+}
+
+@keyframes lfsDriftB {
+  0% { transform: translate3d(0, 0, 0) scale(1.06); }
+  100% { transform: translate3d(-5%, -4%, 0) scale(1.14); }
+}
+
+.lfs-bg-aurora {
+  position: absolute;
+  inset: -12%;
+  background:
+    radial-gradient(circle at 24% 30%, rgba(56, 189, 248, 0.24), transparent 46%),
+    radial-gradient(circle at 76% 70%, rgba(167, 139, 250, 0.24), transparent 48%),
+    radial-gradient(circle at 50% 50%, rgba(244, 114, 182, 0.14), transparent 52%);
+}
+
+.lfs-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at center, rgba(6, 7, 12, 0.16) 0%, rgba(6, 7, 12, 0.68) 100%);
+}
+
+/* ── Floating HUD ── */
+.lfs-hud {
+  position: fixed;
+  left: 0;
+  right: 0;
+  z-index: 10;
+  padding: 16px 26px;
+  opacity: 0;
+  transition: opacity 0.3s ease, transform 0.3s ease;
+  pointer-events: none;
+}
+
+.lfs-root.hud-on .lfs-hud {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.lfs-topbar {
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  background: linear-gradient(to bottom, rgba(6, 7, 12, 0.68), transparent);
+  transform: translate3d(0, -6px, 0);
+}
+
+.lfs-root.hud-on .lfs-topbar {
+  transform: translate3d(0, 0, 0);
+}
+
+.lfs-track-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.lfs-mini-art {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.lfs-mini-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.lfs-track-text {
+  min-width: 0;
+}
+
+.lfs-track-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 34vw;
+}
+
+.lfs-track-artist {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.68);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 34vw;
+}
+
+.lfs-controls {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.lfs-mode-seg {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.lfs-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.72);
+  font-family: var(--lfs-font);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.lfs-seg-btn.is-active {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+
+.lfs-sync-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.lfs-sync-btn {
+  width: 24px;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.86);
+  font-family: var(--lfs-font);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.lfs-sync-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.lfs-sync-val {
+  min-width: 44px;
+  height: 100%;
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.9);
+  font-family: var(--lfs-font);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.lfs-icon-btn {
+  height: 32px;
+  min-width: 32px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.88);
+  font-family: var(--lfs-font);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.lfs-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.28);
+  transform: scale(1.04);
+}
+
+.lfs-icon-btn.is-close:hover {
+  background: rgba(239, 68, 68, 0.82);
+  border-color: rgba(248, 113, 113, 0.92);
+}
+
+/* ── Main Lyrics Stage (safe clearance so HUD never clips!) ── */
+.lfs-stage {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 72px 0 124px;
+}
+
+/* Unified prev / next typography matching center line font */
+.lfs-side-line {
+  font-family: var(--lfs-font);
+  font-size: calc(clamp(18px, 2.2vw, 28px) * var(--lfs-scale, 1));
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  max-width: 82%;
+  text-align: center;
+}
+
+.lfs-side-line.is-prev {
+  color: rgba(255, 255, 255, 0.26);
+}
+
+.lfs-side-line.is-next {
+  color: rgba(255, 255, 255, 0.36);
+}
+
+/* Mode 0 (DEFAULT): Song-Paced Kinetic "Edit" Stage (GPU transform + opacity ONLY!) */
+.lfs-edit-stage {
+  width: min(1180px, 88vw);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 22px;
+  padding: 0 24px;
+}
+
+.lfs-edit-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  column-gap: 0.26em;
+  row-gap: 0.08em;
+  max-width: 96%;
+  font-family: var(--lfs-font);
+  font-size: calc(clamp(38px, 5.8vw, 78px) * var(--lfs-scale, 1));
+  font-weight: 900;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  will-change: transform;
+}
+
+.lfs-edit-line.is-drift-a {
+  animation: lfsEditDriftA var(--edit-dur, 2800ms) linear forwards;
+  animation-play-state: var(--lyric-play, running);
+}
+
+.lfs-edit-line.is-drift-b {
+  animation: lfsEditDriftB var(--edit-dur, 2800ms) linear forwards;
+  animation-play-state: var(--lyric-play, running);
+}
+
+@keyframes lfsEditDriftA {
+  from { transform: scale(0.97) rotate(-0.35deg) translate3d(0, 4px, 0); }
+  to { transform: scale(1.03) rotate(0.25deg) translate3d(0, -3px, 0); }
+}
+
+@keyframes lfsEditDriftB {
+  from { transform: scale(0.97) rotate(0.35deg) translate3d(0, 4px, 0); }
+  to { transform: scale(1.03) rotate(-0.25deg) translate3d(0, -3px, 0); }
+}
+
+.lfs-edit-word {
+  display: inline-block;
+  font-family: var(--lfs-font);
+  color: #ffffff;
+  opacity: 0.24;
+  transform: translate3d(0, 6px, 0) scale(0.96);
+  animation-name: lfsWordIgnite;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  animation-fill-mode: forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes lfsWordIgnite {
+  0% {
+    opacity: 0.24;
+    transform: translate3d(0, 6px, 0) scale(0.96);
+    text-shadow: none;
+  }
+  38% {
+    opacity: 1;
+    transform: translate3d(0, -4px, 0) scale(1.055);
+    text-shadow: 0 8px 30px rgba(255, 255, 255, 0.35);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    text-shadow: 0 6px 24px rgba(255, 255, 255, 0.2);
+  }
+}
+
+/* Mode 1: Apple Music Flow (GPU transform + opacity only) */
+.lfs-flow-scroll {
+  width: min(1020px, 86vw);
+  height: 100%;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 0 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 18%, black 82%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, black 18%, black 82%, transparent 100%);
+}
+
+.lfs-flow-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.lfs-flow-pad {
+  flex: 0 0 36vh;
+}
+
+.lfs-flow-line {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 13px 10px;
+  text-align: left;
+  font-family: var(--lfs-font);
+  font-size: calc(clamp(28px, 4vw, 52px) * var(--lfs-scale, 1));
+  font-weight: 800;
+  line-height: 1.24;
+  letter-spacing: -0.025em;
+  cursor: pointer;
+  transform-origin: left center;
+  transition: opacity 0.32s ease, transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lfs-flow-line:hover {
+  opacity: 0.92 !important;
+}
+
+.lfs-flow-line.is-active {
+  opacity: 1;
+  transform: scale(1.03);
+  text-shadow: 0 6px 28px rgba(255, 255, 255, 0.22);
+}
+
+.lfs-flow-line.is-past {
+  color: rgba(255, 255, 255, 0.56);
+}
+
+.lfs-flow-line.is-upcoming {
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.lfs-flow-line.d1 { opacity: 0.44; transform: scale(0.96); }
+.lfs-flow-line.d2 { opacity: 0.24; transform: scale(0.93); }
+.lfs-flow-line.d3 { opacity: 0.14; transform: scale(0.91); }
+
+/* Karaoke Left-to-Right Glow Sweep */
+.lfs-flow-line.is-active .lfs-karaoke-text,
+.lfs-kinetic-active .lfs-karaoke-text {
+  background-image: linear-gradient(
+    90deg,
+    #ffffff 0%,
+    #ffffff 48%,
+    rgba(255, 255, 255, 0.42) 52%,
+    rgba(255, 255, 255, 0.42) 100%
+  );
+  background-size: 210% 100%;
+  background-repeat: no-repeat;
+  background-position: 98% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: lfsKaraokeSweep var(--lyric-dur, 3500ms) linear var(--lyric-delay, 0ms) forwards;
+  animation-play-state: var(--lyric-play, running);
+}
+
+@keyframes lfsKaraokeSweep {
+  from { background-position: 98% 0; }
+  to { background-position: 0% 0; }
+}
+
+/* Mode 2: Sinematik */
+.lfs-kinetic-stage {
+  width: min(1140px, 88vw);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 22px;
+  padding: 0 24px;
+}
+
+.lfs-kinetic-active {
+  font-family: var(--lfs-font);
+  font-size: calc(clamp(38px, 5.8vw, 76px) * var(--lfs-scale, 1));
+  font-weight: 900;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  animation: lfsKineticIn 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes lfsKineticIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 20px, 0) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+/* Plain Lyrics & Fallback */
+.lfs-plain-scroll {
+  width: min(860px, 84vw);
+  max-height: 100%;
+  overflow-y: auto;
+  scrollbar-width: none;
+  text-align: center;
+  padding: 16px;
+}
+
+.lfs-plain-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.lfs-plain-text {
+  font-family: var(--lfs-font);
+  font-size: calc(clamp(22px, 3vw, 38px) * var(--lfs-scale, 1));
+  font-weight: 700;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.lfs-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}
+
+.lfs-fallback-art {
+  width: min(240px, 34vw);
+  height: min(240px, 34vw);
+  border-radius: 20px;
+  object-fit: cover;
+  box-shadow: 0 22px 58px rgba(0, 0, 0, 0.5);
+}
+
+.lfs-fallback-title {
+  font-size: 26px;
+  font-weight: 800;
+}
+
+.lfs-fallback-artist {
+  font-size: 15px;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.lfs-empty-state {
+  font-size: 15px;
+  color: rgba(255, 255, 255, 0.58);
+}
+
+/* ── Bottom Playback HUD (always comfortably inside viewport!) ── */
+.lfs-bottombar {
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 26px 18px;
+  background: linear-gradient(to top, rgba(6, 7, 12, 0.78), transparent);
+  transform: translate3d(0, 6px, 0);
+}
+
+.lfs-root.hud-on .lfs-bottombar {
+  transform: translate3d(0, 0, 0);
+}
+
+.lfs-progress-row {
+  width: min(560px, 80vw);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.lfs-time {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.72);
+  min-width: 36px;
+  text-align: center;
+}
+
+.lfs-progress-track {
+  flex: 1;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.lfs-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #ffffff;
+  transition: width 0.2s linear;
+}
+
+.lfs-playback-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.lfs-play-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+
+.lfs-play-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+  transform: scale(1.06);
+}
+
+.lfs-play-btn.is-main {
+  width: 48px;
+  height: 48px;
+  background: #ffffff;
+  color: #0b0d14;
+}
+
+.lfs-play-btn.is-main:hover {
+  background: #f1f5f9;
+}
+
+.lfs-hint {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.45);
+}

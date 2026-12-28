@@ -34,7 +34,7 @@ instead of competing with it.
 [![TikTok](https://img.shields.io/badge/TikTok-@kirotaskbar-000000?style=for-the-badge&logo=tiktok&logoColor=white)](https://www.tiktok.com/@kirotaskbar)
 [![YouTube](https://img.shields.io/badge/YouTube-@Fruyorsans-FF0000?style=for-the-badge&logo=youtube&logoColor=white)](https://www.youtube.com/@Fruyorsans)
 
-<a href="https://fruyorsan.github.io/Kiro/" target="_blank" rel="noopener"><strong>Download</strong></a> &nbsp;·&nbsp; [Features](#features) &nbsp;·&nbsp; [Themes](#themes-and-seasons) &nbsp;·&nbsp; [AI](#ai-in-the-notch) &nbsp;·&nbsp; [Send to Phone](#send-to-phone-qr) &nbsp;·&nbsp; [FPS Boost](#fps-boost) &nbsp;·&nbsp; [Screenshots](#screenshots) &nbsp;·&nbsp; [Install](#install) &nbsp;·&nbsp; [Settings](SETTINGS.md) &nbsp;·&nbsp; [Press](PRESS.md) &nbsp;·&nbsp; [Support](#support) &nbsp;·&nbsp; [Report a bug](https://github.com/fruyorsan/Kiro/issues/new/choose)
+<a href="https://fruyorsan.github.io/Kiro/" target="_blank" rel="noopener"><strong>Download</strong></a> &nbsp;·&nbsp; [Features](#features) &nbsp;·&nbsp; [J.A.R.V.I.S.](#jarvis-beta) &nbsp;·&nbsp; [Themes](#themes-and-seasons) &nbsp;·&nbsp; [AI](#ai-in-the-notch) &nbsp;·&nbsp; [Send to Phone](#send-to-phone-qr) &nbsp;·&nbsp; [FPS Boost](#fps-boost) &nbsp;·&nbsp; [Screenshots](#screenshots) &nbsp;·&nbsp; [Install](#install) &nbsp;·&nbsp; [Settings](SETTINGS.md) &nbsp;·&nbsp; [Press](PRESS.md) &nbsp;·&nbsp; [Support](#support) &nbsp;·&nbsp; [Report a bug](https://github.com/fruyorsan/Kiro/issues/new/choose)
 
 <br />
 
@@ -81,7 +81,9 @@ out of the way the moment a game goes fullscreen.
 
 | What you get | How it works |
 | --- | --- |
-| **A notch that does things** | Music with animated synced lyrics, artist marquee and a pin button, a Control Center you arrange yourself, Keep Awake, power controls, status, a calendar and a file shelf in one spring-animated island. |
+| **A notch that does things** | Music with enlarged animated synced lyrics and free fullscreen mode, a Control Center you arrange yourself, Keep Awake, power controls, status, a calendar and a file shelf in one spring-animated island. |
+| **J.A.R.V.I.S. (Beta)** | Zero-idle voice &amp; text assistant on the fourth Control Center page: opens Windows apps and websites, controls volume/brightness/media/Wi-Fi/Bluetooth/DND, sets timers, opens fullscreen lyrics, reports live CPU/RAM/battery stats and replies with natural neural speech. Free **1 hour/day trial**; **unlimited with Lifetime**. |
+| **Fullscreen Animated Lyrics** | **100% free** on-demand fullscreen lyrics window with **Edit** (default word-paced kinetic highlight), **Cinematic** and **Flow** modes, adaptive album-art backdrop and live `±0.25s` sync adjustment (`[`/`]`). |
 | **A dock that replaces your taskbar** | Mirrors your real taskbar, same pinned apps and order, with real icons and names, and a dot on apps that want your attention. |
 | **Themes and seasons** | Solid, Frosted Glass, Liquid Glass or Material You; Snow &amp; Ice, Rain Ivy, Autumn or Blossom on every edge; nine colour presets, your own accent and your own mascot picture. |
 | **Ask AI from the notch &amp; pet** | Seven providers — Claude, ChatGPT, Gemini, OpenRouter, Groq, DeepSeek, Mistral — from the notch or the cursor-following pet (with screen region snip and up to four screenshots attached). The panel shows elapsed time and can be stopped at any moment. |
@@ -91,7 +93,7 @@ out of the way the moment a game goes fullscreen.
 | **Out of your way** | Fixed, Smart or Peek modes, and both stay hidden over fullscreen games. |
 | **Made for your setup** | Every monitor, one monitor, or a specific one. English and Turkish. Every option lives in a plain `settings.json`. |
 | **Light on the system** | Audio capture, cursor tracking and thumbnail work pause themselves when nothing needs them. Seasonal particles are compositor-only and stop in games. Memory Saver hands unused RAM back to Windows. |
-| **Notes with pictures** | A small notebook in the dock: name a note, give it a colour, attach up to six pictures and export it as text. Pictures are downscaled so the notebook stays light. |
+| **Notes with pictures** | A small notebook in the dock: name a note, give it a colour, attach up to six pictures (including direct **`Ctrl+V` screenshot paste** and drag-and-drop) and export it as text. Pictures are smartly compressed so the notebook stays light. |
 | **Pictures in, PDF out** | Drop pictures on the notch and convert them to PDF, JPG, PNG, WebP or ICO. Several images merge into one PDF in the order you dropped them, and the same panel compresses heavy files. |
 | **Focus, without a timer app** | Pomodoro, guided breathing and a daily water intake tracker live in the notch: 25/5, 50/10 and 15/3 presets or your own, pause and restart, break alerts, 4-4-4, box and 4-7-8 breathing, and Do Not Disturb switched on for you while a session runs. |
 | **Desktop widgets** | Pin compact Clock, Weather, System, Media, Note, Water, Calendar, Pomodoro and Prayer Times widgets right onto your desktop, with lock, pin-on-top and theme matching. |
@@ -169,11 +171,11 @@ and the notch — including cursor-following companions, petting, and every pet
 added later at no extra cost. The theme decides which one walks the edge.
 
 **Kiro Themes Lifetime** — unlocks every premium theme *and* every pet,
-including everything released later, plus **Kiro Boost+** (the forced GPU
-profile, Game DVR off and a higher process priority while you play), the
-audio-reactive glow, **Kiro Remote** and **Kiro Drop Cloud** with Live Universal
-Clipboard. **Christmas Sale (ends Jan 1): ₺189 / ~$4.99** (normally ₺215 /
-$5.99) — [Buy with CHRISTMAS26](https://buy.polar.sh/polar_cl_qHZCqyazjtSRRg3WBf0TW1gYZqC9G97Dy934f4c9x9W?discount_code=CHRISTMAS26).
+including everything released later, plus **unlimited J.A.R.V.I.S. (Beta)**
+(free tier includes 1 hour/day), **Kiro Boost+** (the forced GPU profile, Game
+DVR off and a higher process priority while you play), the audio-reactive glow,
+**Kiro Remote** and **Kiro Drop Cloud** with Live Universal Clipboard.
+**Christmas Sale (ends Jan 1): ₺189 / ~$4.99** (normally ₺215 / $5.99) — [Buy with CHRISTMAS26](https://buy.polar.sh/polar_cl_qHZCqyazjtSRRg3WBf0TW1gYZqC9G97Dy934f4c9x9W?discount_code=CHRISTMAS26).
 Single themes are ₺99 ($2.99) each and the pets pack is ₺149 ($4.49). Keys are
 issued by Polar and pasted in Settings → Store.
 
@@ -194,6 +196,36 @@ on are a different, separately licensed work: [THEME-LICENSE.md](THEME-LICENSE.m
 Rolling snow and shaking a ball off the dock's edge stays free for everyone;
 the snowman only builds itself once the pets pack or the lifetime bundle is
 unlocked.
+
+## J.A.R.V.I.S. (Beta)
+
+Swipe to the fourth Control Center page (or tap the **J.A.R.V.I.S. BETA** pill
+in the Widgets page header) for a compact, zero-idle voice and text assistant
+right inside the notch — **no extra notch growth, no background daemon while
+closed**.
+
+<div align="center">
+<img src="docs/screenshots/kiro-jarvis.webp" width="520" alt="J.A.R.V.I.S. BETA voice and text assistant inside the Kiro notch with arc reactor orb, quick chips and command input" />
+<br />
+<sub><b>J.A.R.V.I.S. (Beta)</b> — zero-idle voice &amp; text assistant in the same compact Control Center frame.</sub>
+</div>
+
+- **Zero-idle design** — lazy-loaded UI, on-demand WASAPI microphone capture
+  with auto-gain and silence detection, and an on-demand local
+  [`whisper.cpp`](https://github.com/ggml-org/whisper.cpp) speech engine
+  (`ggml-base-q5_1`, downloaded once only when you first tap the mic).
+- **Natural voice** — responds via neural speech (`msedge-tts`,
+  `tr-TR-AhmetNeural` / `en-GB-RyanNeural`) with offline Windows WinRT fallback.
+- **Real PC control** — launches built-in Windows apps &amp; shortcuts
+  (Camera, Calculator, Snipping Tool, Explorer, Task Manager, Settings, Terminal,
+  YouTube, ChatGPT, and Start Menu apps), adjusts volume/brightness/media,
+  toggles Wi-Fi/Bluetooth/DND/Battery Saver/Keep Awake, shows desktop, starts
+  timers &amp; Pomodoro, opens fullscreen lyrics, reports live CPU/RAM/battery,
+  and asks confirmation before restart/shutdown.
+- **1 hour/day free · unlimited with Lifetime** — enforced server-side on
+  `kiro-packs-worker` using HMAC-signed short-lived tokens and a hardware-bound
+  SHA-256 hash (zero PII). Editing client code cannot bypass the quota or unlock
+  Lifetime.
 
 ## AI in the notch
 
@@ -222,7 +254,7 @@ menu, and **Kiro Drop** opens inside the notch. It shows a QR code; scan it with
 and a small web page opens on the phone. Nothing to install, no account.
 
 <div align="center">
-<img src="docs/screenshots/kiro-drop-panel.webp" width="560" alt="Kiro Drop panel in the notch: Wi-Fi · Free and Her Yerden (Anywhere) tabs, a QR code with the local IP below it, Dosya Ekle / Panoyu At buttons and the hint to scan with the phone camera on the same Wi-Fi" />
+<img src="docs/screenshots/kiro-drop-panel.webp" width="560" alt="Kiro Drop panel in the notch: Wi-Fi · Free and Her Yerden (Anywhere) tabs, Kumanda dahil badge, a QR code with the local IP below it, Dosya Ekle / Panoyu At buttons" />
 <br />
 <sub><b>Kiro Drop · Telefona Aktar (QR)</b> — scan the code, send files and clipboard text both ways, and switch to <b>Her Yerden</b> (Anywhere) for encrypted Lifetime Cloud rooms.</sub>
 </div>
@@ -323,6 +355,13 @@ Read the full design in [docs/fps-boost.md](docs/fps-boost.md).
 <img src="docs/screenshots/music-christmas.webp" width="400" alt="Music player in Christmas theme with reindeer pet" />
 <br />
 <sub><b>Music &amp; Synced Lyrics</b> — adaptive album glow, smoothly scrolling karaoke lyrics synced live without lag, artist marquee, compact pin toggle, playback controls, volume slider, live visualizer and seasonal companions.</sub>
+
+<br />
+<br />
+
+<img src="docs/screenshots/music-lyrics-fullscreen.webp" width="760" alt="Free fullscreen animated lyrics window in Kiro with adaptive album-art backdrop, large centered synced words and playback controls" />
+<br />
+<sub><b>Fullscreen Animated Lyrics (Free)</b> — click the expand button in the music panel for a zero-idle fullscreen lyrics view with <b>Edit</b> (default), <b>Cinematic</b> and <b>Flow</b> modes plus live <code>±0.25s</code> sync adjustment.</sub>
 
 <br />
 <br />
@@ -569,6 +608,25 @@ bun run tauri dev
 ```
 
 `bun run tauri build` makes a release build. Before a pull request, read [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## What's new in 1.20.46
+
+- **J.A.R.V.I.S. (Beta) in the notch.** Zero-idle voice &amp; text assistant on
+  the fourth Control Center page — real Windows app/URI launching (Camera,
+  Calculator, Snipping Tool, Explorer, Task Manager, Terminal &amp; more), live
+  system diagnostics, local `whisper.cpp` voice input, natural neural speech
+  (`msedge-tts` with offline WinRT fallback), and server-gated **1 hour/day free
+  trial** (**unlimited with Lifetime**). See [J.A.R.V.I.S. (Beta)](#jarvis-beta).
+- **Fullscreen Animated Lyrics (100% free).** Slightly larger notch lyrics box
+  with a one-click fullscreen button offering **Edit** (default word-paced
+  animation), **Cinematic** and **Flow** modes, adaptive album-art backdrop,
+  and live `±0.25s` sync controls (`[` / `]`).
+- **Notepad `Ctrl+V` screenshot paste.** Paste clipboard screenshots or drag
+  images straight into Notes with reliable opaque JPEG compression and instant
+  save flushing.
+- **Polish &amp; fixes.** Kept the notch size identical on the J.A.R.V.I.S. page,
+  removed horizontal scrollbars, upgraded neural voice cadence, and updated
+  Store Lifetime perks.
 
 ## What's new in 1.20.40
 

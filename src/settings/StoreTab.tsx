@@ -411,6 +411,7 @@ export function StoreTab() {
             <span><Check size={13} /> {t("store.hero.perk4")}</span>
             <span><Check size={13} /> {t("store.hero.perk5")}</span>
             <span><Check size={13} /> {t("store.hero.perk6")}</span>
+            <span><Check size={13} /> {t("store.hero.perk7")}</span>
           </div>
         </div>
         <div className="store-hero-buy">

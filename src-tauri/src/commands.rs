@@ -3157,7 +3157,11 @@ pub fn prepare_note_image(icon_data: String) -> Result<String, String> {
         img
     };
 
-    let has_alpha = scaled.color().has_alpha();
+    // Windows screenshots arrive as RGBA8 even when every pixel is opaque (alpha=255).
+    // Check actual transparency so opaque screenshots compress to compact JPEG (~120 KB)
+    // instead of multi-megabyte PNGs that slow down or bloat notes.json.
+    let has_alpha = scaled.color().has_alpha()
+        && scaled.to_rgba8().pixels().any(|p| p[3] < 255);
     let (bytes, mime) = if has_alpha {
         let mut buf: Vec<u8> = Vec::new();
         scaled
@@ -3287,6 +3291,11 @@ pub fn open_notepad_window(app: AppHandle) {
     crate::on_demand_windows::open(&app, crate::on_demand_windows::NOTEPAD);
 }
 
+#[tauri::command]
+pub fn open_lyrics_window(app: AppHandle) {
+    crate::on_demand_windows::open_lyrics(&app);
+}
+
 fn notes_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -3304,16 +3313,17 @@ pub fn notes_load(app: AppHandle) -> Result<String, String> {
     }
 }
 
-/// Atomic write (temp file + rename) so a crash mid-save never truncates the notebook.
+/// Atomic write (temp file + rename) with Windows direct-write fallback on transient locks.
 #[tauri::command]
 pub fn notes_save(app: AppHandle, content: String) -> Result<(), String> {
     let path = notes_path(&app)?;
     let temp = path.with_extension("json.tmp");
-    std::fs::write(&temp, content).map_err(|e| e.to_string())?;
-    std::fs::rename(&temp, &path).map_err(|e| {
+    std::fs::write(&temp, &content).map_err(|e| e.to_string())?;
+    if std::fs::rename(&temp, &path).is_err() {
         let _ = std::fs::remove_file(&temp);
-        e.to_string()
-    })
+        std::fs::write(&path, &content).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// "Save as": opens the native save dialog in Rust and writes one note.

@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { FilePlus2, ImagePlus, Save, Trash2, X } from "lucide-react";
 import { WindowControls } from "./components/WindowControls";
+import { imageFilesFromDataTransfer } from "./aiImage";
 import { initTheme } from "./theme";
 import { useT } from "./i18n";
 import "./Notepad.css";
@@ -62,6 +63,8 @@ function NotepadWindow() {
   const [book, setBook] = useState<Notebook | null>(null);
   const [status, setStatus] = useState("");
   const [imageBusy, setImageBusy] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
+  const [previewImg, setPreviewImg] = useState<string | null>(null);
   const bookRef = useRef<Notebook | null>(null);
   const dirty = useRef(false);
   const timer = useRef<number | undefined>(undefined);
@@ -115,13 +118,15 @@ function NotepadWindow() {
       });
   }, []);
 
-  // Hiding the window suspends its webview, so anything pending must hit the disk first.
+  // Hiding or closing the window suspends/destroys its webview, so anything pending must hit disk first.
   useEffect(() => {
     const onHide = () => void flush();
     window.addEventListener("blur", onHide);
+    window.addEventListener("beforeunload", onHide);
     document.addEventListener("visibilitychange", onHide);
     return () => {
       window.removeEventListener("blur", onHide);
+      window.removeEventListener("beforeunload", onHide);
       document.removeEventListener("visibilitychange", onHide);
     };
   }, [flush]);
@@ -168,7 +173,7 @@ function NotepadWindow() {
   };
 
   const addImages = useCallback(
-    async (files: FileList | null) => {
+    async (files: FileList | File[] | null) => {
       if (!files || files.length === 0) return;
       const current = bookRef.current;
       const note = current?.notes.find((n) => n.id === current.active);
@@ -189,7 +194,7 @@ function NotepadWindow() {
             reader.onerror = () => reject(new Error("read"));
             reader.readAsDataURL(file);
           });
-          // The backend downscales; a raw phone photo would blow up notes.json.
+          // The backend downscales & JPEG-compresses opaque screenshots so notes.json stays tiny.
           added.push(await invoke<string>("prepare_note_image", { iconData: dataUri }));
         } catch {
           flash(t("notepad.images.error"));
@@ -206,9 +211,24 @@ function NotepadWindow() {
           n.id === current.active ? { ...n, images: [...(n.images ?? []), ...added], updated: Date.now() } : n,
         ),
       });
+      // Save pasted/dropped screenshots immediately so they never disappear on close/reload.
+      void flush();
     },
-    [flash, t, update],
+    [flash, flush, t, update],
   );
+
+  // Support Ctrl+V pasting screenshots directly from clipboard (Win+Shift+S / PrintScreen / browser).
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const imgs = imageFilesFromDataTransfer(e.clipboardData);
+      if (imgs.length > 0) {
+        e.preventDefault();
+        void addImages(imgs);
+      }
+    };
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  }, [addImages]);
 
   const removeImage = (index: number) => {
     if (!active) return;
@@ -233,6 +253,10 @@ function NotepadWindow() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && previewImg) {
+        setPreviewImg(null);
+        return;
+      }
       if (!e.ctrlKey) return;
       const key = e.key.toLowerCase();
       if (key === "n") {
@@ -240,12 +264,13 @@ function NotepadWindow() {
         add();
       } else if (key === "s") {
         e.preventDefault();
+        void flush();
         void saveAs();
       }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [add, saveAs]);
+  }, [add, flush, previewImg, saveAs]);
 
   const words = active ? (active.text.trim() ? active.text.trim().split(/\s+/).length : 0) : 0;
 
@@ -305,7 +330,24 @@ function NotepadWindow() {
           </ul>
         </aside>
 
-        <main className="np-main">
+        <main
+          className={`np-main${dragActive ? " np-drop-active" : ""}`}
+          onDragOver={(e) => {
+            if (Array.from(e.dataTransfer.types).includes("Files")) {
+              e.preventDefault();
+              setDragActive(true);
+            }
+          }}
+          onDragLeave={() => setDragActive(false)}
+          onDrop={(e) => {
+            setDragActive(false);
+            const imgs = imageFilesFromDataTransfer(e.dataTransfer);
+            if (imgs.length > 0) {
+              e.preventDefault();
+              void addImages(imgs);
+            }
+          }}
+        >
           <input
             className="np-name"
             value={active?.title ?? ""}
@@ -359,8 +401,21 @@ function NotepadWindow() {
             <div className="np-images">
               {active.images.map((src, index) => (
                 <div className="np-image" key={`${index}-${src.slice(-24)}`}>
-                  <img src={src} alt="" draggable={false} />
-                  <button className="np-image-remove" onClick={() => removeImage(index)} title={t("notepad.images.remove")}>
+                  <img
+                    src={src}
+                    alt=""
+                    draggable={false}
+                    style={{ cursor: "zoom-in" }}
+                    onClick={() => setPreviewImg(src)}
+                  />
+                  <button
+                    className="np-image-remove"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      removeImage(index);
+                    }}
+                    title={t("notepad.images.remove")}
+                  >
                     <X size={11} />
                   </button>
                 </div>
@@ -380,6 +435,14 @@ function NotepadWindow() {
           <div className="np-footer">{words} words · {active?.text.length ?? 0} chars</div>
         </main>
       </div>
+      {previewImg && (
+        <div className="np-lightbox" onClick={() => setPreviewImg(null)}>
+          <img src={previewImg} alt="" onClick={(e) => e.stopPropagation()} />
+          <button className="np-lightbox-close" onClick={() => setPreviewImg(null)} aria-label="Close">
+            <X size={18} />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

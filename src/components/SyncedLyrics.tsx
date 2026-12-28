@@ -1,5 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { Maximize2 } from "lucide-react";
 import { useT } from "../i18n";
 
 export interface LyricLine {
@@ -28,7 +29,7 @@ interface SyncState {
   epoch: number;
 }
 
-const ROW_HEIGHT = 20;
+const ROW_HEIGHT = 26;
 const LOOKAHEAD_MS = 220;
 const SEEK_RESYNC_THRESHOLD_MS = 450;
 
@@ -220,9 +221,27 @@ export function SyncedLyrics({
     };
   }, [data, songKey, positionMs, positionUpdatedAt, durationMs, isPlaying]);
 
+  const openFullscreen = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    invoke("open_lyrics_window").catch(() => {});
+  };
+
+  const fsButton = title.trim() ? (
+    <button
+      type="button"
+      className="kiro-lyrics-fs-btn"
+      onClick={openFullscreen}
+      title={t("music.lyricsFullscreen")}
+      aria-label={t("music.lyricsFullscreen")}
+    >
+      <Maximize2 size={11.5} strokeWidth={2.2} />
+    </button>
+  ) : null;
+
   if (loading) {
     return (
       <div className="kiro-lyrics-box is-empty">
+        {fsButton}
         <span className="kiro-lyrics-status">{t("music.lyricsLoading")}</span>
       </div>
     );
@@ -241,7 +260,7 @@ export function SyncedLyrics({
           : 4000;
     const lineDurMs = Math.max(900, Math.min(rawDur, 12000));
     const delayMs = Math.min(0, Math.round(startMs - syncState.anchorPosMs));
-    const offsetY = ROW_HEIGHT - activeIdx * ROW_HEIGHT;
+    const offsetY = 32 - activeIdx * ROW_HEIGHT;
 
     return (
       <div
@@ -249,6 +268,7 @@ export function SyncedLyrics({
         onClick={(e) => e.stopPropagation()}
         onWheel={(e) => e.stopPropagation()}
       >
+        {fsButton}
         <div
           key={songKey}
           className="kiro-lyrics-track"
@@ -289,6 +309,7 @@ export function SyncedLyrics({
         onClick={(e) => e.stopPropagation()}
         onWheel={(e) => e.stopPropagation()}
       >
+        {fsButton}
         <div className="kiro-lyrics-plain">{data.plain}</div>
       </div>
     );
@@ -296,6 +317,7 @@ export function SyncedLyrics({
 
   return (
     <div className="kiro-lyrics-box is-empty">
+      {fsButton}
       <span className="kiro-lyrics-status">{t("music.lyricsEmpty")}</span>
     </div>
   );

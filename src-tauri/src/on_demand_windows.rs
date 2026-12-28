@@ -253,6 +253,54 @@ fn present(win: &WebviewWindow) {
 pub const PET: &str = "pet";
 static PET_BUILDING: AtomicBool = AtomicBool::new(false);
 
+pub const LYRICS: &str = "lyrics";
+static LYRICS_BUILDING: AtomicBool = AtomicBool::new(false);
+
+/// Opens the fullscreen animated lyrics window on demand. Closing it truly
+/// destroys the WebView so idle RAM/GPU stays zero. Free for all users.
+pub fn open_lyrics(app: &AppHandle) {
+    crate::memory_saver::mark_interaction();
+    if let Some(win) = app.get_webview_window(LYRICS) {
+        present(&win);
+        return;
+    }
+    if LYRICS_BUILDING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let built = WebviewWindowBuilder::new(&app, LYRICS, WebviewUrl::App("lyrics.html".into()))
+            .title("Kiro Lyrics")
+            .inner_size(1280.0, 720.0)
+            .min_inner_size(640.0, 420.0)
+            .decorations(false)
+            .transparent(false)
+            .resizable(true)
+            .maximizable(true)
+            .minimizable(true)
+            .closable(true)
+            .fullscreen(true)
+            .always_on_top(false)
+            .visible_on_all_workspaces(false)
+            .focused(true)
+            .skip_taskbar(false)
+            .visible(false)
+            .build()
+            .ok();
+        if let Some(win) = built {
+            #[cfg(kiro_windows)]
+            if let Ok(hwnd) = win.hwnd() {
+                crate::active_look::keep_active_look(hwnd);
+            }
+            let win_main = win.clone();
+            let _ = app.run_on_main_thread(move || {
+                present(&win_main);
+            });
+        }
+        LYRICS_BUILDING.store(false, Ordering::SeqCst);
+    });
+}
+
 /// Creates the `pet` WebView2 lazily on first use instead of eagerly booting
 /// a 4th renderer at startup. Safe to call repeatedly.
 pub fn ensure_pet(app: &AppHandle) -> Option<WebviewWindow> {

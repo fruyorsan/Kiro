@@ -8,7 +8,7 @@ checked.
 This page describes the only network requests the app can make, and what stays on
 your machine.
 
-Last updated: 20 December 2026.
+Last updated: 28 December 2026.
 
 ## What stays on your machine
 
@@ -75,6 +75,9 @@ Each one happens only because of a feature you turned on or an action you took.
 | You activate, refresh or deactivate a licence key | `api.polar.sh` | The licence key you typed, Polar's public organisation id, a hashed device label (`Desktop-<hash> · <os>`) and a non-reversible hashed device identifier |
 | You download entitled `.kiropack` theme/pet packs | `kiro-packs-worker.furknn-jpg.workers.dev` (Cloudflare Workers) | Your licence key and Polar activation id (forwarded to Polar for validation only) |
 | You open Kiro Drop in Anywhere (Lifetime) mode | `kiro-packs-worker.furknn-jpg.workers.dev` (Cloudflare Workers) | Your licence key (validated against Polar) and the **AES-256 end-to-end encrypted** files, text and clipboard items you send; the server never sees plaintext. Rooms auto-delete after about 30 minutes. Kiro Drop's free Wi-Fi mode talks only to your phone on your local network |
+| You use J.A.R.V.I.S. (Beta) | `kiro-packs-worker.furknn-jpg.workers.dev` (Cloudflare Workers) | A non-reversible SHA-256 hardware-bound device hash (no plaintext hostname, username or PII), your optional licence key (validated against Polar for unlimited Lifetime access vs. the 1 hour/day free trial), your command/message, optional voice clip only if local `whisper.cpp` is unavailable, and lightweight live PC status (CPU/RAM/battery/volume/media title) |
+| J.A.R.V.I.S. speaks a reply aloud | `speech.platform.bing.com` (via open-source `msedge-tts`) | Only the short reply text to synthesize neural speech (`tr-TR-AhmetNeural` / `en-GB-RyanNeural`). Falls back to offline Windows WinRT TTS if unreachable |
+| You tap the J.A.R.V.I.S. microphone for the first time | `github.com` (`ggml-org/whisper.cpp` `b5907`) and `huggingface.co` (`ggerganov/whisper.cpp` `ggml-base-q5_1.bin`) | Standard HTTPS downloads (no identifier) to install the local offline speech-to-text engine once into `%APPDATA%\com.fruyorsan.kiro\jarvis-stt\`. After that, voice transcription runs locally on your PC |
 | You open Settings › Store | `fruyorsan.github.io` | A request for the public price list (`prices.json`). No identifier is attached, and the answer is cached for a day |
 | Kiro checks for or downloads updates | `api.github.com`, `github.com` | A request for the public release list or release asset. No identifier is attached |
 

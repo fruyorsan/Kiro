@@ -75,6 +75,7 @@ mod notifications;
 mod desktop_widgets;
 mod power_mode;
 mod phone_drop;
+mod jarvis;
 
 use tauri::Manager;
 #[cfg(kiro_windows)]
@@ -190,6 +191,7 @@ fn main() {
             open_settings_window,
             open_calendar_window,
             open_notepad_window,
+            open_lyrics_window,
             notes_load,
             notes_save,
             notes_export_dialog,
@@ -403,7 +405,17 @@ fn main() {
             phone_drop::phone_drop_has_lifetime_key,
             phone_drop::phone_drop_approve_device,
             phone_drop::phone_drop_reject_device,
-            phone_drop::phone_drop_rotate_lan_qr
+            phone_drop::phone_drop_rotate_lan_qr,
+            jarvis::jarvis_init_session,
+            jarvis::jarvis_stt_status,
+            jarvis::jarvis_prepare_stt,
+            jarvis::jarvis_mic_start,
+            jarvis::jarvis_mic_cancel,
+            jarvis::jarvis_mic_stop_and_transcribe,
+            jarvis::jarvis_send_turn,
+            jarvis::jarvis_tts,
+            jarvis::jarvis_launch_target,
+            jarvis::jarvis_reset_session
         ])
         .setup(|app| {
             init_taskbar_marker(app.handle());

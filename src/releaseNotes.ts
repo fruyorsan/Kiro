@@ -12,6 +12,20 @@
  * old behaviour (the published release body), so this file is never required.
  */
 export const RELEASE_NOTES: Record<string, Record<string, string[]>> = {
+  "1.20.46": {
+    en: [
+      "J.A.R.V.I.S. (Beta): zero-idle voice & text assistant on the 4th Control Center page — opens Windows apps & shortcuts, controls system settings, local whisper.cpp voice input, neural speech and live stats. 1 hour/day free trial; unlimited with Lifetime.",
+      "Fullscreen Animated Lyrics (free): enlarged notch lyrics plus a one-click fullscreen window with Edit (default), Cinematic and Flow modes, adaptive album-art backdrop and live ±0.25s sync.",
+      "Notepad screenshot paste: Ctrl+V clipboard paste and drag-and-drop images with compact JPEG compression for opaque screenshots and instant save flushing.",
+      "Polish & fixes: same compact notch size on J.A.R.V.I.S., cleaner neural voice cadence, no horizontal scrollbars, and updated Store Lifetime perks.",
+    ],
+    tr: [
+      "J.A.R.V.I.S. (Beta): Kontrol Merkezi 4. sayfasında sıfır boşta tüketimli sesli ve yazılı asistan — Windows uygulama/kısayol açma, sistem kontrolü, yerel whisper.cpp ses tanıma, doğal nöral ses ve canlı durum raporu. Günlük 1 saat ücretsiz; Lifetime ile sınırsız.",
+      "Tam Ekran Animasyonlu Şarkı Sözleri (ücretsiz): biraz daha geniş çentik söz kutusu ve Edit (varsayılan), Sinematik ve Akan modlu tam ekran pencere, albüm kapağına uyumlu arka plan ve canlı ±0.25sn senkron.",
+      "Not Defteri ekran görüntüsü yapıştırma: Ctrl+V ve sürükle-bırak görsel ekleme, opak ekran görüntülerini JPEG olarak sıkıştırma ve anında kayıt güvencesi.",
+      "İyileştirmeler: J.A.R.V.I.S. sayfasında çentik boyutu sabitlendi, yatay kaydırma çubuğu kaldırıldı, ses tonu iyileştirildi ve Mağaza Lifetime avantajları güncellendi.",
+    ],
+  },
   "1.20.45": {
     en: [
       "Christmas Sale: Kiro Themes Lifetime is ₺189 (was ₺215, ends Jan 1) — includes all premium themes, pets, Drop Cloud and Kiro Remote.",
