@@ -83,7 +83,7 @@ out of the way the moment a game goes fullscreen.
 | --- | --- |
 | **A notch that does things** | Music with enlarged animated synced lyrics and free fullscreen mode, a Control Center you arrange yourself, Keep Awake, power controls, status, a calendar and a file shelf in one spring-animated island. |
 | **J.A.R.V.I.S. (Beta)** | Zero-idle voice &amp; text assistant on the fourth Control Center page: opens Windows apps and websites, controls volume/brightness/media/Wi-Fi/Bluetooth/DND, sets timers, opens fullscreen lyrics, reports live CPU/RAM/battery stats and replies with natural neural speech. Free **1 hour/day trial**; **unlimited with Lifetime**. |
-| **Fullscreen Animated Lyrics** | **100% free** on-demand fullscreen lyrics window with **Edit** (default word-paced kinetic highlight), **Cinematic** and **Flow** modes, adaptive album-art backdrop and live `±0.25s` sync adjustment (`[`/`]`). |
+| **Fullscreen Animated Lyrics** | **100% free** on-demand fullscreen lyrics window with **Edit** (default, bold top-left kinetic typography), **Cinematic** and **Flow** modes, vibrant blurred color orbs (**Auto / Song / Theme**) that follow the track or your theme, a draggable windowed mode, adaptive album-art backdrop and live `±0.25s` sync adjustment (`[`/`]`). |
 | **A dock that replaces your taskbar** | Mirrors your real taskbar, same pinned apps and order, with real icons and names, and a dot on apps that want your attention. |
 | **Themes and seasons** | Solid, Frosted Glass, Liquid Glass or Material You; Snow &amp; Ice, Rain Ivy, Autumn or Blossom on every edge; nine colour presets, your own accent and your own mascot picture. |
 | **Ask AI from the notch &amp; pet** | Seven providers — Claude, ChatGPT, Gemini, OpenRouter, Groq, DeepSeek, Mistral — from the notch or the cursor-following pet (with screen region snip and up to four screenshots attached). The panel shows elapsed time and can be stopped at any moment. |
@@ -359,9 +359,9 @@ Read the full design in [docs/fps-boost.md](docs/fps-boost.md).
 <br />
 <br />
 
-<img src="docs/screenshots/music-lyrics-fullscreen.webp" width="760" alt="Free fullscreen animated lyrics window in Kiro with adaptive album-art backdrop, large centered synced words and playback controls" />
+<img src="docs/screenshots/music-lyrics-fullscreen.webp" width="760" alt="Free fullscreen animated lyrics window in Kiro in Edit mode with bold top-left synced words, vibrant blurred song-adaptive color orbs, progress bar and playback controls" />
 <br />
-<sub><b>Fullscreen Animated Lyrics (Free)</b> — click the expand button in the music panel for a zero-idle fullscreen lyrics view with <b>Edit</b> (default), <b>Cinematic</b> and <b>Flow</b> modes plus live <code>±0.25s</code> sync adjustment.</sub>
+<sub><b>Fullscreen Animated Lyrics (Free)</b> — click the expand button in the music panel for a zero-idle fullscreen lyrics view with <b>Edit</b> (default, bold top-left kinetic typography), <b>Cinematic</b> and <b>Flow</b> modes, vibrant blurred <b>Auto / Song / Theme</b> color orbs, a draggable windowed mode and live <code>±0.25s</code> sync adjustment.</sub>
 
 <br />
 <br />
