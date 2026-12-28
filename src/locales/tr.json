@@ -1250,7 +1250,7 @@
   "jarvis.status.ready": "Hazır",
   "jarvis.status.connecting": "Bağlanıyor…",
   "jarvis.status.preparing": "Ses motoru hazırlanıyor…",
-  "jarvis.preparingHint": "İlk seferlik açık kaynak Whisper ses motoru indiriliyor (~65 MB)…",
+  "jarvis.preparingHint": "İlk seferlik yüksek doğruluklu TR/EN Whisper ses motoru indiriliyor (~190 MB)…",
   "jarvis.status.listening": "Dinliyor…",
   "jarvis.status.transcribing": "Çözümleniyor…",
   "jarvis.status.thinking": "Düşünüyor…",
@@ -1284,5 +1284,9 @@
   "lyrics.close": "Kapat",
   "lyrics.noMedia": "Şu an çalan medya yok",
   "lyrics.clickToSeek": "Bu satıra atlamak için tıkla",
-  "lyrics.hintEsc": "ESC: Kapat · Boşluk: Oynat/Duraklat · M: Mod değiştir · F: Tam ekran"
+  "lyrics.hintEsc": "ESC: Kapat · Boşluk: Oynat/Duraklat · M: Mod değiştir · F: Tam ekran",
+  "lyrics.bgAuto": "Oto",
+  "lyrics.bgSong": "Şarkı",
+  "lyrics.bgTheme": "Tema",
+  "lyrics.bgCycleTip": "Arka plan rengi: Şarkı / Tema"
 }

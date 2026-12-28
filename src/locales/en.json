@@ -1250,7 +1250,7 @@
   "jarvis.status.ready": "Ready",
   "jarvis.status.connecting": "Connecting…",
   "jarvis.status.preparing": "Preparing speech engine…",
-  "jarvis.preparingHint": "Downloading open-source Whisper speech engine once (~65 MB)…",
+  "jarvis.preparingHint": "Downloading high-accuracy TR/EN Whisper speech engine once (~190 MB)…",
   "jarvis.status.listening": "Listening…",
   "jarvis.status.transcribing": "Transcribing…",
   "jarvis.status.thinking": "Thinking…",
@@ -1284,5 +1284,9 @@
   "lyrics.close": "Close",
   "lyrics.noMedia": "No media playing",
   "lyrics.clickToSeek": "Click to jump to this line",
-  "lyrics.hintEsc": "ESC: Close · Space: Play/Pause · M: Switch mode · F: Fullscreen"
+  "lyrics.hintEsc": "ESC: Close · Space: Play/Pause · M: Switch mode · F: Fullscreen",
+  "lyrics.bgAuto": "Auto",
+  "lyrics.bgSong": "Song",
+  "lyrics.bgTheme": "Theme",
+  "lyrics.bgCycleTip": "Backdrop color: Song / Theme"
 }

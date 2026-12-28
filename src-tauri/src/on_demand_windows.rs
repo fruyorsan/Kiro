@@ -1,5 +1,6 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
@@ -255,13 +256,101 @@ static PET_BUILDING: AtomicBool = AtomicBool::new(false);
 
 pub const LYRICS: &str = "lyrics";
 static LYRICS_BUILDING: AtomicBool = AtomicBool::new(false);
+static LYRICS_HIDING_SURFACES: AtomicBool = AtomicBool::new(false);
+static LYRICS_HIDDEN_SURFACES: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+
+pub fn lyrics_hiding_surfaces() -> bool {
+    LYRICS_HIDING_SURFACES.load(Ordering::Relaxed)
+}
+
+fn lyrics_hidden_list() -> &'static Mutex<Vec<String>> {
+    LYRICS_HIDDEN_SURFACES.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn is_overlay_surface_label(label: &str) -> bool {
+    label == "main"
+        || label == "dock"
+        || label == "pet"
+        || label.starts_with("notch-")
+        || label.starts_with("dock-")
+}
+
+fn hide_surfaces_for_lyrics(app: &AppHandle) {
+    let Ok(mut saved) = lyrics_hidden_list().lock() else {
+        return;
+    };
+    if !saved.is_empty() {
+        return;
+    }
+    LYRICS_HIDING_SURFACES.store(true, Ordering::SeqCst);
+    for (label, win) in app.webview_windows() {
+        if is_overlay_surface_label(&label) && win.is_visible().unwrap_or(false) {
+            let _ = win.hide();
+            saved.push(label);
+        }
+    }
+}
+
+fn restore_surfaces_after_lyrics(app: &AppHandle) {
+    LYRICS_HIDING_SURFACES.store(false, Ordering::SeqCst);
+    let labels: Vec<String> = lyrics_hidden_list()
+        .lock()
+        .map(|mut s| s.drain(..).collect())
+        .unwrap_or_default();
+    for label in &labels {
+        if let Some(win) = app.get_webview_window(label) {
+            let _ = win.show();
+        }
+    }
+    crate::services::restore_after_game_boost(app, &labels);
+    if crate::state::NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
+        && !crate::utils::keep_taskbar_unhidden()
+    {
+        crate::utils::set_taskbar_visibility(false, false);
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(160));
+            if crate::state::NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
+                && !crate::state::SHUTTING_DOWN.load(Ordering::Relaxed)
+                && !crate::utils::keep_taskbar_unhidden()
+            {
+                crate::utils::set_taskbar_visibility(false, false);
+            }
+        });
+    }
+}
+
+pub fn set_lyrics_fullscreen(app: &AppHandle, fullscreen: bool) {
+    let app_m = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(win) = app_m.get_webview_window(LYRICS) else {
+            if !fullscreen {
+                restore_surfaces_after_lyrics(&app_m);
+            }
+            return;
+        };
+        if fullscreen {
+            hide_surfaces_for_lyrics(&app_m);
+            let _ = win.set_fullscreen(true);
+            let _ = win.set_always_on_top(true);
+            let _ = win.show();
+            let _ = win.set_focus();
+        } else {
+            let _ = win.set_always_on_top(false);
+            let _ = win.set_fullscreen(false);
+            let _ = win.set_size(tauri::Size::Logical(tauri::LogicalSize::new(1080.0, 680.0)));
+            let _ = win.center();
+            let _ = win.set_focus();
+            restore_surfaces_after_lyrics(&app_m);
+        }
+    });
+}
 
 /// Opens the fullscreen animated lyrics window on demand. Closing it truly
 /// destroys the WebView so idle RAM/GPU stays zero. Free for all users.
 pub fn open_lyrics(app: &AppHandle) {
     crate::memory_saver::mark_interaction();
-    if let Some(win) = app.get_webview_window(LYRICS) {
-        present(&win);
+    if app.get_webview_window(LYRICS).is_some() {
+        set_lyrics_fullscreen(app, true);
         return;
     }
     if LYRICS_BUILDING.swap(true, Ordering::SeqCst) {
@@ -280,7 +369,7 @@ pub fn open_lyrics(app: &AppHandle) {
             .minimizable(true)
             .closable(true)
             .fullscreen(true)
-            .always_on_top(false)
+            .always_on_top(true)
             .visible_on_all_workspaces(false)
             .focused(true)
             .skip_taskbar(false)
@@ -288,13 +377,23 @@ pub fn open_lyrics(app: &AppHandle) {
             .build()
             .ok();
         if let Some(win) = built {
+            let app_evt = app.clone();
+            win.on_window_event(move |ev| {
+                if matches!(ev, tauri::WindowEvent::Destroyed) {
+                    restore_surfaces_after_lyrics(&app_evt);
+                }
+            });
             #[cfg(kiro_windows)]
             if let Ok(hwnd) = win.hwnd() {
                 crate::active_look::keep_active_look(hwnd);
             }
             let win_main = win.clone();
+            let app_main = app.clone();
             let _ = app.run_on_main_thread(move || {
+                hide_surfaces_for_lyrics(&app_main);
                 present(&win_main);
+                let _ = win_main.set_fullscreen(true);
+                let _ = win_main.set_always_on_top(true);
             });
         }
         LYRICS_BUILDING.store(false, Ordering::SeqCst);

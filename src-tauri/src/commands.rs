@@ -3296,6 +3296,11 @@ pub fn open_lyrics_window(app: AppHandle) {
     crate::on_demand_windows::open_lyrics(&app);
 }
 
+#[tauri::command]
+pub fn set_lyrics_fullscreen(app: AppHandle, fullscreen: bool) {
+    crate::on_demand_windows::set_lyrics_fullscreen(&app, fullscreen);
+}
+
 fn notes_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;

@@ -87,6 +87,38 @@ function fmtResetClock(iso: string | null | undefined): string {
   }
 }
 
+const TR_HINT_WORDS = new Set([
+  "efendim", "aciyorum", "açıyorum", "baslatiliyor", "başlatılıyor", "kapattim",
+  "kapattım", "ayarladim", "ayarladım", "yuzde", "yüzde", "sistem", "muzik", "müzik",
+  "sarki", "şarkı", "sayac", "sayaç", "parlaklik", "parlaklık", "masaustu", "masaüstü",
+  "merhaba", "nasil", "nasıl", "lutfen", "lütfen", "tamam", "evet", "hayir", "hayır",
+  "tesekkur", "teşekkür", "kamera", "hesap", "ekran", "goster", "göster", "durdur",
+  "sonraki", "onceki", "önceki", "sesi", "ac", "aç", "kapat", "gir", "uygulamasina",
+  "uygulamasına",
+]);
+
+const EN_HINT_WORDS = new Set([
+  "sir", "opening", "launching", "volume", "brightness", "system", "status", "track",
+  "timer", "desktop", "camera", "hello", "please", "thank", "thanks", "what", "how",
+  "the", "your", "all", "online", "open", "launch", "start", "close", "stop", "pause",
+  "play", "next", "previous", "show", "set", "percent", "music", "song", "battery",
+  "nominal", "systems", "ready", "currently", "weather", "settings", "is", "are",
+]);
+
+function detectMessageLang(text: string, fallback: "tr" | "en"): "tr" | "en" {
+  const trChars = (text.match(/[çÇğĞıİöÖşŞüÜ]/g) || []).length;
+  let trScore = trChars * 3;
+  let enScore = 0;
+  const tokens = text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  for (const tok of tokens) {
+    if (TR_HINT_WORDS.has(tok)) trScore += 2;
+    if (EN_HINT_WORDS.has(tok)) enScore += 2;
+  }
+  if (trScore > enScore) return "tr";
+  if (enScore > trScore) return "en";
+  return fallback;
+}
+
 export function NotchJarvis({
   pinned,
   onTogglePin,
@@ -169,15 +201,16 @@ export function NotchJarvis({
   }, [phase, onBusyChange]);
 
   const playCloudTts = useCallback(
-    async (text: string) => {
+    async (text: string, overrideLang?: "tr" | "en") => {
       if (muted || !text.trim()) {
         if (aliveRef.current) setPhase("idle");
         return;
       }
       try {
+        const ttsLang = overrideLang ?? detectMessageLang(text, langCode);
         const res = await invoke<{ mime: string; dataB64: string }>("jarvis_tts", {
           text,
-          lang: langCode,
+          lang: ttsLang,
         });
         if (!aliveRef.current || !res?.dataB64 || !res?.mime) {
           if (aliveRef.current) setPhase("idle");
@@ -197,12 +230,19 @@ export function NotchJarvis({
         }
         const decoded = await ctx.decodeAudioData(bytes.buffer.slice(0));
         if (!aliveRef.current) return;
+        const compressor = ctx.createDynamicsCompressor();
+        compressor.threshold.value = -18;
+        compressor.knee.value = 24;
+        compressor.ratio.value = 3;
+        compressor.attack.value = 0.005;
+        compressor.release.value = 0.15;
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 64;
         const data = new Uint8Array(analyser.frequencyBinCount);
         const src = ctx.createBufferSource();
         src.buffer = decoded;
-        src.connect(analyser);
+        src.connect(compressor);
+        compressor.connect(analyser);
         analyser.connect(ctx.destination);
         audioSrcRef.current = src;
         setPhase("speaking");
@@ -247,9 +287,10 @@ export function NotchJarvis({
   }, []);
 
   const submitMessage = useCallback(
-    async (raw: string) => {
+    async (raw: string, overrideLang?: "tr" | "en") => {
       const message = raw.trim();
       if (!message || expired) return;
+      const turnLang = overrideLang ?? detectMessageLang(message, langCode);
       stopAudioPlayback();
       ensureAudioCtx();
       setErrorText(null);
@@ -270,7 +311,7 @@ export function NotchJarvis({
           quota?: JarvisQuota | null;
         }>("jarvis_send_turn", {
           message,
-          lang: langCode,
+          lang: turnLang,
           history: historyRef.current.slice(-8),
           context,
         });
@@ -288,13 +329,13 @@ export function NotchJarvis({
           { role: "assistant", content: res.reply },
         ];
         if (Array.isArray(res.actions) && res.actions.length > 0) {
-          const outcome = await executeJarvisActions(res.actions, hooksRef.current, isTr);
+          const outcome = await executeJarvisActions(res.actions, hooksRef.current, turnLang === "tr");
           if (!aliveRef.current) return;
           setChips(outcome.executedChips);
           if (outcome.pendingPower) setPendingPower(outcome.pendingPower);
         }
         if (!muted && res.speak) {
-          void playCloudTts(res.speak);
+          void playCloudTts(res.speak, turnLang);
         } else {
           setPhase("idle");
         }
@@ -336,7 +377,12 @@ export function NotchJarvis({
         setPhase("idle");
         return;
       }
-      await submitMessage(heard);
+      const heardLang = res.language?.toLowerCase().startsWith("en")
+        ? "en"
+        : res.language?.toLowerCase().startsWith("tr")
+          ? "tr"
+          : undefined;
+      await submitMessage(heard, heardLang);
     } catch (err) {
       if (!aliveRef.current) return;
       const msg = String(err ?? "");

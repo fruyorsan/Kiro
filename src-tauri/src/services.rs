@@ -5810,6 +5810,7 @@ pub fn start_window_style_guard(app: AppHandle) {
         if crate::state::NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
             && dock_on_screen
             && !crate::game_boost::active()
+            && !crate::on_demand_windows::lyrics_hiding_surfaces()
             && !crate::utils::keep_taskbar_unhidden()
             && !crate::utils::taskbar_is_hidden()
             && now_ms().saturating_sub(TASKBAR_REHIDE_AT.load(Ordering::Relaxed)) > 3_000
@@ -5825,7 +5826,7 @@ pub fn start_window_style_guard(app: AppHandle) {
         }
         if crate::state::NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed) {
             let dock_visible = dock_on_screen;
-            if dock_visible || crate::game_boost::active() {
+            if dock_visible || crate::game_boost::active() || crate::on_demand_windows::lyrics_hiding_surfaces() {
                 DOCK_HIDDEN_SINCE.store(0, Ordering::Relaxed);
             } else {
                 let since = DOCK_HIDDEN_SINCE.load(Ordering::Relaxed);

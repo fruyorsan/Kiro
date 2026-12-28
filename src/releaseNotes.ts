@@ -12,6 +12,20 @@
  * old behaviour (the published release body), so this file is never required.
  */
 export const RELEASE_NOTES: Record<string, Record<string, string[]>> = {
+  "1.20.47": {
+    en: [
+      "J.A.R.V.I.S. (Beta) voice & bilingual upgrade: whisper.cpp small-q5_1 automatic TR/EN detection with DSP audio cleanup (high-pass, silence trim, anti-aliased resampling, adaptive VAD) and cleaner natural neural voices (AhmetNeural TR / OliverNeural EN).",
+      "OpenJarvis-grade J.A.R.V.I.S. tools: multi-turn conversation memory, automatic local Ollama fallback, close_app (protected OS process list), open_folder, quick Notepad note creation, and chained multi-commands.",
+      "Fullscreen Animated Lyrics (free): fixed dock/notch hiding cleanly without triggering the Windows taskbar watchdog, added vivid blurred song/theme-adaptive color orbs (Auto / Song / Theme toggle), and added bold animated top-left + editorial choreography.",
+      "Performance & polish: zero idle overhead, draggable windowed mode with glass frame, and unified GPU transform/opacity animations.",
+    ],
+    tr: [
+      "J.A.R.V.I.S. (Beta) ses ve çift dil yükseltmesi: whisper.cpp small-q5_1 otomatik TR/EN algılama, DSP ses temizleme (high-pass, sessizlik kırpma, anti-aliased örnekleme, adaptif VAD) ve daha doğal nöral sesler (AhmetNeural TR / OliverNeural EN).",
+      "OpenJarvis seviyesinde J.A.R.V.I.S. araçları: çok turlu sohbet hafızası, otomatik yerel Ollama desteği, güvenli uygulama kapatma, klasör açma, hızlı not alma ve zincirleme çoklu komutlar.",
+      "Tam Ekran Animasyonlu Şarkı Sözleri (ücretsiz): dock/çentik gizlenirken Windows görev çubuğunun geri gelmesi (çift dock) giderildi; şarkı/tema uyumlu canlı blurlu renk küreleri (Oto / Şarkı / Tema) ve sol üstten büyük animasyonlu Edit koreografisi eklendi.",
+      "Performans ve iyileştirmeler: sıfır boşta tüketim, sürüklenebilir pencere modu ve tamamen GPU uyumlu animasyonlar.",
+    ],
+  },
   "1.20.46": {
     en: [
       "J.A.R.V.I.S. (Beta): zero-idle voice & text assistant on the 4th Control Center page — opens Windows apps & shortcuts, controls system settings, local whisper.cpp voice input, neural speech and live stats. 1 hour/day free trial; unlimited with Lifetime.",

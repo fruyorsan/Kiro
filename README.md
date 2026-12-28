@@ -609,6 +609,24 @@ bun run tauri dev
 
 `bun run tauri build` makes a release build. Before a pull request, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## What's new in 1.20.47
+
+- **J.A.R.V.I.S. (Beta) voice &amp; bilingual upgrade.** Upgraded local
+  `whisper.cpp` to `small-q5_1` with automatic Turkish/English detection, pure-Rust
+  DSP audio cleanup (80 Hz high-pass, silence margin trim, anti-aliased 16 kHz
+  resampling, adaptive VAD), and natural un-vocoded neural speech
+  (`tr-TR-AhmetNeural` / `en-GB-OliverNeural`) with phonetic normalization and
+  SSML escaping.
+- **OpenJarvis-grade tools &amp; memory.** Multi-turn conversation memory across
+  all providers, automatic local Ollama fallback (`127.0.0.1:11434`), safe
+  `close_app` (protects system processes), `open_folder`, instant `create_note`,
+  Spotify/Wikipedia search, and chained multi-commands.
+- **Fullscreen Animated Lyrics fixes &amp; visuals (free).** Fixed the double-dock
+  taskbar watchdog bug on fullscreen exit, added a draggable windowed mode,
+  added vibrant blurred song/theme-adaptive color orbs (`Auto` / `Song` /
+  `Theme`), and upgraded `Edit` mode with bold top-left and editorial animated
+  choreography.
+
 ## What's new in 1.20.46
 
 - **J.A.R.V.I.S. (Beta) in the notch.** Zero-idle voice &amp; text assistant on

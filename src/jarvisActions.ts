@@ -8,6 +8,7 @@ export interface JarvisAction {
   muted?: boolean;
   cmd?: "play_pause" | "next" | "previous";
   query?: string;
+  folder?: string;
   url?: string;
   enabled?: boolean;
   seconds?: number;
@@ -127,6 +128,39 @@ export async function executeJarvisActions(
         case "show_desktop": {
           await invoke("show_desktop");
           executedChips.push(isTr ? "Masaüstü" : "Desktop");
+          break;
+        }
+        case "close_app": {
+          const query = String(act.query ?? "").trim();
+          if (!query) break;
+          try {
+            const label = await invoke<string>("jarvis_close_app", { query });
+            executedChips.push(isTr ? `Kapatıldı: ${label}` : `Closed: ${label}`);
+          } catch {
+            executedChips.push(isTr ? `Kapatılamadı: ${query}` : `Could not close: ${query}`);
+          }
+          break;
+        }
+        case "open_folder": {
+          const folder = String(act.folder ?? "").trim();
+          if (!folder) break;
+          try {
+            const label = await invoke<string>("jarvis_open_folder", { folder });
+            executedChips.push(label || folder);
+          } catch {
+            executedChips.push(isTr ? `Bulunamadı: ${folder}` : `Not found: ${folder}`);
+          }
+          break;
+        }
+        case "create_note": {
+          const text = String(act.text ?? "").trim();
+          if (!text) break;
+          try {
+            await invoke<string>("jarvis_create_note", { text });
+            executedChips.push(isTr ? "Not kaydedildi" : "Note saved");
+          } catch {
+            executedChips.push(isTr ? "Not kaydedilemedi" : "Note failed");
+          }
           break;
         }
         case "open_url": {

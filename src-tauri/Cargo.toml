@@ -1,6 +1,6 @@
 [package]
 name = "kiro"
-version = "1.20.46"
+version = "1.20.47"
 description = ""
 authors = ["fruyorsan"]
 edition = "2021"

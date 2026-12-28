@@ -9,6 +9,7 @@ import {
   Maximize2,
   Minimize2,
   Music,
+  Palette,
   Pause,
   Play,
   SkipBack,
@@ -16,7 +17,8 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { initTheme } from "./theme";
+import { hexToHsl, initTheme } from "./theme";
+import { effectForDate } from "./season";
 import { useT } from "./i18n";
 import type { LyricLine, LyricsResult } from "./components/SyncedLyrics";
 import "./LyricsFullscreen.css";
@@ -34,6 +36,9 @@ interface MediaInfo {
 }
 
 type LyricsMode = "edit" | "kinetic" | "flow";
+type BgColorMode = "auto" | "song" | "theme";
+
+type ColorTriplet = [string, string, string];
 
 // Compensate for SMTC + render pipeline latency so active phrase hits on the beat.
 const BASE_LOOKAHEAD_MS = 480;
@@ -59,12 +64,93 @@ function fmtTime(ms?: number): string {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
+const THEME_GLOW_PALETTES: Record<string, ColorTriplet> = {
+  maple: ["hsl(24, 92%, 52%)", "hsl(8, 86%, 48%)", "hsl(38, 92%, 54%)"],
+  leaves: ["hsl(26, 88%, 50%)", "hsl(10, 80%, 46%)", "hsl(40, 88%, 52%)"],
+  sakura: ["hsl(338, 86%, 64%)", "hsl(312, 74%, 58%)", "hsl(352, 88%, 68%)"],
+  blossom: ["hsl(340, 82%, 64%)", "hsl(316, 70%, 58%)", "hsl(20, 86%, 64%)"],
+  blush: ["hsl(336, 88%, 66%)", "hsl(352, 84%, 64%)", "hsl(308, 68%, 58%)"],
+  christmas: ["hsl(355, 86%, 50%)", "hsl(148, 72%, 40%)", "hsl(40, 92%, 54%)"],
+  arcane: ["hsl(258, 84%, 58%)", "hsl(220, 82%, 56%)", "hsl(42, 90%, 54%)"],
+  snow: ["hsl(204, 92%, 60%)", "hsl(222, 84%, 62%)", "hsl(190, 86%, 58%)"],
+  aurora: ["hsl(162, 86%, 48%)", "hsl(198, 90%, 54%)", "hsl(276, 82%, 60%)"],
+  venom: ["hsl(126, 86%, 46%)", "hsl(152, 82%, 40%)", "hsl(268, 72%, 48%)"],
+  bordeaux: ["hsl(350, 86%, 46%)", "hsl(12, 78%, 42%)", "hsl(324, 72%, 44%)"],
+  tentacle: ["hsl(276, 84%, 54%)", "hsl(246, 78%, 50%)", "hsl(308, 78%, 52%)"],
+  wave: ["hsl(198, 90%, 52%)", "hsl(218, 84%, 48%)", "hsl(176, 78%, 46%)"],
+  minecraft: ["hsl(34, 92%, 54%)", "hsl(118, 68%, 44%)", "hsl(20, 88%, 50%)"],
+  rdr: ["hsl(18, 88%, 48%)", "hsl(36, 86%, 50%)", "hsl(4, 78%, 44%)"],
+  lotus: ["hsl(158, 78%, 44%)", "hsl(332, 78%, 62%)", "hsl(186, 72%, 48%)"],
+  maestro: ["hsl(198, 92%, 56%)", "hsl(38, 92%, 54%)", "hsl(224, 82%, 56%)"],
+  gilded: ["hsl(42, 92%, 54%)", "hsl(28, 88%, 50%)", "hsl(50, 88%, 52%)"],
+  helios: ["hsl(32, 94%, 56%)", "hsl(16, 90%, 52%)", "hsl(48, 92%, 56%)"],
+  onyx: ["hsl(222, 68%, 54%)", "hsl(40, 82%, 50%)", "hsl(264, 58%, 50%)"],
+  mosaic: ["hsl(212, 88%, 58%)", "hsl(338, 82%, 60%)", "hsl(168, 78%, 50%)"],
+};
+
+function rgbToHsl01(r: number, g: number, b: number): [number, number, number] {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const l = (max + min) / 2;
+  let h = 0;
+  let s = 0;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    switch (max) {
+      case rn:
+        h = (gn - bn) / d + (gn < bn ? 6 : 0);
+        break;
+      case gn:
+        h = (bn - rn) / d + 2;
+        break;
+      default:
+        h = (rn - gn) / d + 4;
+        break;
+    }
+    h *= 60;
+  }
+  return [h, s, l];
+}
+
+function getUserThemePalette(): ColorTriplet {
+  const rawSeason = (localStorage.getItem("kiro-season-theme") || "auto").trim().toLowerCase();
+  const season = rawSeason === "auto" || rawSeason === "" ? effectForDate() : rawSeason;
+  if (rawSeason !== "off" && rawSeason !== "none" && THEME_GLOW_PALETTES[season]) {
+    return THEME_GLOW_PALETTES[season];
+  }
+  const style = getComputedStyle(document.documentElement);
+  const cssAccent =
+    style.getPropertyValue("--kiro-accent").trim() ||
+    style.getPropertyValue("--kiro-highlight").trim() ||
+    localStorage.getItem("kiro-theme-accent-color") ||
+    "#38bdf8";
+  const hexMatch = cssAccent.match(/#[0-9a-f]{3,6}/i);
+  const hsl = hexToHsl(hexMatch ? hexMatch[0] : "#38bdf8");
+  const baseH = hsl.s < 12 ? 212 : hsl.h;
+  const baseS = Math.max(66, Math.min(90, hsl.s < 12 ? 78 : hsl.s + 16));
+  return [
+    `hsl(${baseH}, ${baseS}%, 54%)`,
+    `hsl(${(baseH + 42) % 360}, ${Math.max(62, baseS - 6)}%, 50%)`,
+    `hsl(${(baseH + 318) % 360}, ${Math.max(62, baseS - 4)}%, 52%)`,
+  ];
+}
+
+function clampNum(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
 /**
  * Downscales album art ONCE onto a tiny 48x48 offscreen canvas for the ambient
- * backdrop. Cuts GPU blur/fill cost by >95% compared to live-blurring full-res
- * 130vmax images every frame.
+ * backdrop AND extracts 3 vivid hue-separated colors + average chroma so
+ * monochrome covers gracefully fall back to the user's Kiro theme glow.
  */
-function buildTinyAmbientUrl(src: string): Promise<string | null> {
+function analyzeAlbumArt(
+  src: string,
+): Promise<{ ambientUrl: string | null; colors: ColorTriplet | null; chroma: number }> {
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
@@ -75,19 +161,74 @@ function buildTinyAmbientUrl(src: string): Promise<string | null> {
         canvas.height = size;
         const ctx = canvas.getContext("2d");
         if (!ctx) {
-          resolve(null);
+          resolve({ ambientUrl: null, colors: null, chroma: 0 });
           return;
         }
         ctx.drawImage(img, 0, 0, size, size);
-        const out = canvas.toDataURL("image/jpeg", 0.72);
+        const data = ctx.getImageData(0, 0, size, size).data;
+        const bins = Array.from({ length: 12 }, () => ({ w: 0, hSum: 0, sSum: 0, lSum: 0 }));
+        let chromaSum = 0;
+        let chromaCount = 0;
+        for (let y = 0; y < size; y += 2) {
+          for (let x = 0; x < size; x += 2) {
+            const idx = (y * size + x) * 4;
+            const [h, s, l] = rgbToHsl01(data[idx], data[idx + 1], data[idx + 2]);
+            if (l < 0.08 || l > 0.94) continue;
+            chromaSum += s;
+            chromaCount += 1;
+            const midL = 1 - Math.abs(l - 0.5) * 1.65;
+            const weight = Math.max(0.01, s * Math.max(0.12, midL));
+            const binIdx = Math.floor(h / 30) % 12;
+            const b = bins[binIdx];
+            b.w += weight;
+            b.hSum += h * weight;
+            b.sSum += s * weight;
+            b.lSum += l * weight;
+          }
+        }
+        const chroma = chromaCount > 0 ? chromaSum / chromaCount : 0;
+        const ranked = bins
+          .map((b) => ({
+            w: b.w,
+            h: b.w > 0 ? Math.round(b.hSum / b.w) % 360 : 0,
+            s: b.w > 0 ? b.sSum / b.w : 0.6,
+            l: b.w > 0 ? b.lSum / b.w : 0.48,
+          }))
+          .filter((b) => b.w > 0)
+          .sort((a, b) => b.w - a.w);
+
+        let colors: ColorTriplet | null = null;
+        if (ranked.length > 0) {
+          const picked: typeof ranked = [];
+          for (const cand of ranked) {
+            if (
+              picked.every((p) => {
+                const diff = Math.abs(p.h - cand.h);
+                return Math.min(diff, 360 - diff) >= 30;
+              })
+            ) {
+              picked.push(cand);
+              if (picked.length === 3) break;
+            }
+          }
+          const primary = picked[0];
+          const c1 = `hsl(${primary.h}, ${Math.round(clampNum(primary.s * 140, 62, 92))}%, ${Math.round(clampNum(primary.l * 100, 40, 58))}%)`;
+          const p2 = picked[1] ?? { h: (primary.h + 38) % 360, s: primary.s, l: primary.l };
+          const c2 = `hsl(${p2.h}, ${Math.round(clampNum(p2.s * 140, 62, 92))}%, ${Math.round(clampNum(p2.l * 100, 40, 58))}%)`;
+          const p3 = picked[2] ?? { h: (primary.h + 312) % 360, s: primary.s, l: primary.l };
+          const c3 = `hsl(${p3.h}, ${Math.round(clampNum(p3.s * 140, 62, 92))}%, ${Math.round(clampNum(p3.l * 100, 40, 58))}%)`;
+          colors = [c1, c2, c3];
+        }
+
+        const ambientUrl = canvas.toDataURL("image/jpeg", 0.72);
         canvas.width = 0;
         canvas.height = 0;
-        resolve(out);
+        resolve({ ambientUrl, colors, chroma });
       } catch {
-        resolve(null);
+        resolve({ ambientUrl: null, colors: null, chroma: 0 });
       }
     };
-    img.onerror = () => resolve(null);
+    img.onerror = () => resolve({ ambientUrl: null, colors: null, chroma: 0 });
     img.src = src;
   });
 }
@@ -102,6 +243,14 @@ function LyricsFullscreenApp() {
   });
   const [artUrl, setArtUrl] = useState<string | null>(null);
   const [ambientUrl, setAmbientUrl] = useState<string | null>(null);
+  const [artColors, setArtColors] = useState<ColorTriplet | null>(null);
+  const [artChroma, setArtChroma] = useState(0);
+  const [themeColors, setThemeColors] = useState<ColorTriplet>(() => getUserThemePalette());
+  const [bgColorMode, setBgColorMode] = useState<BgColorMode>(() => {
+    const saved = localStorage.getItem("kiro-lyrics-bg-mode");
+    if (saved === "song" || saved === "theme" || saved === "auto") return saved;
+    return "auto";
+  });
   const [lyrics, setLyrics] = useState<LyricsResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [mode, setMode] = useState<LyricsMode>(() => {
@@ -140,24 +289,42 @@ function LyricsFullscreenApp() {
 
   useEffect(() => {
     initTheme();
+    setThemeColors(getUserThemePalette());
     wakeHud();
     const onVis = () => setDocHidden(document.hidden);
+    const onStorage = (e: StorageEvent) => {
+      if (
+        !e.key ||
+        e.key === "kiro-season-theme" ||
+        e.key === "kiro-theme-accent" ||
+        e.key === "kiro-theme-accent-color"
+      ) {
+        window.setTimeout(() => setThemeColors(getUserThemePalette()), 60);
+      }
+    };
     document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("storage", onStorage);
     return () => {
       document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("storage", onStorage);
       if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
     };
   }, [wakeHud]);
 
-  // Build lightweight ambient texture once per album art change.
+  // Build lightweight ambient texture and vibrant palette once per album art change.
   useEffect(() => {
     if (!artUrl) {
       setAmbientUrl(null);
+      setArtColors(null);
+      setArtChroma(0);
       return;
     }
     let alive = true;
-    void buildTinyAmbientUrl(artUrl).then((url) => {
-      if (alive) setAmbientUrl(url ?? artUrl);
+    void analyzeAlbumArt(artUrl).then((res) => {
+      if (!alive) return;
+      setAmbientUrl(res.ambientUrl ?? artUrl);
+      setArtColors(res.colors);
+      setArtChroma(res.chroma);
     });
     return () => {
       alive = false;
@@ -337,11 +504,18 @@ function LyricsFullscreenApp() {
     });
   }, []);
 
+  const cycleBgColorMode = useCallback(() => {
+    setBgColorMode((cur) => {
+      const next: BgColorMode = cur === "auto" ? "song" : cur === "song" ? "theme" : "auto";
+      localStorage.setItem("kiro-lyrics-bg-mode", next);
+      return next;
+    });
+  }, []);
+
   const toggleFullscreen = useCallback(async () => {
     try {
-      const win = getCurrentWebviewWindow();
       const next = !isFullscreen;
-      await win.setFullscreen(next);
+      await invoke("set_lyrics_fullscreen", { fullscreen: next });
       setIsFullscreen(next);
     } catch {
       /* ignore */
@@ -433,16 +607,41 @@ function LyricsFullscreenApp() {
   }, [activeLine?.text, lineDurMs, lineDelayMs]);
 
   const driftVariant = activeIdx % 2 === 0 ? "is-drift-a" : "is-drift-b";
+  const editPosVariant = ["is-pos-topleft", "is-pos-center", "is-pos-upperleft", "is-pos-midleft"][activeIdx % 4];
   const offsetLabel = `${syncOffsetMs > 0 ? "+" : ""}${(syncOffsetMs / 1000).toFixed(2)}s`;
+
+  const resolvedPalette: ColorTriplet = useMemo(() => {
+    if (bgColorMode === "theme") return themeColors;
+    if (bgColorMode === "song") return artColors ?? themeColors;
+    // Auto: vivid song colors when cover is colorful, gracefully blend user's Kiro theme for B&W/muted covers.
+    if (artColors && artChroma >= 0.16) {
+      return [artColors[0], artColors[1], themeColors[0]];
+    }
+    return themeColors;
+  }, [artChroma, artColors, bgColorMode, themeColors]);
+
+  const bgModeLabel =
+    bgColorMode === "song"
+      ? t("lyrics.bgSong")
+      : bgColorMode === "theme"
+        ? t("lyrics.bgTheme")
+        : t("lyrics.bgAuto");
 
   return (
     <div
-      className={`lfs-root${hudVisible ? " hud-on" : ""}`}
-      style={{ "--lfs-scale": fontScale } as React.CSSProperties}
+      className={`lfs-root${hudVisible ? " hud-on" : ""}${!isFullscreen ? " is-windowed" : ""}`}
+      style={
+        {
+          "--lfs-scale": fontScale,
+          "--lfs-c1": resolvedPalette[0],
+          "--lfs-c2": resolvedPalette[1],
+          "--lfs-c3": resolvedPalette[2],
+        } as React.CSSProperties
+      }
       onMouseMove={wakeHud}
       onClick={wakeHud}
     >
-      {/* Pre-downscaled 48x48 Ambient Album Art Backdrop (GPU-friendly) */}
+      {/* Pre-downscaled 48x48 Ambient Album Art + Vibrant Blurred Color Orbs */}
       <div
         className={`lfs-backdrop${media.is_playing && !docHidden ? " is-playing" : ""}`}
         aria-hidden="true"
@@ -455,12 +654,15 @@ function LyricsFullscreenApp() {
         ) : (
           <div className="lfs-bg-aurora" />
         )}
+        <div className="lfs-color-orb orb-1" />
+        <div className="lfs-color-orb orb-2" />
+        <div className="lfs-color-orb orb-3" />
         <div className="lfs-vignette" />
       </div>
 
       {/* Floating Top HUD */}
-      <header className="lfs-hud lfs-topbar">
-        <div className="lfs-track-meta">
+      <header className="lfs-hud lfs-topbar" data-tauri-drag-region>
+        <div className="lfs-track-meta" data-tauri-drag-region>
           <div className="lfs-mini-art">
             {artUrl ? <img src={artUrl} alt="" /> : <Music size={18} strokeWidth={1.8} />}
           </div>
@@ -527,6 +729,17 @@ function LyricsFullscreenApp() {
 
           <button
             type="button"
+            className="lfs-icon-btn lfs-palette-btn"
+            title={t("lyrics.bgCycleTip")}
+            aria-label={t("lyrics.bgCycleTip")}
+            onClick={cycleBgColorMode}
+          >
+            <Palette size={13.5} strokeWidth={2} />
+            <span>{bgModeLabel}</span>
+          </button>
+
+          <button
+            type="button"
             className="lfs-icon-btn"
             title={t("lyrics.fontSmaller")}
             aria-label={t("lyrics.fontSmaller")}
@@ -570,7 +783,7 @@ function LyricsFullscreenApp() {
           <div className="lfs-empty-state">{t("music.lyricsLoading")}</div>
         ) : lines.length > 0 ? (
           mode === "edit" ? (
-            <div className="lfs-edit-stage">
+            <div className={`lfs-edit-stage ${editPosVariant}`}>
               {prevLine?.text && (
                 <div className="lfs-side-line is-prev">{prevLine.text}</div>
               )}

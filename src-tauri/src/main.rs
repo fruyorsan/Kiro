@@ -192,6 +192,7 @@ fn main() {
             open_calendar_window,
             open_notepad_window,
             open_lyrics_window,
+            set_lyrics_fullscreen,
             notes_load,
             notes_save,
             notes_export_dialog,
@@ -415,6 +416,9 @@ fn main() {
             jarvis::jarvis_send_turn,
             jarvis::jarvis_tts,
             jarvis::jarvis_launch_target,
+            jarvis::jarvis_close_app,
+            jarvis::jarvis_open_folder,
+            jarvis::jarvis_create_note,
             jarvis::jarvis_reset_session
         ])
         .setup(|app| {
