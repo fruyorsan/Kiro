@@ -99,18 +99,6 @@ function logFrontend(message: string) {
   void invoke("log_frontend", { message }).catch(() => {});
 }
 
-const FREE_STORE_THEMES: { id: SeasonEffect; isNew?: boolean }[] = [
-  { id: "celestial", isNew: true },
-  { id: "aurora" },
-  { id: "snow" },
-  { id: "gilded" },
-  { id: "eclipse" },
-  { id: "helios" },
-  { id: "rain" },
-  { id: "leaves" },
-  { id: "blossom" },
-];
-
 function ThemeIcon({ theme }: { theme: SeasonEffect }) {
   if (theme === "celestial") return <Moon size={19} strokeWidth={1.7} />;
   if (theme === "aurora") return <Sparkles size={19} strokeWidth={1.7} />;
@@ -185,17 +173,6 @@ export function StoreTab() {
   const [preview, setPreview] = useState(() => readSeasonPreview());
   const [petPreview, setPetPreview] = useState(() => readPetPreview());
   const [tick, setTick] = useState(() => Date.now());
-  const [activeSeason, setActiveSeason] = useState(() =>
-    (localStorage.getItem(SEASON_SETTING) ?? "auto").toLowerCase(),
-  );
-
-  const handleApplyFreeTheme = (theme: SeasonEffect) => {
-    stopSeasonPreview();
-    setPreview(null);
-    setActiveSeason(theme);
-    setSeasonTheme(theme);
-    void invoke("save_setting", { key: SEASON_SETTING, value: theme }).catch(() => {});
-  };
 
   // A live preview runs on the real dock and notch, so this panel only counts it
   // down and offers a way out. The theme itself reverts on its own (see
@@ -493,45 +470,6 @@ export function StoreTab() {
           {t("store.pay.help")}
         </button>
       </p>
-
-      <section className="store-section">
-        <div className="store-section-head">
-          <h3>{t("store.free.title")}</h3>
-          <p>{t("store.free.desc")}</p>
-        </div>
-        <div className="store-grid">
-          {FREE_STORE_THEMES.map((item) => {
-            const isActive = activeSeason === item.id;
-            return (
-              <article key={item.id} className={`store-card ${isActive ? "is-owned" : ""}`}>
-                <span className={`store-card-icon store-tone-${item.id}`}>
-                  <ThemeIcon theme={item.id} />
-                </span>
-                <div className="store-card-copy">
-                  <h4>
-                    {t(`appearance.season.${item.id}`)}
-                    {item.isNew && (
-                      <span className="store-card-badge-new">{t("store.free.newBadge")}</span>
-                    )}
-                  </h4>
-                  <p>{t("store.free.cardDesc")}</p>
-                </div>
-                <div className="store-card-foot">
-                  <span className="store-card-price">{t("store.free.price")}</span>
-                  <button
-                    type="button"
-                    className={`store-btn${isActive ? "" : " primary"}`}
-                    disabled={isActive}
-                    onClick={() => handleApplyFreeTheme(item.id)}
-                  >
-                    {isActive ? t("store.free.active") : t("store.free.apply")}
-                  </button>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      </section>
 
       <section className="store-section">
         <div className="store-section-head">

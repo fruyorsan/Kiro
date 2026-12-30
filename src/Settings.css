@@ -3541,10 +3541,12 @@ input:checked + .slider:before {
 }
 
 .settings-page-head.settings-page-head-card {
+  position: static;
   display: flex;
   align-items: center;
   gap: 14px;
   padding: 15px 18px;
+  margin-top: 14px;
   margin-bottom: 16px;
   border-radius: 16px;
   background: linear-gradient(135deg, rgba(124, 156, 255, 0.11), rgba(255, 255, 255, 0.025));

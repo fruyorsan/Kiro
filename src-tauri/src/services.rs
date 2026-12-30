@@ -3529,15 +3529,9 @@ fn self_window_at(x: i32, y: i32) -> Option<bool> {
     Some(false)
 }
 
-/// Smart and Peek notches stay hidden while a fullscreen window covers their monitor.
-fn notch_suppressed(app_handle: &AppHandle, label: &str) -> bool {
-    if !crate::state::get_flag(crate::state::notch_fullscreen(), label) {
-        return false;
-    }
-    if label == "main" {
-        return !MH_NOTCH_FIXED.load(Ordering::Relaxed);
-    }
-    crate::monitors::resolve_mode_for_label(app_handle, crate::types::WindowKind::Notch, label) != "fixed"
+/// Any notch (including Fixed mode) steps aside while a fullscreen window covers its monitor.
+fn notch_suppressed(_app_handle: &AppHandle, label: &str) -> bool {
+    crate::state::get_flag(crate::state::notch_fullscreen(), label)
 }
 
 /// The mouse hit test is only allowed to pause while a fullscreen game has

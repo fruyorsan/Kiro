@@ -1001,10 +1001,9 @@ function App() {
     ? (notchMode === 'smart' && isOverlapped && interactionState === 'none' && !pomoAlert && !waterReminder)
     : ((notchMode === 'smart' && isOverlapped && interactionState === 'none' && !pomoAlert && !waterReminder) ||
        (notchMode === 'peek' && interactionState === 'none' && !eventPeek && !pomoAlert && !waterReminder));
-  // The bottom-right layout is a floating pill: it sits over the corner where
-  // fullscreen video players put their controls, so it gets out of the way
-  // whenever an app owns the whole screen, whatever the notch mode.
-  const isHidden = ((notchMode === 'smart' || notchMode === 'peek' || notchBottomRight) && isFullscreen) ||
+  // Any fullscreen app (including YouTube and borderless games) hides the notch
+  // regardless of mode (Fixed, Smart, Peek or Bottom-Right) so it never blocks video or games.
+  const isHidden = isFullscreen ||
     (!startupAnimating && kiroMode !== 'tour' && kiroMode !== 'whats-new' && !(agentActivity && isNotchWindow) && notchIdleHidden);
 
   useEffect(() => {
@@ -3973,7 +3972,7 @@ function App() {
     <div className={`screen${notchBottomRight ? ' notch-bottom-right' : ''}`} style={{ overflow: 'hidden' }}>
       {/* Screen Corners (Top) */}
       <AnimatePresence>
-        {isVisible && settingsCornersEnabled && !notchBottomRight && windowFullWidth && (
+        {isVisible && settingsCornersEnabled && !notchBottomRight && windowFullWidth && !isFullscreen && (
           <>
             <motion.div
               className="screen-corner top-left"

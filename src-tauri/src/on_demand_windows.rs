@@ -303,21 +303,26 @@ fn restore_surfaces_after_lyrics(app: &AppHandle) {
             let _ = win.show();
         }
     }
-    crate::services::restore_after_game_boost(app, &labels);
-    if crate::state::NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
-        && !crate::utils::keep_taskbar_unhidden()
+    #[cfg(kiro_windows)]
     {
-        crate::utils::set_taskbar_visibility(false, false);
-        std::thread::spawn(|| {
-            std::thread::sleep(std::time::Duration::from_millis(160));
-            if crate::state::NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
-                && !crate::state::SHUTTING_DOWN.load(Ordering::Relaxed)
-                && !crate::utils::keep_taskbar_unhidden()
-            {
-                crate::utils::set_taskbar_visibility(false, false);
-            }
-        });
+        crate::services::restore_after_game_boost(app, &labels);
+        if crate::state::NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
+            && !crate::utils::keep_taskbar_unhidden()
+        {
+            crate::utils::set_taskbar_visibility(false, false);
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(160));
+                if crate::state::NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
+                    && !crate::state::SHUTTING_DOWN.load(Ordering::Relaxed)
+                    && !crate::utils::keep_taskbar_unhidden()
+                {
+                    crate::utils::set_taskbar_visibility(false, false);
+                }
+            });
+        }
     }
+    #[cfg(not(kiro_windows))]
+    let _ = &labels;
 }
 
 pub fn set_lyrics_fullscreen(app: &AppHandle, fullscreen: bool) {
@@ -427,13 +432,11 @@ pub fn ensure_pet(app: &AppHandle) -> Option<WebviewWindow> {
         .visible(false)
         .build()
         .ok();
+    #[cfg(kiro_windows)]
     if let Some(ref win) = built {
-        #[cfg(kiro_windows)]
-        {
-            let _ = win.set_ignore_cursor_events(true);
-            if let Ok(hwnd) = win.hwnd() {
-                crate::active_look::keep_active_look(hwnd);
-            }
+        let _ = win.set_ignore_cursor_events(true);
+        if let Ok(hwnd) = win.hwnd() {
+            crate::active_look::keep_active_look(hwnd);
         }
     }
     PET_BUILDING.store(false, Ordering::SeqCst);

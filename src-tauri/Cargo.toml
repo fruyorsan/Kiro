@@ -1,6 +1,6 @@
 [package]
 name = "kiro"
-version = "1.20.48"
+version = "1.20.49"
 description = ""
 authors = ["fruyorsan"]
 edition = "2021"
@@ -35,7 +35,6 @@ tokio = { version = "1", features = ["time", "sync"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "ico", "bmp"] }
 tauri-plugin-drag = "2.1.1"
 tauri-plugin-dialog = "2"
-rustfft = "6"
 reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json"] }
 roxmltree = "0.20"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
@@ -51,6 +50,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 # build possible at all: these crates do not compile there.
 [target.'cfg(windows)'.dependencies]
 windows-core = "0.61"
+rustfft = "6"
 # Vector/Matrix types used by the Direct2D bindings (native notch renderer).
 windows-numerics = "0.2"
 windows = { version = "0.61", features = [

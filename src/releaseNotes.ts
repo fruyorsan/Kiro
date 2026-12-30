@@ -12,6 +12,20 @@
  * old behaviour (the published release body), so this file is never required.
  */
 export const RELEASE_NOTES: Record<string, Record<string, string[]>> = {
+  "1.20.49": {
+    en: [
+      "Fullscreen auto-hide in Fixed mode: notch, dock and rounded screen corners now step aside automatically for YouTube and any fullscreen app, even when Fixed mode is selected.",
+      "Store cleanup: removed the Free Themes section from Store (free themes including Starlight Nocturne stay available in Appearance) and fixed the sticky header overlapping scrolled cards.",
+      "Linux build fix: gated Windows-only lyrics restore helpers and scoped rustfft to Windows so AppImage and Linux CI build cleanly.",
+      "Global discoverability: added robots.txt, sitemap.xml and llms.txt to help search engines and AI assistants index Kiro accurately.",
+    ],
+    tr: [
+      "Sabit modda tam ekran gizleme: YouTube dahil herhangi bir tam ekran uygulamada çentik, dock ve yuvarlatılmış ekran köşeleri artık Sabit modda bile otomatik gizleniyor.",
+      "Mağaza temizliği: Ücretsiz Temalar bölümü Mağaza'dan kaldırıldı (Gece Yıldızı dahil tüm ücretsiz temalar Görünüm sekmesinde) ve kaydırırken kartların üstüne binen başlık sorunu giderildi.",
+      "Linux derleme düzeltmesi: yalnızca Windows'a özel söz geri yükleme yardımcıları ve rustfft bağımlılığı ayrıştırıldı; AppImage ve Linux CI temiz derleniyor.",
+      "Global keşfedilebilirlik: arama motorları ve yapay zekâ asistanlarının Kiro'yu doğru indekslemesi için robots.txt, sitemap.xml ve llms.txt eklendi.",
+    ],
+  },
   "1.20.48": {
     en: [
       "New free theme Starlight Nocturne (with companion wolf pet) + Free Themes section in Store & Appearance, plus new Obsidian Noir VIP surface style.",

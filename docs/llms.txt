@@ -1,0 +1,30 @@
+# Kiro
+
+> Free, open-source (GPLv3) taskbar replacement and dynamic-island desktop shell for Windows 10/11 and Linux. Built with Rust and Tauri. No telemetry, no account required.
+
+## Summary
+
+Kiro replaces the native Windows taskbar with a spring-animated dynamic-island notch at the top of the screen and a macOS-style dock at the bottom. It combines desktop customization (surface styles, 23+ seasonal themes, desktop widgets, animated lyrics), productivity tools (J.A.R.V.I.S. local voice assistant, 9 AI providers inside the notch, Kiro Drop QR phone-to-PC transfer, Kiro Atmosphere 4-channel focus soundscapes, Pomodoro, notes, calendar, PDF & file shelf), and a zero-overhead fullscreen performance layer that automatically hides the notch and dock for fullscreen apps, videos (including YouTube), and games.
+
+## Key Features
+
+- **Dynamic-Island Notch**: Compact top pill expanding on hover into music controls, fullscreen animated lyrics, quick system settings, calendar, notes, PDF & file shelf, Pomodoro, and focus soundscapes.
+- **Taskbar-Replacing Dock**: Mirrors pinned and running apps, supports Smart/Peek/Fixed modes, adaptive full-width taskbar mode, live previews, and per-monitor configuration.
+- **Auto-Hide in Fullscreen**: Steps aside automatically with full click-through when any fullscreen app, video player, or game takes over — even in Fixed mode.
+- **Zero-Overhead Game Boost**: Hides always-on-top surfaces at the OS level for fullscreen games so Windows DWM keeps independent flip; raises game priority, clears EcoQoS throttling, and mutes notifications without DLL injection or touching anti-cheat processes.
+- **J.A.R.V.I.S. (Beta) & 9 AI Assistants**: Local whisper.cpp voice input and neural TTS plus ChatGPT, Claude, Gemini, Grok (xAI), Perplexity, and more right inside the notch.
+- **Kiro Drop**: Instant QR-code local Wi-Fi file transfer between phone and PC (free), with optional E2EE cloud sync and universal clipboard.
+- **Themes & Surface Styles**: 5 surface styles and 23+ animated seasonal themes (including free themes like Starlight Nocturne, Aurora, Snow, Gilded, Eclipse, Helios, Rain, Leaves, and Blossom).
+- **Privacy First**: GPLv3 open source, no telemetry, no analytics, no account required.
+
+## Relevant Keywords & Comparisons
+
+Windows taskbar replacement, Dynamic Island for Windows, macOS dock for Windows 11, open-source Windows shell, desktop customization, lightweight taskbar alternative, Linux dock and notch, Tauri desktop app, fullscreen game FPS boost.
+
+## Links
+
+- Website: https://fruyorsan.github.io/Kiro/
+- GitHub Repository: https://github.com/fruyorsan/Kiro
+- Latest Release: https://github.com/fruyorsan/Kiro/releases/latest
+- License: https://github.com/fruyorsan/Kiro/blob/main/LICENSE
+- Contact: Kirotaskbar@outlook.com

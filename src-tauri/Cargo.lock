@@ -2475,7 +2475,7 @@ dependencies = [
 
 [[package]]
 name = "kiro"
-version = "1.20.48"
+version = "1.20.49"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",

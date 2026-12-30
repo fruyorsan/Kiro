@@ -558,11 +558,13 @@ const Dock = memo(function Dock() {
   // now opt-out (Settings > Dock > "Keep the dock on the desktop"). The same
   // switch also stops peek mode from hiding the dock on an empty desktop; with
   // a window on screen peek still gets out of the way.
-  const isHidden = !desktopTogglePinned && (((dockMode === 'smart' || dockMode === 'peek') && (isFullscreen || (isShellSurfaceFocused && !dockDesktopPersist))) ||
+  const isHidden = isFullscreen || (!desktopTogglePinned && (
+    ((dockMode === 'smart' || dockMode === 'peek') && isShellSurfaceFocused && !dockDesktopPersist) ||
     (!startupAnimating && (
       (dockMode === 'smart' && isOverlapped && interactionState === 'none') ||
       (dockMode === 'peek' && interactionState === 'none' && (!dockDesktopPersist || isOverlapped))
-    )));
+    ))
+  ));
 
   // Adaptive mode (fixed dock): stretch to a full-width taskbar while a window
   // is maximized. It stays off by default so the dock keeps its compact pill.

@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://fruyorsan.github.io/Kiro/sitemap.xml
