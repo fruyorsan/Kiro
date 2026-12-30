@@ -12,6 +12,9 @@ what came back lives in [outreach-log.md](outreach-log.md).
 - README in English, 20 GitHub topics, promo video embedded at the top.
 - GitHub Discussions enabled, with a welcome thread:
   <https://github.com/fruyorsan/Kiro/discussions/12>
+- SEO & AI-search discoverability files live on GitHub Pages (`robots.txt`,
+  `sitemap.xml`, `llms.txt`, JSON-LD `softwareVersion`).
+- Repository description refreshed for global discovery (v1.20.49).
 - winget manifest for 1.20.41 generated and validated
   (`packaging/winget/manifests/f/fruyorsan/Kiro/1.20.41`), submitted as
   <https://github.com/microsoft/winget-pkgs/pull/517982>.
@@ -21,22 +24,32 @@ what came back lives in [outreach-log.md](outreach-log.md).
 
 ## Waiting on review
 
-- winget PR #517982 — CLA comment posted by `fruyorsan`; needs the CLA bot to
-  clear `Needs-CLA`, then the validation pipeline install in a VM, then a
-  moderator merge. After merge, update PRESS.md "Package managers" from
-  pending to `winget install fruyorsan.Kiro`.
+- winget PR #517982 — all 10 validation checks and `license/cla` passed; waiting
+  for a community moderator approval/merge. After merge, update PRESS.md
+  "Package managers" from pending to `winget install fruyorsan.Kiro`.
+- Awesome-list PRs opened (2026-12-30):
+  - `chrysler-stone/awesome-tauri-apps`: <https://github.com/chrysler-stone/awesome-tauri-apps/pull/183>
+  - `shrink-glitch/Awesome-Rust-Apps-for-Windows`: <https://github.com/shrink-glitch/Awesome-Rust-Apps-for-Windows/pull/45>
+  - `jaywcjlove/awesome-rust-apps`: <https://github.com/jaywcjlove/awesome-rust-apps/pull/139>
+- Not eligible yet (checked 2026-12-30):
+  - `tauri-apps/awesome-tauri` no longer accepts application submissions.
+  - `0PandaDEV/awesome-windows` requires 50+ GitHub stars (Kiro is at 37).
 
 ## Next (needs the owner, cannot be done from a commit)
 
-1. Cut a 15-second vertical clip from the 28-second promo: taskbar → notch,
+1. Sign in to directories that block anonymous/automated submissions:
+   - OpenAlternative (`https://openalternative.co/submit` — login required)
+   - Softpedia (`https://www.softpedia.com/user/submit.php` — Cloudflare check)
+   - AlternativeTo (`https://alternativeto.net/` — login required)
+   - MajorGeeks (`submit_a_file.html` returned empty; check current contact route)
+2. Cut a 15-second vertical clip from the 28-second promo: taskbar → notch,
    game going fullscreen and the notch stepping aside, one theme change.
-2. Post the clip on the Kiro accounts (TikTok / Reels / Shorts) — the account's
+3. Post the clip on the Kiro accounts (TikTok / Reels / Shorts) — the account's
    own reach beats cold DMs (see outreach-log.md, rounds 1–2: 0 replies).
-3. Soft launch: Tauri Discord `#showcase`, r/coolgithubprojects, r/SideProject.
+4. Soft launch: Tauri Discord `#showcase`, r/coolgithubprojects, r/SideProject.
    Collect feedback before the big day.
-4. Big day, same day, same clip: Show HN, Product Hunt, r/desktopmods and
+5. Big day, same day, same clip: Show HN, Product Hunt, r/desktopmods and
    r/software (Linux: r/unixporn). Read each community's self-promotion rule
    first.
-5. Listings: `awesome-tauri`, AlternativeTo, Softpedia, MajorGeeks.
 6. Signing: SmartScreen still warns on the unsigned installer. See
    [SIGNING.md](SIGNING.md).
