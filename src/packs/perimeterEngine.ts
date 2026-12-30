@@ -281,7 +281,7 @@ function renderVineGarland(
   }
 
   const stemClose = vineClosed ? " Z" : "";
-  const fadePx = clamp(H * 0.55, 40, 210);
+  const fadePx = clamp(H * 0.16, 16, 36);
   const spanRamp = (t: number) => {
     const d = t * spanLen;
     const head = clamp(d / fadePx, 0, 1);
@@ -374,12 +374,12 @@ function renderVineGarland(
 
   const pushOrn = (html: string) => {
     const op = fadeAt(ornT);
-    if (op < 0.72) return;
+    if (op < 0.38) return;
     ornaments.push(op >= 0.995 ? html : `<g opacity="${op.toFixed(3)}">${html}</g>`);
   };
   const pushLight = (html: string) => {
     const op = fadeAt(ornT);
-    if (op < 0.72) return;
+    if (op < 0.38) return;
     animatedOrnaments.push(op >= 0.995 ? html : `<g opacity="${op.toFixed(3)}">${html}</g>`);
   };
 
@@ -1049,7 +1049,9 @@ function runAnimatedPass(
 
   if (pass.kind === "hangingBaubles") {
     const count = clamp(Math.round(spanLen / pass.countDiv), pass.minCount, pass.maxCount);
-    const maxDrop = topFlush ? pass.dropTopFlushMax : Math.max(pass.dropMin, H * pass.dropRatio);
+    const maxDrop = topFlush
+      ? pass.dropTopFlushMax
+      : Math.min(pass.dropTopFlushMax, Math.max(pass.dropMin, H * pass.dropRatio));
     for (let i = 0; i < count; i++) {
       const t = (i + 0.35 + seededNoise(i, pass.seedBase) * 0.3) / count;
       setOrnT(t);

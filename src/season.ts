@@ -31,6 +31,7 @@ export type SeasonEffect =
   | "minecraft"
   | "rdr"
   | "aurora"
+  | "celestial"
   | "christmas"
   | "arcane"
   | "mosaic"
@@ -44,6 +45,7 @@ export type SeasonEffect =
 export const SEASON_SETTING = "kiro-season-theme";
 
 export const SEASON_EFFECTS: SeasonEffect[] = [
+  "celestial",
   "snow",
   "aurora",
   "rain",
@@ -77,7 +79,7 @@ export function isVineSeason(season: string | null | undefined): boolean {
     season === "tentacle" || season === "bordeaux" ||
     season === "eclipse" || season === "helios" || season === "wave" ||
     season === "minecraft" || season === "rdr" ||
-    season === "aurora" || season === "christmas" || season === "arcane" ||
+    season === "aurora" || season === "celestial" || season === "christmas" || season === "arcane" ||
     season === "mosaic" || season === "onyx" || season === "blush" ||
     season === "lotus" || season === "maple" || season === "sakura" || season === "maestro";
 }
@@ -102,7 +104,8 @@ export function resolveSeason(raw: string | null | undefined, now = new Date()):
   if (value === "marble" || value === "venom" || value === "gilded") return value;
   if (value === "tentacle" || value === "octopus" || value === "octo") return "tentacle";
   if (value === "bordeaux" || value === "wine" || value === "noir") return "bordeaux";
-  if (value === "eclipse" || value === "helios" || value === "wave" || value === "minecraft" || value === "rdr" || value === "aurora" || value === "christmas") return value;
+  if (value === "eclipse" || value === "helios" || value === "wave" || value === "minecraft" || value === "rdr" || value === "aurora" || value === "celestial" || value === "christmas") return value;
+  if (value === "starlight" || value === "nocturne" || value === "gece") return "celestial";
   // The wizarding theme ships under a few names so old settings and shortcuts
   // keep resolving to it.
   if (value === "arcane" || value === "hogwarts" || value === "wizard" || value === "wizarding") return "arcane";

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Boxes, Check, Cpu, Crown, Diamond, Eye, Flower2, Gem, Heart, KeyRound, LayoutGrid, PawPrint, RefreshCw, Skull, Sparkles, Square, Sunset, Trash2, Wand2, Waves, Wine } from "lucide-react";
+import { Boxes, Check, Cpu, Crown, Diamond, Eye, Flower2, Gem, Heart, KeyRound, LayoutGrid, Leaf, Moon, PawPrint, RefreshCw, Skull, Snowflake, Sparkles, Square, Sun, Sunset, Trash2, Wand2, Waves, Wine } from "lucide-react";
 import { currentLanguage, useT } from "../i18n";
 import { hasLoadedPack, useInstalledPacks } from "../packs/packStore";
 import {
@@ -99,7 +99,28 @@ function logFrontend(message: string) {
   void invoke("log_frontend", { message }).catch(() => {});
 }
 
+const FREE_STORE_THEMES: { id: SeasonEffect; isNew?: boolean }[] = [
+  { id: "celestial", isNew: true },
+  { id: "aurora" },
+  { id: "snow" },
+  { id: "gilded" },
+  { id: "eclipse" },
+  { id: "helios" },
+  { id: "rain" },
+  { id: "leaves" },
+  { id: "blossom" },
+];
+
 function ThemeIcon({ theme }: { theme: SeasonEffect }) {
+  if (theme === "celestial") return <Moon size={19} strokeWidth={1.7} />;
+  if (theme === "aurora") return <Sparkles size={19} strokeWidth={1.7} />;
+  if (theme === "snow") return <Snowflake size={19} strokeWidth={1.7} />;
+  if (theme === "gilded") return <Sparkles size={19} strokeWidth={1.7} />;
+  if (theme === "eclipse") return <Moon size={19} strokeWidth={1.7} />;
+  if (theme === "helios") return <Sun size={19} strokeWidth={1.7} />;
+  if (theme === "rain") return <Leaf size={19} strokeWidth={1.7} />;
+  if (theme === "leaves") return <Leaf size={19} strokeWidth={1.7} />;
+  if (theme === "blossom") return <Flower2 size={19} strokeWidth={1.7} />;
   if (theme === "venom") return <Skull size={19} strokeWidth={1.7} />;
   if (theme === "bordeaux") return <Wine size={19} strokeWidth={1.7} />;
   if (theme === "marble") return <Gem size={19} strokeWidth={1.7} />;
@@ -164,6 +185,17 @@ export function StoreTab() {
   const [preview, setPreview] = useState(() => readSeasonPreview());
   const [petPreview, setPetPreview] = useState(() => readPetPreview());
   const [tick, setTick] = useState(() => Date.now());
+  const [activeSeason, setActiveSeason] = useState(() =>
+    (localStorage.getItem(SEASON_SETTING) ?? "auto").toLowerCase(),
+  );
+
+  const handleApplyFreeTheme = (theme: SeasonEffect) => {
+    stopSeasonPreview();
+    setPreview(null);
+    setActiveSeason(theme);
+    setSeasonTheme(theme);
+    void invoke("save_setting", { key: SEASON_SETTING, value: theme }).catch(() => {});
+  };
 
   // A live preview runs on the real dock and notch, so this panel only counts it
   // down and offers a way out. The theme itself reverts on its own (see
@@ -412,6 +444,7 @@ export function StoreTab() {
             <span><Check size={13} /> {t("store.hero.perk5")}</span>
             <span><Check size={13} /> {t("store.hero.perk6")}</span>
             <span><Check size={13} /> {t("store.hero.perk7")}</span>
+            <span><Check size={13} /> {t("store.hero.perk8")}</span>
           </div>
         </div>
         <div className="store-hero-buy">
@@ -460,6 +493,45 @@ export function StoreTab() {
           {t("store.pay.help")}
         </button>
       </p>
+
+      <section className="store-section">
+        <div className="store-section-head">
+          <h3>{t("store.free.title")}</h3>
+          <p>{t("store.free.desc")}</p>
+        </div>
+        <div className="store-grid">
+          {FREE_STORE_THEMES.map((item) => {
+            const isActive = activeSeason === item.id;
+            return (
+              <article key={item.id} className={`store-card ${isActive ? "is-owned" : ""}`}>
+                <span className={`store-card-icon store-tone-${item.id}`}>
+                  <ThemeIcon theme={item.id} />
+                </span>
+                <div className="store-card-copy">
+                  <h4>
+                    {t(`appearance.season.${item.id}`)}
+                    {item.isNew && (
+                      <span className="store-card-badge-new">{t("store.free.newBadge")}</span>
+                    )}
+                  </h4>
+                  <p>{t("store.free.cardDesc")}</p>
+                </div>
+                <div className="store-card-foot">
+                  <span className="store-card-price">{t("store.free.price")}</span>
+                  <button
+                    type="button"
+                    className={`store-btn${isActive ? "" : " primary"}`}
+                    disabled={isActive}
+                    onClick={() => handleApplyFreeTheme(item.id)}
+                  >
+                    {isActive ? t("store.free.active") : t("store.free.apply")}
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </section>
 
       <section className="store-section">
         <div className="store-section-head">

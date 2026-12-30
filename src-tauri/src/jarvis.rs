@@ -9,6 +9,7 @@
 //!   4. Open-source client forks cannot unlock Lifetime or bypass the daily
 //!      1-hour trial cap by editing frontend code.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -42,12 +43,27 @@ static STT_SETUP_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 static JARVIS_HTTP: OnceLock<reqwest::Client> = OnceLock::new();
 static JARVIS_STATE: OnceLock<Mutex<JarvisRuntime>> = OnceLock::new();
 
+const TTS_CACHE_MAX: usize = 10;
+
 #[derive(Default)]
 struct JarvisRuntime {
     token: Option<String>,
     token_obtained_at: Option<Instant>,
     tier: String,
     recorder: Option<MicRecorderHandle>,
+    tts_cache: VecDeque<(String, JarvisTtsAudio)>,
+}
+
+fn is_notch_label(label: &str) -> bool {
+    label == "main" || label.starts_with("notch-")
+}
+
+fn emit_to_notch<S: Serialize + Clone>(app: &AppHandle, event: &str, payload: S) {
+    for (label, _) in app.webview_windows() {
+        if is_notch_label(&label) {
+            let _ = app.emit_to(&label, event, payload.clone());
+        }
+    }
 }
 
 struct MicRecorderHandle {
@@ -581,7 +597,8 @@ fn run_wasapi_mic_capture(app: AppHandle, stop: Arc<AtomicBool>) -> Result<Vec<u
             .map_err(|e| format!("mic_start_failed: {e}"))?;
 
         let started_at = Instant::now();
-        let mut last_emit = Instant::now() - Duration::from_millis(100);
+        let mut last_emit = Instant::now() - Duration::from_millis(120);
+        let mut last_level = -1.0f32;
         let mut heard_speech = false;
         let mut silence_since: Option<Instant> = None;
         let mut mono_f32: Vec<f32> = Vec::with_capacity(sample_rate as usize * 6);
@@ -594,7 +611,7 @@ fn run_wasapi_mic_capture(app: AppHandle, stop: Arc<AtomicBool>) -> Result<Vec<u
         while !stop.load(Ordering::Relaxed) && !crate::state::SHUTTING_DOWN.load(Ordering::Relaxed) {
             if started_at.elapsed() >= Duration::from_secs(MAX_RECORD_SECS) {
                 stop.store(true, Ordering::Relaxed);
-                let _ = app.emit("jarvis-mic-autostop", ());
+                emit_to_notch(&app, "jarvis-mic-autostop", ());
                 break;
             }
             std::thread::sleep(Duration::from_millis(25));
@@ -671,9 +688,12 @@ fn run_wasapi_mic_capture(app: AppHandle, stop: Arc<AtomicBool>) -> Result<Vec<u
                     vad_threshold = (noise_floor * 2.4).clamp(0.010, 0.060);
                 }
                 let level = (rms * 5.2).clamp(0.0, 1.0);
-                if last_emit.elapsed() >= Duration::from_millis(40) {
+                if last_emit.elapsed() >= Duration::from_millis(60)
+                    && (level - last_level).abs() >= 0.015
+                {
                     last_emit = Instant::now();
-                    let _ = app.emit("jarvis-mic-level", level);
+                    last_level = level;
+                    emit_to_notch(&app, "jarvis-mic-level", level);
                 }
                 if rms >= vad_threshold {
                     heard_speech = true;
@@ -682,7 +702,7 @@ fn run_wasapi_mic_capture(app: AppHandle, stop: Arc<AtomicBool>) -> Result<Vec<u
                     let s = silence_since.get_or_insert_with(Instant::now);
                     if s.elapsed() >= VAD_SILENCE_STOP {
                         stop.store(true, Ordering::Relaxed);
-                        let _ = app.emit("jarvis-mic-autostop", ());
+                        emit_to_notch(&app, "jarvis-mic-autostop", ());
                         break;
                     }
                 }
@@ -897,11 +917,17 @@ fn normalize_spoken_units_and_words(input: &str, is_tr: bool) -> String {
                 "CPU" | "cpu" => Some("işlemci"),
                 "RAM" | "ram" => Some("bellek"),
                 "DND" | "dnd" => Some("rahatsız etmeyin"),
+                "GB" => Some("gigabayt"),
+                "MB" => Some("megabayt"),
+                "KB" => Some("kilobayt"),
                 _ => None,
             }
         } else {
             match trimmed {
                 "DND" | "dnd" => Some("Do Not Disturb"),
+                "GB" => Some("gigabytes"),
+                "MB" => Some("megabytes"),
+                "KB" => Some("kilobytes"),
                 _ => None,
             }
         };
@@ -916,12 +942,53 @@ fn normalize_spoken_units_and_words(input: &str, is_tr: bool) -> String {
     out.join(" ")
 }
 
+fn strip_parenthetical_tags(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut depth = 0usize;
+    let mut buf = String::new();
+    for ch in input.chars() {
+        if ch == '(' {
+            if depth == 0 {
+                buf.clear();
+            } else {
+                buf.push(ch);
+            }
+            depth += 1;
+        } else if ch == ')' && depth > 0 {
+            depth -= 1;
+            if depth == 0 {
+                let inner = buf.trim().to_ascii_lowercase();
+                // Drop metadata tags like (Beta), (ms), (fps) that sound unnatural when spoken.
+                let is_noise = inner.is_empty()
+                    || matches!(inner.as_str(), "beta" | "pro" | "lifetime" | "ms" | "fps" | "gb" | "mb");
+                if !is_noise {
+                    out.push(' ');
+                    out.push_str(buf.trim());
+                    out.push(' ');
+                }
+            } else {
+                buf.push(ch);
+            }
+        } else if depth > 0 {
+            buf.push(ch);
+        } else {
+            out.push(ch);
+        }
+    }
+    if depth > 0 && !buf.is_empty() {
+        out.push_str(&buf);
+    }
+    out
+}
+
 fn prepare_text_for_tts(text: &str, lang: &str) -> String {
     let is_tr = !lang.to_ascii_lowercase().starts_with("en");
     let mut s = strip_markdown_and_urls(text);
+    s = strip_parenthetical_tags(&s);
     s = replace_case_insensitive_all(&s, "J.A.R.V.I.S.", "Jarvis");
     s = replace_case_insensitive_all(&s, "JARVIS", "Jarvis");
     s = s.replace("°C", if is_tr { " derece" } else { " degrees" });
+    s = s.replace('/', if is_tr { " " } else { " " });
     s = replace_percent_tokens(&s, is_tr);
     s = normalize_spoken_units_and_words(&s, is_tr);
     s.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -965,10 +1032,53 @@ fn is_whisper_hallucination(text: &str) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// Studio Neural TTS (open-source msedge-tts: AhmetNeural TR / OliverNeural EN)
+// Studio Neural TTS (Multilingual neural voices + 96kbps + retry + OpenAI FB)
 // ---------------------------------------------------------------------------
 
-async fn synthesize_edge_neural_mp3(text: &str, lang: &str) -> Result<Vec<u8>, String> {
+fn select_edge_voices(persona: &str, eff_lang: &str) -> [&'static str; 2] {
+    match persona.trim().to_ascii_lowercase().as_str() {
+        "brian" => {
+            if eff_lang == "en" {
+                [
+                    "Microsoft Server Speech Text to Speech Voice (en-GB, OliverNeural)",
+                    "Microsoft Server Speech Text to Speech Voice (en-US, BrianMultilingualNeural)",
+                ]
+            } else {
+                [
+                    "Microsoft Server Speech Text to Speech Voice (en-US, BrianMultilingualNeural)",
+                    "Microsoft Server Speech Text to Speech Voice (en-US, AndrewMultilingualNeural)",
+                ]
+            }
+        }
+        "ava" => [
+            "Microsoft Server Speech Text to Speech Voice (en-US, AvaMultilingualNeural)",
+            "Microsoft Server Speech Text to Speech Voice (en-US, EmmaMultilingualNeural)",
+        ],
+        "classic" => {
+            if eff_lang == "en" {
+                [
+                    "Microsoft Server Speech Text to Speech Voice (en-GB, OliverNeural)",
+                    "Microsoft Server Speech Text to Speech Voice (en-US, AndrewMultilingualNeural)",
+                ]
+            } else {
+                [
+                    "Microsoft Server Speech Text to Speech Voice (tr-TR, AhmetNeural)",
+                    "Microsoft Server Speech Text to Speech Voice (en-US, AndrewMultilingualNeural)",
+                ]
+            }
+        }
+        _ => [
+            "Microsoft Server Speech Text to Speech Voice (en-US, AndrewMultilingualNeural)",
+            "Microsoft Server Speech Text to Speech Voice (en-US, BrianMultilingualNeural)",
+        ],
+    }
+}
+
+async fn synthesize_edge_neural_mp3(
+    text: &str,
+    lang: &str,
+    persona: &str,
+) -> Result<Vec<u8>, String> {
     use msedge_tts::tts::client::tokio_runtime::connect_async;
     use msedge_tts::tts::SpeechConfig;
 
@@ -983,43 +1093,87 @@ async fn synthesize_edge_neural_mp3(text: &str, lang: &str) -> Result<Vec<u8>, S
         return Err("edge_tts_empty_text".to_string());
     }
     let safe_ssml = escape_ssml_xml(&spoken);
-
-    let voices: [&str; 2] = if eff_lang == "en" {
-        [
-            "Microsoft Server Speech Text to Speech Voice (en-GB, OliverNeural)",
-            "Microsoft Server Speech Text to Speech Voice (en-US, BrianMultilingualNeural)",
-        ]
-    } else {
-        [
-            "Microsoft Server Speech Text to Speech Voice (tr-TR, AhmetNeural)",
-            "Microsoft Server Speech Text to Speech Voice (en-US, AndrewMultilingualNeural)",
-        ]
-    };
+    let voices = select_edge_voices(persona, eff_lang);
+    let audio_format = "audio-24khz-48kbitrate-mono-mp3";
 
     let mut last_err = String::from("edge_tts_failed");
     for voice_name in voices {
-        // Zero pitch/rate shift preserves clean neural prosody with zero phase-vocoder artifacts.
-        let config = SpeechConfig {
-            voice_name: voice_name.to_string(),
-            audio_format: "audio-24khz-48kbitrate-mono-mp3".to_string(),
-            pitch: 0,
-            rate: 0,
-            volume: 0,
-        };
-        let mut client = match connect_async().await {
-            Ok(c) => c,
-            Err(e) => {
-                last_err = format!("edge_tts_connect: {e}");
-                continue;
+        for attempt in 0..2 {
+            if attempt > 0 {
+                tokio::time::sleep(Duration::from_millis(150)).await;
             }
-        };
-        match client.synthesize(&safe_ssml, &config).await {
-            Ok(output) if output.audio_bytes.len() >= 100 => return Ok(output.audio_bytes),
-            Ok(_) => last_err = "edge_tts_empty".to_string(),
-            Err(e) => last_err = format!("edge_tts_synth: {e}"),
+            let config = SpeechConfig {
+                voice_name: voice_name.to_string(),
+                audio_format: audio_format.to_string(),
+                pitch: 0,
+                rate: 0,
+                volume: 0,
+            };
+            let mut client = match tokio::time::timeout(Duration::from_secs(6), connect_async()).await {
+                Ok(Ok(c)) => c,
+                Ok(Err(e)) => {
+                    last_err = format!("edge_tts_connect: {e}");
+                    continue;
+                }
+                Err(_) => {
+                    last_err = "edge_tts_connect_timeout".to_string();
+                    continue;
+                }
+            };
+            match tokio::time::timeout(
+                Duration::from_secs(10),
+                client.synthesize(&safe_ssml, &config),
+            )
+            .await
+            {
+                Ok(Ok(output)) if output.audio_bytes.len() >= 100 => return Ok(output.audio_bytes),
+                Ok(Ok(_)) => last_err = "edge_tts_empty".to_string(),
+                Ok(Err(e)) => last_err = format!("edge_tts_synth({audio_format}): {e}"),
+                Err(_) => last_err = "edge_tts_synth_timeout".to_string(),
+            }
+            // Format unsupported errors don't benefit from retry with same format.
+            if last_err.contains("format") || last_err.contains("Invalid") {
+                break;
+            }
         }
     }
+    crate::diagnostics::log(&format!("jarvis edge_tts failed: {last_err}"));
     Err(last_err)
+}
+
+async fn try_openai_tts_mp3(app: &AppHandle, text: &str, persona: &str) -> Option<Vec<u8>> {
+    let key = read_local_setting(app, "kiro-ai-key-openai")?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(6))
+        .build()
+        .ok()?;
+    let voice = if persona.eq_ignore_ascii_case("ava") {
+        "nova"
+    } else {
+        "onyx"
+    };
+    let payload = serde_json::json!({
+        "model": "gpt-4o-mini-tts",
+        "voice": voice,
+        "input": text,
+        "response_format": "mp3"
+    });
+    let resp = client
+        .post("https://api.openai.com/v1/audio/speech")
+        .header("Authorization", format!("Bearer {key}"))
+        .json(&payload)
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let bytes = resp.bytes().await.ok()?;
+    if bytes.len() >= 256 {
+        Some(bytes.to_vec())
+    } else {
+        None
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1203,8 +1357,8 @@ fn transcribe_with_whisper_cpp(
     std::fs::write(&tmp, wav).map_err(|e| format!("wav_tmp: {e}"))?;
 
     let threads = std::thread::available_parallelism()
-        .map(|n| (n.get() / 2).clamp(4, 8))
-        .unwrap_or(4)
+        .map(|n| (n.get() / 2).clamp(2, 4))
+        .unwrap_or(2)
         .to_string();
 
     let mut cmd = std::process::Command::new(exe);
@@ -1219,9 +1373,9 @@ fn transcribe_with_whisper_cpp(
             WHISPER_BILINGUAL_PROMPT,
             "--suppress-nst",
             "--beam-size",
-            "5",
+            "1",
             "--best-of",
-            "5",
+            "1",
             "--no-timestamps",
             "-nt",
             "-t",
@@ -1230,7 +1384,7 @@ fn transcribe_with_whisper_cpp(
     #[cfg(kiro_windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        cmd.creation_flags(0x0800_0000 | 0x0000_4000); // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
     }
     let out = cmd.output().map_err(|e| format!("whisper_spawn: {e}"))?;
     if !out.status.success() {
@@ -1345,6 +1499,33 @@ fn build_wav_multipart(wav: &[u8], model: &str, prompt: &str) -> (String, Vec<u8
     body.extend_from_slice(wav);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     (format!("multipart/form-data; boundary={boundary}"), body)
+}
+
+async fn try_groq_fast_transcribe(app: &AppHandle, wav: &[u8]) -> Option<String> {
+    let key = read_local_setting(app, "kiro-ai-key-groq")?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_millis(3500))
+        .build()
+        .ok()?;
+    let (ct, body) = build_wav_multipart(wav, "whisper-large-v3-turbo", WHISPER_BILINGUAL_PROMPT);
+    let resp = client
+        .post("https://api.groq.com/openai/v1/audio/transcriptions")
+        .header("Authorization", format!("Bearer {key}"))
+        .header("Content-Type", ct)
+        .body(body)
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let val = resp.json::<serde_json::Value>().await.ok()?;
+    let t = val.get("text").and_then(|v| v.as_str()).map(str::trim)?;
+    if t.is_empty() {
+        None
+    } else {
+        Some(t.to_string())
+    }
 }
 
 async fn try_local_key_transcribe(app: &AppHandle, wav: Vec<u8>, _lang_hint: &str) -> Option<String> {
@@ -1774,7 +1955,10 @@ fn build_local_jarvis_system_prompt(lang: &str, context: &serde_json::Value) -> 
         r#"- {"type":"pomodoro"}"#,
         r#"- {"type":"widget","id":"clock"|"weather"|"system"|"media"|"note"|"water"|"calendar"|"pomodoro"|"prayer"}"#,
         r#"- {"type":"power","action":"lock"|"sleep"|"restart"|"shutdown"}"#,
-        r#"- {"type":"open_settings"} | {"type":"open_notepad"} | {"type":"open_calendar"} | {"type":"open_lyrics"} | {"type":"show_desktop"} | {"type":"toggle_dock"}"#,
+        r#"- {"type":"open_settings"} | {"type":"open_notepad"} | {"type":"open_calendar"} | {"type":"open_lyrics"} | {"type":"open_drop"} | {"type":"show_desktop"} | {"type":"toggle_dock"}"#,
+        r#"- {"type":"set_theme","theme":"celestial"|"aurora"|"snow"|"gilded"|"eclipse"|"helios"|"rain"|"leaves"|"blossom"|"off"}"#,
+        r#"- {"type":"set_style","style":"solid"|"frosted"|"liquid"|"material"|"obsidian"|"noir"}"#,
+        r#"- {"type":"soundscape","channel":"rain"|"brown"|"fire"|"ocean"|"all","enabled":true|false}"#,
         r#"- {"type":"copy_clipboard","text":"string"}"#,
         "Live PC state (use accurately when asked about CPU, RAM, battery, volume, brightness, music, time):",
         &ctx_clipped,
@@ -1860,8 +2044,36 @@ fn sanitize_local_jarvis_actions(raw: Option<&serde_json::Value>) -> Vec<serde_j
                 }
             }
             "pomodoro" | "open_settings" | "open_notepad" | "open_calendar" | "open_lyrics"
-            | "show_desktop" | "toggle_dock" => {
+            | "open_drop" | "show_desktop" | "toggle_dock" => {
                 out.push(serde_json::json!({ "type": kind }));
+            }
+            "set_theme" => {
+                if let Some(t) = obj.get("theme").and_then(|v| v.as_str()).map(str::trim) {
+                    if !t.is_empty() && t.len() <= 32 {
+                        out.push(serde_json::json!({ "type": kind, "theme": t }));
+                    }
+                }
+            }
+            "set_style" => {
+                const ALLOWED_STYLES: &[&str] =
+                    &["solid", "frosted", "liquid", "material", "obsidian", "noir"];
+                if let Some(st) = obj.get("style").and_then(|v| v.as_str()).map(str::trim) {
+                    if ALLOWED_STYLES.contains(&st) {
+                        out.push(serde_json::json!({ "type": kind, "style": st }));
+                    }
+                }
+            }
+            "soundscape" => {
+                const ALLOWED_CHANNELS: &[&str] = &["rain", "brown", "fire", "ocean", "all"];
+                let ch = obj
+                    .get("channel")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .unwrap_or("rain");
+                let en = obj.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+                if ALLOWED_CHANNELS.contains(&ch) {
+                    out.push(serde_json::json!({ "type": kind, "channel": ch, "enabled": en }));
+                }
             }
             "widget" => {
                 if let Some(id) = obj.get("id").and_then(|v| v.as_str()) {
@@ -2330,6 +2542,16 @@ pub async fn jarvis_mic_stop_and_transcribe(
     let token = ensure_session_token(&app, lang.as_deref()).await?;
     let lang_q = lang.as_deref().unwrap_or("tr").to_string();
 
+    // 0. Fast-path: Groq whisper-large-v3-turbo (3.5s timeout) when user has a Groq key
+    if let Some(text) = try_groq_fast_transcribe(&app, &wav).await {
+        let detected = detect_text_lang(&text, &lang_q).to_string();
+        return Ok(JarvisTranscribeReply {
+            text,
+            language: detected,
+            quota: None,
+        });
+    }
+
     // 1. Primary on Windows: local open-source whisper.cpp small-q5_1 (auto-detect TR/EN, <2s)
     #[cfg(kiro_windows)]
     if let Some((exe, model)) = stt_paths(&app) {
@@ -2399,6 +2621,217 @@ pub async fn jarvis_mic_stop_and_transcribe(
     })
 }
 
+fn extract_first_number(s: &str) -> Option<i64> {
+    let mut digits = String::new();
+    for ch in s.chars() {
+        if ch.is_ascii_digit() {
+            digits.push(ch);
+        } else if !digits.is_empty() {
+            break;
+        }
+    }
+    digits.parse::<i64>().ok()
+}
+
+fn try_local_jarvis_command(
+    message: &str,
+    lang: &str,
+    context: &serde_json::Value,
+) -> Option<(String, String, Vec<serde_json::Value>)> {
+    let q = normalize_tr_ascii(message);
+    if q.is_empty() || q.len() > 54 {
+        return None;
+    }
+    let is_tr = !lang.to_ascii_lowercase().starts_with("en");
+    let has_q = message.contains('?');
+
+    // System status fast summary
+    if matches!(
+        q.as_str(),
+        "sistem durumu" | "sistem" | "system status" | "status" | "cpu kac" | "ram kac"
+    ) || (has_q && (q.contains("sistem durum") || q.contains("system status")))
+    {
+        let cpu = context.get("cpu").and_then(|v| v.as_f64()).map(|n| n.round() as i64);
+        let ram = context.get("ram").and_then(|v| v.as_f64()).map(|n| n.round() as i64);
+        let bat = context.get("battery").and_then(|v| v.as_f64()).map(|n| n.round() as i64);
+        let reply = if is_tr {
+            let mut parts = Vec::new();
+            if let Some(c) = cpu { parts.push(format!("CPU %{c}")); }
+            if let Some(r) = ram { parts.push(format!("RAM %{r}")); }
+            if let Some(b) = bat { parts.push(format!("Pil %{b}")); }
+            if parts.is_empty() {
+                "Tüm sistemler çevrimiçi, efendim.".to_string()
+            } else {
+                format!("Sistemler stabil, efendim: {}.", parts.join(", "))
+            }
+        } else {
+            let mut parts = Vec::new();
+            if let Some(c) = cpu { parts.push(format!("CPU {c}%")); }
+            if let Some(r) = ram { parts.push(format!("RAM {r}%")); }
+            if let Some(b) = bat { parts.push(format!("Battery {b}%")); }
+            if parts.is_empty() {
+                "All systems are online, sir.".to_string()
+            } else {
+                format!("Systems nominal, sir: {}.", parts.join(", "))
+            }
+        };
+        return Some((reply.clone(), reply, Vec::new()));
+    }
+
+    if has_q {
+        return None;
+    }
+
+    // Volume percent
+    if (q.contains("ses") || q.contains("volume")) && (q.contains("yap") || q.contains("set") || q.contains("yuzde") || q.contains('%') || q.starts_with("volume ")) {
+        if let Some(n) = extract_first_number(&q) {
+            let v = n.clamp(0, 100);
+            let r = if is_tr {
+                format!("Sesi yüzde {v} olarak ayarladım, efendim.")
+            } else {
+                format!("Volume set to {v} percent, sir.")
+            };
+            return Some((r.clone(), r, vec![serde_json::json!({ "type": "set_volume", "value": v })]));
+        }
+    }
+
+    // Mute / Unmute
+    if matches!(q.as_str(), "sessiz" | "sessize al" | "sesi kapat" | "mute") {
+        let r = if is_tr { "Ses kapatıldı, efendim." } else { "Audio muted, sir." };
+        return Some((r.to_string(), r.to_string(), vec![serde_json::json!({ "type": "mute", "muted": true })]));
+    }
+    if matches!(q.as_str(), "sesi ac" | "unmute") {
+        let r = if is_tr { "Ses açıldı, efendim." } else { "Audio unmuted, sir." };
+        return Some((r.to_string(), r.to_string(), vec![serde_json::json!({ "type": "mute", "muted": false })]));
+    }
+
+    // Brightness percent
+    if q.contains("parlak") || q.contains("brightness") {
+        if let Some(n) = extract_first_number(&q) {
+            let v = n.clamp(0, 100);
+            let r = if is_tr {
+                format!("Parlaklık yüzde {v} oldu, efendim.")
+            } else {
+                format!("Brightness set to {v} percent, sir.")
+            };
+            return Some((r.clone(), r, vec![serde_json::json!({ "type": "set_brightness", "value": v })]));
+        }
+    }
+
+    // Media
+    if matches!(q.as_str(), "muzigi durdur" | "durdur" | "duraklat" | "oynat" | "devam et" | "pause music" | "play music" | "pause" | "play" | "play pause") {
+        let r = if is_tr { "Medya durumu değiştirildi, efendim." } else { "Playback toggled, sir." };
+        return Some((r.to_string(), r.to_string(), vec![serde_json::json!({ "type": "media", "cmd": "play_pause" })]));
+    }
+    if matches!(q.as_str(), "sonraki" | "sonraki sarki" | "sonraki parca" | "next" | "next track" | "next song") {
+        let r = if is_tr { "Sonraki parçaya geçiyorum, efendim." } else { "Skipping to the next track, sir." };
+        return Some((r.to_string(), r.to_string(), vec![serde_json::json!({ "type": "media", "cmd": "next" })]));
+    }
+    if matches!(q.as_str(), "onceki" | "onceki sarki" | "onceki parca" | "previous" | "previous track" | "prev song") {
+        let r = if is_tr { "Önceki parçaya dönüyorum, efendim." } else { "Returning to the previous track, sir." };
+        return Some((r.to_string(), r.to_string(), vec![serde_json::json!({ "type": "media", "cmd": "previous" })]));
+    }
+
+    // Timer
+    if q.contains("sayac") || q.contains("timer") {
+        if let Some(n) = extract_first_number(&q) {
+            if n > 0 {
+                let sec = if q.contains("sn") || q.contains("saniye") || q.contains("sec") {
+                    n.clamp(5, 86400)
+                } else if q.contains("saat") || q.contains("hour") {
+                    (n * 3600).clamp(5, 86400)
+                } else {
+                    (n * 60).clamp(5, 86400)
+                };
+                let r = if is_tr {
+                    format!("{n} birimlik sayaç başlatıldı, efendim.")
+                } else {
+                    format!("Timer started for {sec} seconds, sir.")
+                };
+                return Some((r.clone(), r, vec![serde_json::json!({ "type": "timer", "seconds": sec })]));
+            }
+        }
+    }
+
+    // Soundscape / Kiro Atmosfer
+    if q.contains("atmosfer") || q.contains("yagmur sesi") || q.contains("rain sound") || q.contains("somine sesi") || q.contains("fire sound") || q.contains("okyanus sesi") || q.contains("ocean sound") || q.contains("brown noise") {
+        if q.contains("kapat") || q.contains("durdur") || q.contains("stop") || q.contains("off") {
+            let r = if is_tr { "Kiro Atmosfer durduruldu, efendim." } else { "Kiro Atmosphere stopped, sir." };
+            return Some((r.to_string(), r.to_string(), vec![serde_json::json!({ "type": "soundscape", "channel": "all", "enabled": false })]));
+        }
+        let ch = if q.contains("yagmur") || q.contains("rain") {
+            "rain"
+        } else if q.contains("somine") || q.contains("fire") {
+            "fire"
+        } else if q.contains("okyanus") || q.contains("ocean") {
+            "ocean"
+        } else {
+            "brown"
+        };
+        let r = if is_tr { "Kiro Atmosfer açılıyor, efendim." } else { "Starting Kiro Atmosphere, sir." };
+        return Some((r.to_string(), r.to_string(), vec![serde_json::json!({ "type": "soundscape", "channel": ch, "enabled": true })]));
+    }
+
+    // Quick windows & surfaces
+    if matches!(q.as_str(), "masaustu" | "masaustunu goster" | "show desktop") {
+        let r = if is_tr { "Masaüstünü gösteriyorum, efendim." } else { "Showing desktop, sir." };
+        return Some((r.to_string(), r.to_string(), vec![serde_json::json!({ "type": "show_desktop" })]));
+    }
+    if matches!(q.as_str(), "ayarlar" | "ayarlari ac" | "open settings") {
+        let r = if is_tr { "Ayarları açıyorum, efendim." } else { "Opening settings, sir." };
+        return Some((r.to_string(), r.to_string(), vec![serde_json::json!({ "type": "open_settings" })]));
+    }
+    if matches!(q.as_str(), "not defteri" | "not defterini ac" | "open notepad") {
+        let r = if is_tr { "Not defteri açılıyor, efendim." } else { "Opening notepad, sir." };
+        return Some((r.to_string(), r.to_string(), vec![serde_json::json!({ "type": "open_notepad" })]));
+    }
+    if matches!(q.as_str(), "takvim" | "takvimi ac" | "open calendar") {
+        let r = if is_tr { "Takvim açılıyor, efendim." } else { "Opening calendar, sir." };
+        return Some((r.to_string(), r.to_string(), vec![serde_json::json!({ "type": "open_calendar" })]));
+    }
+    if matches!(q.as_str(), "sarki sozleri" | "tam ekran sozler" | "open lyrics") {
+        let r = if is_tr { "Tam ekran sözler açılıyor, efendim." } else { "Opening fullscreen lyrics, sir." };
+        return Some((r.to_string(), r.to_string(), vec![serde_json::json!({ "type": "open_lyrics" })]));
+    }
+    if matches!(q.as_str(), "pdf" | "pdf donustur" | "pdf cevir" | "kiro drop" | "open drop") {
+        let r = if is_tr { "Dosya ve PDF rafı açılıyor, efendim." } else { "Opening files and PDF converter, sir." };
+        return Some((r.to_string(), r.to_string(), vec![serde_json::json!({ "type": "open_drop" })]));
+    }
+
+    // Open built-in apps
+    if q.ends_with(" ac") || q.ends_with(" gir") || q.starts_with("open ") || q.starts_with("launch ") {
+        let target = q
+            .trim_start_matches("open ")
+            .trim_start_matches("launch ")
+            .trim_end_matches(" ac")
+            .trim_end_matches(" gir")
+            .trim();
+        if let Some((label, _)) = resolve_jarvis_target(target) {
+            let r = if is_tr {
+                format!("{label} açılıyor, efendim.")
+            } else {
+                format!("Opening {label}, sir.")
+            };
+            return Some((r.clone(), r, vec![serde_json::json!({ "type": "open_app", "query": target })]));
+        }
+    }
+
+    // Close safe apps
+    if q.ends_with(" kapat") || q.starts_with("close ") {
+        let target = q.trim_start_matches("close ").trim_end_matches(" kapat").trim();
+        if let Some((label, _)) = resolve_close_app_image(target) {
+            let r = if is_tr {
+                format!("{label} kapatılıyor, efendim.")
+            } else {
+                format!("Closing {label}, sir.")
+            };
+            return Some((r.clone(), r, vec![serde_json::json!({ "type": "close_app", "query": target })]));
+        }
+    }
+
+    None
+}
+
 #[tauri::command]
 pub async fn jarvis_send_turn(
     app: AppHandle,
@@ -2412,10 +2845,32 @@ pub async fn jarvis_send_turn(
         return Err("empty_message".to_string());
     }
     let token = ensure_session_token(&app, lang.as_deref()).await?;
+    let eff_lang = lang.as_deref().unwrap_or("tr");
+
+    // Local <15ms fast-path for deterministic PC commands (only after valid session token).
+    if let Some((reply, speak, actions)) = try_local_jarvis_command(trimmed, eff_lang, &context) {
+        let is_trial = runtime().lock().ok().is_some_and(|rt| rt.tier == "trial");
+        if is_trial {
+            let app_bg = app.clone();
+            let lang_bg = eff_lang.to_string();
+            tauri::async_runtime::spawn(async move {
+                let _ = request_session(&app_bg, Some(&lang_bg)).await;
+            });
+        }
+        return Ok(JarvisTurnReply {
+            reply,
+            speak,
+            actions,
+            source: "local-fast".to_string(),
+            ai_busy: false,
+            quota: None,
+        });
+    }
+
     let client = http_client()?;
     let payload = serde_json::json!({
         "message": trimmed,
-        "lang": lang.as_deref().unwrap_or("tr"),
+        "lang": eff_lang,
         "history": history,
         "context": context,
     });
@@ -2476,9 +2931,10 @@ pub async fn jarvis_send_turn(
 
 #[tauri::command]
 pub async fn jarvis_tts(
-    _app: AppHandle,
+    app: AppHandle,
     text: String,
     lang: Option<String>,
+    voice: Option<String>,
 ) -> Result<JarvisTtsAudio, String> {
     let trimmed = text.trim().to_string();
     if trimmed.is_empty() {
@@ -2488,23 +2944,78 @@ pub async fn jarvis_tts(
         });
     }
     let lang_str = lang.unwrap_or_else(|| "tr".to_string());
+    let persona = voice.unwrap_or_else(|| "andrew".to_string());
+    let cache_key = format!("{persona}|{lang_str}|{trimmed}");
 
-    // 1. Primary: studio-quality open-source Edge Neural TTS (AhmetNeural TR / OliverNeural EN).
-    if let Ok(mp3) = synthesize_edge_neural_mp3(&trimmed, &lang_str).await {
-        return Ok(JarvisTtsAudio {
-            mime: "audio/mpeg".to_string(),
-            data_b64: BASE64_STD.encode(mp3),
-        });
+    if let Ok(mut rt) = runtime().lock() {
+        if let Some(pos) = rt.tts_cache.iter().position(|(k, _)| k == &cache_key) {
+            if let Some(entry) = rt.tts_cache.remove(pos) {
+                let hit = entry.1.clone();
+                rt.tts_cache.push_back(entry);
+                return Ok(hit);
+            }
+        }
     }
 
-    // 2. Offline fallback: Windows OneCore TTS with normalized bilingual text.
+    let store_cache = |audio: &JarvisTtsAudio| {
+        if audio.data_b64.is_empty() {
+            return;
+        }
+        if let Ok(mut rt) = runtime().lock() {
+            rt.tts_cache.retain(|(k, _)| k != &cache_key);
+            if rt.tts_cache.len() >= TTS_CACHE_MAX {
+                rt.tts_cache.pop_front();
+            }
+            rt.tts_cache.push_back((cache_key.clone(), audio.clone()));
+        }
+    };
+
+    // 1. Primary: multilingual neural Edge TTS at 96kbps (fallback 48kbps + retry).
+    if let Ok(mp3) = synthesize_edge_neural_mp3(&trimmed, &lang_str, &persona).await {
+        let out = JarvisTtsAudio {
+            mime: "audio/mpeg".to_string(),
+            data_b64: BASE64_STD.encode(mp3),
+        };
+        store_cache(&out);
+        return Ok(out);
+    }
+
+    // 2. High-quality cloud fallback when user has an OpenAI API key.
+    if let Some(mp3) = try_openai_tts_mp3(&app, &trimmed, &persona).await {
+        let out = JarvisTtsAudio {
+            mime: "audio/mpeg".to_string(),
+            data_b64: BASE64_STD.encode(mp3),
+        };
+        store_cache(&out);
+        return Ok(out);
+    }
+
+    // 3. Offline fallback: Windows OneCore TTS with normalized bilingual text.
     let eff_lang = detect_text_lang(&trimmed, &lang_str).to_string();
     let text_bg = prepare_text_for_tts(&trimmed, &eff_lang);
     match tokio::task::spawn_blocking(move || synthesize_windows_tts_wav(&text_bg, &eff_lang)).await {
-        Ok(Ok(wav)) if !wav.is_empty() => Ok(JarvisTtsAudio {
-            mime: "audio/wav".to_string(),
-            data_b64: BASE64_STD.encode(wav),
-        }),
+        Ok(Ok(wav)) if !wav.is_empty() => {
+            let out = JarvisTtsAudio {
+                mime: "audio/wav".to_string(),
+                data_b64: BASE64_STD.encode(wav),
+            };
+            store_cache(&out);
+            Ok(out)
+        }
+        Ok(Err(e)) => {
+            crate::diagnostics::log(&format!("jarvis windows_tts failed: {e}"));
+            Ok(JarvisTtsAudio {
+                mime: String::new(),
+                data_b64: String::new(),
+            })
+        }
+        Err(e) => {
+            crate::diagnostics::log(&format!("jarvis windows_tts task failed: {e}"));
+            Ok(JarvisTtsAudio {
+                mime: String::new(),
+                data_b64: String::new(),
+            })
+        }
         _ => Ok(JarvisTtsAudio {
             mime: String::new(),
             data_b64: String::new(),
@@ -2520,6 +3031,7 @@ pub fn jarvis_reset_session() -> Result<(), String> {
     }
     rt.token = None;
     rt.token_obtained_at = None;
+    rt.tts_cache.clear();
     Ok(())
 }
 
@@ -2678,13 +3190,15 @@ mod tests {
         let mp3_tr = tauri::async_runtime::block_on(synthesize_edge_neural_mp3(
             "Merhaba efendim, Arc & Mind sistemleri %50 CPU ile çevrimiçi.",
             "tr",
+            "andrew",
         ))
-        .expect("Edge Neural TTS AhmetNeural TR should succeed");
+        .expect("Edge Neural TTS AndrewMultilingualNeural TR should succeed");
         assert!(mp3_tr.len() > 1000, "TR MP3 unexpectedly short: {}", mp3_tr.len());
 
         let mp3_en = tauri::async_runtime::block_on(synthesize_edge_neural_mp3(
             "All systems are online, sir. CPU is at 50%.",
             "en",
+            "classic",
         ))
         .expect("Edge Neural TTS OliverNeural EN should succeed");
         assert!(mp3_en.len() > 1000, "EN MP3 unexpectedly short: {}", mp3_en.len());

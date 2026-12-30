@@ -139,42 +139,39 @@ fn read_all_from_disk(dir: &Path) -> HashMap<String, String> {
     map
 }
 
-fn ensure_cache_populated(app: &AppHandle) -> HashMap<String, String> {
+fn with_pack_cache<R>(app: &AppHandle, f: impl FnOnce(&HashMap<String, String>) -> R) -> R {
     if let Ok(guard) = pack_cache().read() {
         if let Some(map) = guard.as_ref() {
-            return map.clone();
+            return f(map);
         }
     }
-    let loaded = packs_dir(app)
+    let mut loaded = packs_dir(app)
         .map(|d| read_all_from_disk(&d))
         .unwrap_or_default();
-    if let Ok(mut guard) = pack_cache().write() {
-        if let Some(existing) = guard.as_ref() {
-            return existing.clone();
-        }
-        *guard = Some(loaded.clone());
+    loaded.shrink_to_fit();
+    match pack_cache().write() {
+        Ok(mut guard) => f(guard.get_or_insert(loaded)),
+        Err(_) => f(&loaded),
     }
-    loaded
 }
 
 #[tauri::command]
 pub fn pack_list_installed(app: AppHandle) -> Vec<String> {
-    let mut ids: Vec<String> = ensure_cache_populated(&app).into_keys().collect();
+    let mut ids: Vec<String> = with_pack_cache(&app, |m| m.keys().cloned().collect());
     ids.sort();
     ids
 }
 
 #[tauri::command]
 pub fn pack_read_all(app: AppHandle) -> HashMap<String, String> {
-    ensure_cache_populated(&app)
+    with_pack_cache(&app, |m| m.clone())
 }
 
 #[tauri::command]
 pub fn pack_read(app: AppHandle, id: String) -> Result<String, String> {
     let clean_id = validate_pack_id(&id)?;
-    let map = ensure_cache_populated(&app);
-    if let Some(cached) = map.get(clean_id) {
-        return Ok(cached.clone());
+    if let Some(cached) = with_pack_cache(&app, |m| m.get(clean_id).cloned()) {
+        return Ok(cached);
     }
     // Fallback check on disk in case an external tool dropped a file after startup
     let path = packs_dir(&app)?.join(format!("{clean_id}.{PACK_EXT}"));
@@ -305,7 +302,7 @@ pub async fn pack_sync_from_server(
     let app_for_cache = app.clone();
     let already_installed: HashSet<String> =
         tauri::async_runtime::spawn_blocking(move || {
-            ensure_cache_populated(&app_for_cache).into_keys().collect()
+            with_pack_cache(&app_for_cache, |m| m.keys().cloned().collect())
         })
         .await
         .unwrap_or_default();

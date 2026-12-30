@@ -40,6 +40,14 @@ struct CachedImage {
 
 static CACHE: Mutex<Vec<CachedImage>> = Mutex::new(Vec::new());
 
+/// Drops cached downscaled wallpaper data URLs when idle memory reclamation runs.
+pub fn prune_cache() {
+    if let Ok(mut cache) = CACHE.lock() {
+        cache.clear();
+        cache.shrink_to_fit();
+    }
+}
+
 /// What Windows draws on one monitor.
 struct Wallpaper {
     path: Option<PathBuf>,

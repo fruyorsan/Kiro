@@ -373,6 +373,7 @@ fn prune_caches() {
         }
     }
     crate::attention::prune_dead_windows();
+    crate::wallpaper::prune_cache();
 }
 
 fn ram_saver_enabled(app: &tauri::AppHandle) -> bool {

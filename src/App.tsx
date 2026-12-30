@@ -8,7 +8,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { UpdateCheckResult } from "./updater";
 import "./App.css";
 import "./surfaces.css";
-import { initTheme } from "./theme";
+import { initTheme, STYLE_OPACITY } from "./theme";
 import { hydrateStorageFromSettings } from "./storage";
 import { PlayIcon, PauseIcon, SkipBackIcon, SkipForwardIcon, VolumeLowIcon, VolumeHighIcon, MusicNoteIcon } from "./icons";
 import { CompactMediaPlayer } from "./CompactMediaPlayer";
@@ -28,19 +28,22 @@ import { ConnectionsView } from "./components/ConnectionsView";
 import { NotchTour } from "./components/NotchTour";
 import { NotchWhatsNew } from "./components/NotchWhatsNew";
 import { useStopwatch } from "./hooks/useStopwatch";
-import { t as translate, useT, dateLocale } from "./i18n";
+import { t as translate, useT, dateLocale, currentLanguage } from "./i18n";
 import { NotchShelf, useShelf } from "./components/NotchShelf";
 import { NotchPhoneDrop } from "./components/NotchPhoneDrop";
 const NotchJarvis = lazy(() => import("./components/NotchJarvis"));
 import { parseCcLayout, parsePanelOrder, resolveCcLayout, type CcKind } from "./panelOrder";
 import { NotchProgressBorder } from "./components/NotchProgressBorder";
 import { WellbeingHubIcon, WellbeingHubPanel, type WellbeingTab } from "./components/FocusPomodoroPanel";
+import { SoundscapePanel } from "./components/SoundscapePanel";
+import { ATMOSFER_AUTO_POMO_KEY, soundscapeEngine } from "./soundscapeEngine";
+import { entitlementHasLifetime, entitlementHasTheme, getEntitlements } from "./store/entitlements";
 import { BreathPanel } from "./components/BreathPanel";
 import { bumpWaterIntake } from "./components/WaterTracker";
 import { usePomodoro, type PomodoroPhase } from "./hooks/usePomodoro";
 import { PET_PLAY_EVENT } from "./petBehaviour";
 import { SurfaceShape } from "./components/SurfaceShape";
-import { startLaunchPreview } from "./season";
+import { SEASON_SETTING, setSeasonTheme, startLaunchPreview } from "./season";
 // Loaded on demand so the ~105 KB season/pack renderer never sits in front of
 // the first paint of the notch. React starts the import on the first render
 // and swaps the layer in as soon as the chunk is evaluated.
@@ -107,7 +110,7 @@ import { usePrayerTimes } from "./hooks/usePrayerTimes";
 import { PRAYER_KEYS } from "./prayerTimes";
 import { setVisibleInterval, setRegionInterval } from "./hooks/visibleInterval";
 
-const AI_PROVIDERS = ["claude", "openai", "gemini", "openrouter", "groq", "deepseek", "mistral", "freebuff"] as const;
+const AI_PROVIDERS = ["claude", "openai", "gemini", "openrouter", "groq", "deepseek", "mistral", "xai", "perplexity", "freebuff"] as const;
 
 const AI_PROVIDER_LABELS: Record<string, string> = {
   claude: "Claude",
@@ -117,6 +120,8 @@ const AI_PROVIDER_LABELS: Record<string, string> = {
   groq: "Groq",
   deepseek: "DeepSeek",
   mistral: "Mistral",
+  xai: "Grok",
+  perplexity: "Perplexity",
   freebuff: "Freebuff",
 };
 
@@ -130,6 +135,8 @@ const AI_PROVIDER_ACCENTS: Record<string, string> = {
   groq: "#f55036",
   deepseek: "#4d6bfe",
   mistral: "#fa500f",
+  xai: "#e2e8f0",
+  perplexity: "#20b8cd",
   freebuff: "#a3c76a",
 };
 
@@ -146,6 +153,8 @@ const AI_KEY_SETTINGS: Record<string, string> = {
   groq: "kiro-ai-key-groq",
   deepseek: "kiro-ai-key-deepseek",
   mistral: "kiro-ai-key-mistral",
+  xai: "kiro-ai-key-xai",
+  perplexity: "kiro-ai-key-perplexity",
   freebuff: "kiro-ai-key-freebuff",
 };
 
@@ -157,6 +166,8 @@ const AI_MODEL_SETTINGS: Record<string, string> = {
   groq: "kiro-ai-model-groq",
   deepseek: "kiro-ai-model-deepseek",
   mistral: "kiro-ai-model-mistral",
+  xai: "kiro-ai-model-xai",
+  perplexity: "kiro-ai-model-perplexity",
   freebuff: "kiro-ai-model-freebuff",
 };
 
@@ -177,6 +188,8 @@ const AI_DEFAULT_MODELS: Record<string, string> = {
   groq: "llama-3.3-70b-versatile",
   deepseek: "deepseek-chat",
   mistral: "mistral-small-latest",
+  xai: "grok-3-mini",
+  perplexity: "sonar",
   // Freebuff's own default coding model.
   freebuff: "deepseek-v4.1-flash",
 };
@@ -189,6 +202,8 @@ const AI_KEY_PLACEHOLDERS: Record<string, string> = {
   groq: "gsk_...",
   deepseek: "sk-...",
   mistral: "...",
+  xai: "xai-...",
+  perplexity: "pplx-...",
   freebuff: "cb_...",
 };
 
@@ -207,6 +222,8 @@ const AI_MODEL_PRESETS: Record<string, string[]> = {
   groq: ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "qwen/qwen3-32b", "openai/gpt-oss-120b"],
   deepseek: ["deepseek-chat", "deepseek-reasoner"],
   mistral: ["mistral-small-latest", "mistral-large-latest", "open-mistral-nemo"],
+  xai: ["grok-3-mini", "grok-3", "grok-2-vision-1212"],
+  perplexity: ["sonar", "sonar-pro", "sonar-reasoning-pro"],
   freebuff: [
     "deepseek-v4.1-flash",
     "deepseek-v4.1-flash-fast",
@@ -753,7 +770,7 @@ function App() {
   const [wellbeingTab, setWellbeingTab] = useState<WellbeingTab>(() => {
     try {
       const v = localStorage.getItem("kiro-wellbeing-tab");
-      return v === "breath" || v === "water" ? v : "pomodoro";
+      return v === "breath" || v === "water" || v === "soundscape" ? v : "pomodoro";
     } catch {
       return "pomodoro";
     }
@@ -773,6 +790,11 @@ function App() {
   const [jarvisPinned, setJarvisPinned] = useState(false);
   const [jarvisBusy, setJarvisBusy] = useState(false);
   const [jarvisInputFocused, setJarvisInputFocused] = useState(false);
+  const [shelfPinned, setShelfPinned] = useState(false);
+  const [shelfPickerOpen, setShelfPickerOpen] = useState(false);
+  const [shelfActivityHeld, setShelfActivityHeld] = useState(false);
+  const [aiCopied, setAiCopied] = useState(false);
+  const [aiModelTick, setAiModelTick] = useState(0);
   useEffect(() => {
     let lanOn = false;
     let cloudOn = false;
@@ -930,6 +952,7 @@ function App() {
   // switched) while a request was in flight, the late reply must not repopulate
   // the answer we just dropped for memory, or show up under a different provider.
   const aiRequestRef = useRef(0);
+  const aiHistoryRef = useRef<Array<{ role: "user" | "assistant"; content: string }>>([]);
   // Id of the stream currently allowed to write into `aiAnswer`. Deltas from an
   // old/aborted request carry a different id and are ignored.
   const aiStreamRef = useRef<string | null>(null);
@@ -1162,11 +1185,17 @@ function App() {
         prompt,
         images: images.map((image) => image.dataUrl),
         streamId,
+        history: aiHistoryRef.current.slice(-6),
       });
       if (request !== aiRequestRef.current) return;
       // Authoritative final text: trims edges and covers providers without
       // streaming (Claude CLI).
       setAiAnswer(answer);
+      aiHistoryRef.current = [
+        ...aiHistoryRef.current.slice(-6),
+        { role: "user", content: prompt },
+        { role: "assistant", content: answer },
+      ];
       setAiPrompt("");
       setAiImages([]);
     } catch (error) {
@@ -1331,6 +1360,7 @@ function App() {
       setAiError(null);
       setAiNotice(null);
       setAiAnswer("");
+      aiHistoryRef.current = [];
       // No key yet? Show the setup right away instead of letting the first
       // question fail. Claude may still run through its local CLI, so only the
       // HTTP-only providers force the setup. While the setup is already open,
@@ -1689,9 +1719,9 @@ function App() {
   }, []);
   const [ccLayout, setCcLayout] = useState(() => parseCcLayout(localStorage.getItem("kiro-cc-layout")));
   const ccResolved = resolveCcLayout(ccLayout);
-  // Control center pager: 0 is the tiles/actions/sliders page, 1 is the
-  // system/widgets page, 2 is Kiro Drop (QR phone file transfer), 3 is J.A.R.V.I.S.
-  const CC_PAGE_COUNT = 4;
+  // Control center pager: 0 is tiles/actions/sliders, 1 is widgets/power,
+  // 2 is Kiro Drop, 3 is J.A.R.V.I.S., 4 is PDF Converter & Shelf.
+  const CC_PAGE_COUNT = 5;
   const [ccPage, setCcPage] = useState(0);
   const [desktopWidgets, setDesktopWidgets] = useState<DesktopWidgetsState>({ enabled: [], positions: {} });
   const [powerConfirm, setPowerConfirm] = useState<null | "sleep" | "restart" | "shutdown">(null);
@@ -2248,7 +2278,11 @@ function App() {
     kiroMode === 'command-center' && ccPage === 2 && (phoneDropPinned || phoneDropPickerOpen);
   const jarvisHeld =
     kiroMode === 'command-center' && ccPage === 3 && (jarvisPinned || jarvisBusy || jarvisInputFocused);
-  const panelHeld = phoneDropHeld || jarvisHeld;
+  const shelfHeld =
+    kiroMode === 'command-center' &&
+    ccPage === 4 &&
+    (shelfPinned || shelfPickerOpen || shelfActivityHeld);
+  const panelHeld = phoneDropHeld || jarvisHeld || shelfHeld;
 
   useEffect(() => {
     if (kiroMode !== 'command-center' || ccPage !== 3 || !jarvisInputFocused) return;
@@ -2336,7 +2370,7 @@ function App() {
     const stops: { mode: typeof kiroMode; page?: number }[] = [];
     for (const m of availableNotchModes()) {
       if (m === 'status' || m === 'shelf') continue;
-      if (m === 'command-center') stops.push({ mode: m, page: 0 }, { mode: m, page: 1 }, { mode: m, page: 2 }, { mode: m, page: 3 });
+      if (m === 'command-center') stops.push({ mode: m, page: 0 }, { mode: m, page: 1 }, { mode: m, page: 2 }, { mode: m, page: 3 }, { mode: m, page: 4 });
       else stops.push({ mode: m });
     }
     return stops;
@@ -2359,9 +2393,11 @@ function App() {
     if (next.mode === 'command-center') {
       setCcPage(next.page ?? 0);
       setPhoneDropPinned(false);
+      setShelfPinned((next.page ?? 0) === 4);
       setCcView('main');
     } else {
       setPhoneDropPinned(false);
+      setShelfPinned(false);
     }
     setKiroMode(next.mode);
     return true;
@@ -2370,7 +2406,11 @@ function App() {
   const goCcPage = (dir: 1 | -1) => {
     setCcView('main');
     setPhoneDropPinned(false);
-    setCcPage((p) => (p + dir + CC_PAGE_COUNT) % CC_PAGE_COUNT);
+    setCcPage((p) => {
+      const next = (p + dir + CC_PAGE_COUNT) % CC_PAGE_COUNT;
+      setShelfPinned(next === 4);
+      return next;
+    });
   };
 
   const swipeStartRef = useRef<{ x: number; y: number; t: number; pointerId: number } | null>(null);
@@ -3475,11 +3515,49 @@ function App() {
     onDragEnter: () => {
       setIsHovered(true);
       setIsNotchHovered(true);
-      setKiroMode('shelf');
+      if (panelControlCenter) {
+        setKiroMode('command-center');
+        setCcView('main');
+        setShelfPinned(true);
+        setCcPage(4);
+      } else {
+        setKiroMode('shelf');
+      }
     },
     onDragLeave: collapseAfterShelfDrag,
-    onDrop: () => setKiroMode('shelf'),
+    onDrop: () => {
+      if (panelControlCenter) {
+        setKiroMode('command-center');
+        setCcView('main');
+        setShelfPinned(true);
+        setCcPage(4);
+      } else {
+        setKiroMode('shelf');
+      }
+    },
   });
+
+  // Keep shelfHeld reactive without touching `shelf` before its declaration.
+  useEffect(() => {
+    setShelfActivityHeld(
+      shelf.dropActive ||
+        shelf.converting ||
+        !!shelf.convertSession ||
+        shelf.compressOpen ||
+        shelfDrag.current.active
+    );
+  }, [shelf.dropActive, shelf.converting, shelf.convertSession, shelf.compressOpen]);
+
+  // Sync Kiro Atmosfer auto-play with Pomodoro focus (Lifetime only).
+  useEffect(() => {
+    if (localStorage.getItem(ATMOSFER_AUTO_POMO_KEY) !== "true") return;
+    if (!entitlementHasLifetime(getEntitlements())) return;
+    if (pomo.running && pomo.phase === "focus") {
+      soundscapeEngine.start();
+    } else {
+      soundscapeEngine.stopAll();
+    }
+  }, [pomo.running, pomo.phase]);
 
   // Hovering away used to always reopen the quick settings panel, so an item
   // dropped on the shelf looked like it had vanished: the shelf was still one
@@ -3745,9 +3823,9 @@ function App() {
     if (kiroMode === 'whats-new') return 420;
     if (kiroMode === 'agent') return 340;
     if (kiroMode === 'shelf') {
-      if (shelf.convertSession) return Math.max(400, Math.min(150 + shelf.items.length * 78, 520));
-      if (shelf.dropActive && shelf.dropConvertible) return Math.max(370, Math.min(150 + shelf.items.length * 78, 520));
-      return Math.max(330, Math.min(150 + shelf.items.length * 78, 520));
+      // Keep exact same dimensions as command-center so switching never jumps.
+      const totalWidgets = statusWidgets.left.length + statusWidgets.right.length;
+      return Math.max(390, Math.min(200 + totalWidgets * 65, 480)) + dualClockExtra;
     }
     if (isCalendarMode) return Math.max(calendarColumn && showClockColumn ? 480 : calendarColumn ? 310 : 270, 140 + dualClockExtra);
     if (kiroMode === 'command-center' && (isHovered || panelHeld)) {
@@ -3789,6 +3867,7 @@ function App() {
     if (wellbeingVisible) {
       if (wellbeingTab === "breath") return 316;
       if (wellbeingTab === "water") return 284;
+      if (wellbeingTab === "soundscape") return 296;
       return 304;
     }
     if (pomoAlertVisible || waterReminderVisible) return 86;
@@ -3796,13 +3875,11 @@ function App() {
     if (kiroMode === 'whats-new') return 272;
     if (kiroMode === 'agent') return agentActivity?.ask ? 184 : agentActivity?.detail ? 160 : 130;
     if (kiroMode === 'shelf') {
-      // Roomy enough to actually aim at a card, read its size badge and hit the
-      // save button without the panel folding shut under the pointer.
-      const hasUnsaved = shelf.items.some((i) => i.tempConverted);
-      if (shelf.convertSession) return shelf.compressOpen ? 286 : 224;
-      if (shelf.dropActive && shelf.dropConvertible) return shelf.items.length === 0 ? 134 : 214;
-      if (shelf.items.length === 0) return 168;
-      return hasUnsaved ? 248 : 214;
+      const tileRows = Math.ceil(ccResolved.tiles.length / 2);
+      const tilesH = tileRows ? tileRows * 42 + (tileRows - 1) * 10 + 14 : 0;
+      const buttonsH = ccResolved.buttons.length ? 44 : 0;
+      const slidersH = ccResolved.sliders.length ? ccResolved.sliders.length * 22 + (ccResolved.sliders.length - 1) * 12 + 14 : 0;
+      return Math.max(220, 46 + tilesH + buttonsH + slidersH);
     }
     if (kiroMode === 'calendar') return calendarColumn ? (caldav.connected ? 372 : 330) : 262;
     if (kiroMode === 'command-center') {
@@ -3828,7 +3905,7 @@ function App() {
 
   const isCalendarMode = kiroMode === 'calendar';
   // Calendar, command center and shelf are big, dense panels; glass styles thicken the fill for them
-  const isPanelOpen = (isHovered || phoneDropHeld) && (isCalendarMode || kiroMode === 'command-center' || kiroMode === 'shelf' || kiroMode === 'whats-new' || kiroMode === 'tour' || kiroMode === 'agent');
+  const isPanelOpen = (isHovered || panelHeld) && (isCalendarMode || kiroMode === 'command-center' || kiroMode === 'shelf' || kiroMode === 'whats-new' || kiroMode === 'tour' || kiroMode === 'agent');
 
   // Album tints the whole notch, collapsed pill included. The expanded state
   // reads --kiro-bg-expanded and the muted/border vars live on :root, so all
@@ -4821,6 +4898,60 @@ function App() {
                             </button>
                           </div>
                         </div>
+                        {!aiSetup && (
+                          <div className="ai-tool-row">
+                            <button
+                              type="button"
+                              className="ai-model-pill"
+                              data-tick={aiModelTick}
+                              title={currentLanguage() === "tr" ? "Modeli değiştir" : "Switch model"}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const presets = AI_MODEL_PRESETS[aiProvider] ?? [];
+                                if (!presets.length) return;
+                                const key = AI_MODEL_SETTINGS[aiProvider];
+                                const cur = localStorage.getItem(key) || AI_DEFAULT_MODELS[aiProvider] || presets[0];
+                                const next = presets[(presets.indexOf(cur) + 1) % presets.length];
+                                localStorage.setItem(key, next);
+                                invoke("save_setting", { key, value: next }).catch(() => {});
+                                setAiModelTick((v) => v + 1);
+                              }}
+                            >
+                              {localStorage.getItem(AI_MODEL_SETTINGS[aiProvider]) || AI_DEFAULT_MODELS[aiProvider]}
+                            </button>
+                            <div className="ai-tool-btns">
+                              {aiAnswer && (
+                                <button
+                                  type="button"
+                                  className="ai-mini-btn"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void navigator.clipboard.writeText(aiAnswer).then(() => {
+                                      setAiCopied(true);
+                                      window.setTimeout(() => setAiCopied(false), 1200);
+                                    }).catch(() => {});
+                                  }}
+                                >
+                                  {aiCopied ? "✓" : currentLanguage() === "tr" ? "Kopyala" : "Copy"}
+                                </button>
+                              )}
+                              {(aiAnswer || aiHistoryRef.current.length > 0) && (
+                                <button
+                                  type="button"
+                                  className="ai-mini-btn"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    aiHistoryRef.current = [];
+                                    setAiAnswer("");
+                                    setAiError(null);
+                                  }}
+                                >
+                                  {currentLanguage() === "tr" ? "Yeni" : "New"}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
                         {aiSetup ? (
                           <form
                             className="ai-setup"
@@ -5053,6 +5184,9 @@ function App() {
                               setBreathPinned(false);
                             }}
                           />
+                        }
+                        soundscapeContent={
+                          <SoundscapePanel onOpenStore={() => void openStoreWindow()} />
                         }
                       />
                     )}
@@ -5335,6 +5469,41 @@ function App() {
                             onDndChange: (en) => setDndActive(en),
                             onVolumeChange: (val) => setVolume(val),
                             onBrightnessChange: (val) => setCurrentBrightness(val),
+                            onSetTheme: (theme) => {
+                              if (entitlementHasTheme(getEntitlements(), theme)) {
+                                setSeasonTheme(theme);
+                                invoke("save_setting", { key: SEASON_SETTING, value: theme }).catch(() => {});
+                              }
+                            },
+                            onSetStyle: (style) => {
+                              if (style === "noir" && !entitlementHasLifetime(getEntitlements())) return;
+                              localStorage.setItem("kiro-theme-style", style);
+                              invoke("save_setting", { key: "kiro-theme-style", value: style }).catch(() => {});
+                              const op = STYLE_OPACITY[style];
+                              if (op !== undefined) {
+                                localStorage.setItem("kiro-theme-opacity", String(op));
+                                invoke("save_setting", { key: "kiro-theme-opacity", value: String(op) }).catch(() => {});
+                              }
+                            },
+                            onSoundscape: (channel, enabled) => {
+                              if (!enabled || channel === "all") {
+                                if (!enabled) soundscapeEngine.stopAll();
+                                else if (entitlementHasLifetime(getEntitlements())) soundscapeEngine.start();
+                                else soundscapeEngine.startPreview(15_000);
+                                return;
+                              }
+                              soundscapeEngine.toggleChannel(channel, true);
+                              if (!entitlementHasLifetime(getEntitlements())) {
+                                soundscapeEngine.startPreview(15_000);
+                              }
+                            },
+                            onOpenDrop: () => {
+                              setJarvisPinned(false);
+                              setJarvisInputFocused(false);
+                              setCcView('main');
+                              setShelfPinned(true);
+                              setCcPage(4);
+                            },
                           }}
                           contextSnapshot={{
                             battery: batteryLevel,
@@ -5349,6 +5518,58 @@ function App() {
                           }}
                         />
                       </Suspense>
+                    </div>
+                    ) : ccPage === 4 ? (
+                    <div className="cc-page cc-page-shelf">
+                      <NotchShelf
+                        panelRef={shelf.panelRef}
+                        items={shelf.items}
+                        dropActive={shelf.dropActive}
+                        dropConvertible={shelf.dropConvertible}
+                        dropZone={shelf.dropZone}
+                        convertSession={shelf.convertSession}
+                        converting={shelf.converting}
+                        convertError={shelf.convertError}
+                        compressOpen={shelf.compressOpen}
+                        onCompressOpenChange={shelf.setCompressOpen}
+                        onConvert={shelf.runConvert}
+                        onCancelConvert={shelf.cancelConvert}
+                        onOpenConvertForItem={shelf.openConvertForItem}
+                        onPickImages={(paths) => shelf.openConvertSession(paths)}
+                        onPickerOpenChange={setShelfPickerOpen}
+                        onSaveItem={shelf.saveItem}
+                        onReorder={shelf.reorder}
+                        onRemove={shelf.remove}
+                        onClear={shelf.clear}
+                        pinned={shelfPinned}
+                        onTogglePin={() => setShelfPinned((v) => !v)}
+                        onClose={() => {
+                          setShelfPinned(false);
+                          setShelfPickerOpen(false);
+                          setCcPage(0);
+                        }}
+                        onDragOutStart={() => {
+                          clearTimeout(shelfCollapseTimer.current);
+                          shelfDrag.current.active = true;
+                        }}
+                        onDragOutEnd={() => {
+                          shelfDrag.current = { active: false, until: Date.now() + 2500 };
+                          deferShelfCollapse();
+                        }}
+                        onSendToPhone={(paths) => {
+                          void invoke("phone_drop_lan_add_files", { paths })
+                            .then(() => {
+                              setShelfPinned(false);
+                              setPhoneDropActive(true);
+                              setPhoneDropPinned(true);
+                              setCcView('main');
+                              setCcPage(2);
+                              setKiroMode('command-center');
+                              setIsHovered(true);
+                            })
+                            .catch(() => {});
+                        }}
+                      />
                     </div>
                     ) : ccPage === 2 ? (
                     <div className="cc-page cc-page-pdrop">
@@ -5584,7 +5805,7 @@ function App() {
                               aria-selected={ccPage === index}
                               aria-label={t("cc.pageLabel", { n: index + 1 })}
                               className={`cc-pager-dot${ccPage === index ? ' active' : ''}`}
-                              onClick={(e) => { e.stopPropagation(); setCcView('main'); setPhoneDropPinned(false); setCcPage(index); }}
+                              onClick={(e) => { e.stopPropagation(); setCcView('main'); setPhoneDropPinned(false); setShelfPinned(index === 4); setCcPage(index); }}
                             />
                           ))}
                         </div>
@@ -5901,6 +6122,23 @@ function FreebuffIcon() {
   );
 }
 
+function XaiIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+    </svg>
+  );
+}
+
+function PerplexityIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 2v20M4.5 6.5l7.5 5 7.5-5M4.5 17.5l7.5-5 7.5 5" />
+      <rect x="6" y="7" width="12" height="10" rx="1.5" />
+    </svg>
+  );
+}
+
 function AiProviderIcon({ provider }: { provider: string }) {
   if (provider === "openai") return <OpenAiIcon />;
   if (provider === "gemini") return <GeminiIcon />;
@@ -5908,6 +6146,8 @@ function AiProviderIcon({ provider }: { provider: string }) {
   if (provider === "groq") return <GroqIcon />;
   if (provider === "deepseek") return <DeepSeekIcon />;
   if (provider === "mistral") return <MistralIcon />;
+  if (provider === "xai") return <XaiIcon />;
+  if (provider === "perplexity") return <PerplexityIcon />;
   if (provider === "freebuff") return <FreebuffIcon />;
   return <ClaudeIcon />;
 }

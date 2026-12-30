@@ -3,13 +3,16 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
   Check,
+  Copy,
   Crown,
   Loader2,
   Mic,
   MicOff,
   Pin,
+  RotateCcw,
   Send,
   Sparkles,
+  Trash2,
   Volume2,
   VolumeX,
   X,
@@ -54,7 +57,39 @@ interface JarvisContextSnapshot {
   mediaPlaying?: boolean;
 }
 
-type JarvisPhase = "idle" | "connecting" | "preparing" | "listening" | "transcribing" | "thinking" | "speaking";
+type JarvisPhase =
+  | "idle"
+  | "connecting"
+  | "preparing"
+  | "listening"
+  | "transcribing"
+  | "thinking"
+  | "speaking";
+
+type JarvisVoicePersona = "andrew" | "brian" | "ava" | "classic";
+
+const VOICE_ORDER: JarvisVoicePersona[] = ["andrew", "brian", "ava", "classic"];
+const VOICE_LABELS: Record<JarvisVoicePersona, string> = {
+  andrew: "Andrew",
+  brian: "Brian",
+  ava: "Ava",
+  classic: "Classic",
+};
+
+function readVoicePersona(): JarvisVoicePersona {
+  const saved = (localStorage.getItem("kiro-jarvis-voice") || "andrew").toLowerCase();
+  return (VOICE_ORDER as string[]).includes(saved) ? (saved as JarvisVoicePersona) : "andrew";
+}
+
+function base64ToArrayBuffer(b64: string): ArrayBuffer {
+  const bin = atob(b64);
+  const len = bin.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
 
 export interface NotchJarvisProps {
   pinned: boolean;
@@ -94,7 +129,7 @@ const TR_HINT_WORDS = new Set([
   "merhaba", "nasil", "nasıl", "lutfen", "lütfen", "tamam", "evet", "hayir", "hayır",
   "tesekkur", "teşekkür", "kamera", "hesap", "ekran", "goster", "göster", "durdur",
   "sonraki", "onceki", "önceki", "sesi", "ac", "aç", "kapat", "gir", "uygulamasina",
-  "uygulamasına",
+  "uygulamasına", "atmosfer", "yagmur", "yağmur", "somine", "şömine", "okyanus",
 ]);
 
 const EN_HINT_WORDS = new Set([
@@ -139,33 +174,49 @@ export function NotchJarvis({
   const [quota, setQuota] = useState<JarvisQuota | null>(null);
   const [expired, setExpired] = useState(false);
   const [muted, setMuted] = useState(() => localStorage.getItem("kiro-jarvis-muted") === "true");
+  const [voice, setVoice] = useState<JarvisVoicePersona>(readVoicePersona);
   const [input, setInput] = useState("");
-  const [lastUserText, setLastUserText] = useState("");
-  const [replyText, setReplyText] = useState("");
+  const [turns, setTurns] = useState<JarvisHistoryItem[]>([]);
   const [chips, setChips] = useState<string[]>([]);
   const [errorText, setErrorText] = useState<string | null>(null);
-  const [level, setLevel] = useState(0);
+  const [copiedReply, setCopiedReply] = useState(false);
   const [pendingPower, setPendingPower] = useState<"restart" | "shutdown" | null>(null);
 
   const historyRef = useRef<JarvisHistoryItem[]>([]);
+  const lastSpeakRef = useRef<{ text: string; lang: "tr" | "en" } | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const orbCoreRef = useRef<HTMLSpanElement | null>(null);
+  const feedRef = useRef<HTMLDivElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const audioSrcRef = useRef<AudioBufferSourceNode | null>(null);
   const rafRef = useRef<number | null>(null);
+  const ttsSeqRef = useRef(0);
   const aliveRef = useRef(true);
   const stoppingMicRef = useRef(false);
+  const phaseRef = useRef<JarvisPhase>(phase);
+  const voiceRef = useRef<JarvisVoicePersona>(voice);
   const hooksRef = useRef(actionHooks);
   const ctxRef = useRef(contextSnapshot);
+  phaseRef.current = phase;
+  voiceRef.current = voice;
   hooksRef.current = actionHooks;
   ctxRef.current = contextSnapshot;
 
-  const stopAudioPlayback = useCallback(() => {
+  const setOrbScaleDirect = useCallback((lvl: number) => {
+    const el = orbCoreRef.current;
+    if (!el) return;
+    const s = (1 + Math.min(0.18, Math.max(0, lvl) * 0.22)).toFixed(3);
+    el.style.transform = `scale3d(${s}, ${s}, 1)`;
+  }, []);
+
+  const stopCurrentSource = useCallback(() => {
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     }
     if (audioSrcRef.current) {
       try {
+        audioSrcRef.current.onended = null;
         audioSrcRef.current.stop();
         audioSrcRef.current.disconnect();
       } catch {
@@ -173,8 +224,13 @@ export function NotchJarvis({
       }
       audioSrcRef.current = null;
     }
-    setLevel(0);
-  }, []);
+    setOrbScaleDirect(0);
+  }, [setOrbScaleDirect]);
+
+  const stopAudioPlayback = useCallback(() => {
+    ttsSeqRef.current += 1;
+    stopCurrentSource();
+  }, [stopCurrentSource]);
 
   const ensureAudioCtx = useCallback((): AudioContext | null => {
     try {
@@ -200,72 +256,90 @@ export function NotchJarvis({
     onBusyChange?.(busy);
   }, [phase, onBusyChange]);
 
+  useEffect(() => {
+    const el = feedRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [turns, errorText, chips, pendingPower]);
+
   const playCloudTts = useCallback(
-    async (text: string, overrideLang?: "tr" | "en") => {
-      if (muted || !text.trim()) {
+    async (text: string, overrideLang?: "tr" | "en", forcePlay = false) => {
+      if ((!forcePlay && muted) || !text.trim()) {
         if (aliveRef.current) setPhase("idle");
         return;
       }
+      const seq = ++ttsSeqRef.current;
       try {
         const ttsLang = overrideLang ?? detectMessageLang(text, langCode);
         const res = await invoke<{ mime: string; dataB64: string }>("jarvis_tts", {
           text,
           lang: ttsLang,
+          voice: voiceRef.current,
         });
-        if (!aliveRef.current || !res?.dataB64 || !res?.mime) {
-          if (aliveRef.current) setPhase("idle");
+        if (!aliveRef.current || seq !== ttsSeqRef.current || !res?.dataB64 || !res?.mime) {
+          if (aliveRef.current && seq === ttsSeqRef.current) setPhase("idle");
           return;
         }
-        stopAudioPlayback();
-        const bin = atob(res.dataB64);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        stopCurrentSource();
+        const arrayBuf = base64ToArrayBuffer(res.dataB64);
         const ctx = ensureAudioCtx();
         if (!ctx) {
-          if (aliveRef.current) setPhase("idle");
+          if (aliveRef.current && seq === ttsSeqRef.current) setPhase("idle");
           return;
         }
         if (ctx.state === "suspended") {
           await ctx.resume().catch(() => {});
         }
-        const decoded = await ctx.decodeAudioData(bytes.buffer.slice(0));
-        if (!aliveRef.current) return;
-        const compressor = ctx.createDynamicsCompressor();
-        compressor.threshold.value = -18;
-        compressor.knee.value = 24;
-        compressor.ratio.value = 3;
-        compressor.attack.value = 0.005;
-        compressor.release.value = 0.15;
+        const decoded = await ctx.decodeAudioData(arrayBuf);
+        if (!aliveRef.current || seq !== ttsSeqRef.current) return;
+
+        // Clean transparent signal path: no DynamicsCompressorNode (eliminates MP3 pumping/vocoder sheen)
+        const gainNode = ctx.createGain();
+        gainNode.gain.value = 0.96;
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 64;
+        analyser.smoothingTimeConstant = 0.72;
         const data = new Uint8Array(analyser.frequencyBinCount);
+
         const src = ctx.createBufferSource();
         src.buffer = decoded;
-        src.connect(compressor);
-        compressor.connect(analyser);
-        analyser.connect(ctx.destination);
+        src.connect(gainNode);
+        gainNode.connect(ctx.destination);
+        // Side-branch analyser so audio output stays untouched
+        src.connect(analyser);
+
         audioSrcRef.current = src;
         setPhase("speaking");
-        const tick = () => {
+        let lastFrameMs = 0;
+        const tick = (nowMs: number) => {
           if (!aliveRef.current || !audioSrcRef.current) return;
-          analyser.getByteFrequencyData(data);
-          let sum = 0;
-          for (let i = 0; i < data.length; i++) sum += data[i];
-          setLevel(Math.min(1, sum / (data.length * 145)));
+          if (nowMs - lastFrameMs >= 32) {
+            lastFrameMs = nowMs;
+            analyser.getByteFrequencyData(data);
+            let sum = 0;
+            for (let i = 0; i < data.length; i++) sum += data[i];
+            setOrbScaleDirect(Math.min(1, sum / (data.length * 145)));
+          }
           rafRef.current = requestAnimationFrame(tick);
         };
         rafRef.current = requestAnimationFrame(tick);
         src.onended = () => {
-          stopAudioPlayback();
-          if (aliveRef.current) setPhase("idle");
+          stopCurrentSource();
+          try {
+            gainNode.disconnect();
+            analyser.disconnect();
+          } catch {
+            /* ignore */
+          }
+          if (aliveRef.current && seq === ttsSeqRef.current) setPhase("idle");
         };
         src.start(0);
-      } catch {
-        stopAudioPlayback();
-        if (aliveRef.current) setPhase("idle");
+      } catch (err) {
+        console.warn("[jarvis] tts playback failed:", err);
+        stopCurrentSource();
+        if (aliveRef.current && seq === ttsSeqRef.current) setPhase("idle");
       }
     },
-    [ensureAudioCtx, langCode, muted, stopAudioPlayback],
+    [ensureAudioCtx, langCode, muted, setOrbScaleDirect, stopCurrentSource],
   );
 
   const collectContext = useCallback(async (): Promise<JarvisContextSnapshot> => {
@@ -296,8 +370,8 @@ export function NotchJarvis({
       setErrorText(null);
       setPendingPower(null);
       setChips([]);
-      setLastUserText(message);
       setInput("");
+      setTurns((prev) => [...prev.slice(-5), { role: "user", content: message }]);
       setPhase("thinking");
 
       try {
@@ -322,12 +396,14 @@ export function NotchJarvis({
             setExpired(true);
           }
         }
-        setReplyText(res.reply);
+        const assistantItem: JarvisHistoryItem = { role: "assistant", content: res.reply };
+        setTurns((prev) => [...prev.slice(-5), assistantItem]);
         historyRef.current = [
           ...historyRef.current.slice(-6),
           { role: "user", content: message },
-          { role: "assistant", content: res.reply },
+          assistantItem,
         ];
+        lastSpeakRef.current = { text: res.speak || res.reply, lang: turnLang };
         if (Array.isArray(res.actions) && res.actions.length > 0) {
           const outcome = await executeJarvisActions(res.actions, hooksRef.current, turnLang === "tr");
           if (!aliveRef.current) return;
@@ -354,13 +430,13 @@ export function NotchJarvis({
         }
       }
     },
-    [collectContext, expired, isTr, langCode, muted, playCloudTts, stopAudioPlayback, t],
+    [collectContext, ensureAudioCtx, expired, langCode, muted, playCloudTts, stopAudioPlayback, t],
   );
 
   const stopMicAndTranscribe = useCallback(async () => {
     if (stoppingMicRef.current) return;
     stoppingMicRef.current = true;
-    setLevel(0);
+    setOrbScaleDirect(0);
     setPhase("transcribing");
     setErrorText(null);
     try {
@@ -399,15 +475,23 @@ export function NotchJarvis({
     } finally {
       stoppingMicRef.current = false;
     }
-  }, [langCode, submitMessage, t]);
+  }, [langCode, setOrbScaleDirect, submitMessage, t]);
 
   const toggleMic = useCallback(async () => {
     if (expired) return;
-    if (phase === "listening") {
+    const curPhase = phaseRef.current;
+    if (curPhase === "listening") {
       await stopMicAndTranscribe();
       return;
     }
-    if (phase === "thinking" || phase === "transcribing" || phase === "connecting" || phase === "preparing") return;
+    if (
+      curPhase === "thinking" ||
+      curPhase === "transcribing" ||
+      curPhase === "connecting" ||
+      curPhase === "preparing"
+    ) {
+      return;
+    }
     stopAudioPlayback();
     setErrorText(null);
     setPendingPower(null);
@@ -416,10 +500,9 @@ export function NotchJarvis({
       if (!sttReady) {
         if (!aliveRef.current) return;
         setPhase("preparing");
-        setReplyText(t("jarvis.preparingHint"));
+        setTurns((prev) => [...prev.slice(-5), { role: "assistant", content: t("jarvis.preparingHint") }]);
         await invoke("jarvis_prepare_stt");
         if (!aliveRef.current) return;
-        setReplyText("");
       }
       stoppingMicRef.current = false;
       await invoke("jarvis_mic_start");
@@ -430,7 +513,29 @@ export function NotchJarvis({
       setErrorText(msg.includes("mic_missing") ? t("jarvis.err.noMic") : t("jarvis.err.micFailed"));
       setPhase("idle");
     }
-  }, [expired, phase, stopAudioPlayback, stopMicAndTranscribe, t]);
+  }, [expired, stopAudioPlayback, stopMicAndTranscribe, t]);
+
+  // Push-to-talk / toggle with Space when input isn't focused
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== "Space" || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      const el = document.activeElement as HTMLElement | null;
+      if (
+        el &&
+        (el.tagName === "INPUT" ||
+          el.tagName === "TEXTAREA" ||
+          el.tagName === "SELECT" ||
+          el.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      ensureAudioCtx();
+      void toggleMic();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [ensureAudioCtx, toggleMic]);
 
   // Initialize session once when Jarvis mounts (zero network calls while closed!)
   useEffect(() => {
@@ -448,23 +553,40 @@ export function NotchJarvis({
         setPhase("idle");
       });
 
+    let disposed = false;
     let unLevel: (() => void) | undefined;
     let unAuto: (() => void) | undefined;
     let unExp: (() => void) | undefined;
     listen<number>("jarvis-mic-level", (ev) => {
-      if (aliveRef.current) setLevel(ev.payload);
-    }).then((fn) => { unLevel = fn; }).catch(() => {});
+      if (aliveRef.current) setOrbScaleDirect(ev.payload);
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unLevel = fn;
+      })
+      .catch(() => {});
     listen("jarvis-mic-autostop", () => {
       if (aliveRef.current) void stopMicAndTranscribe();
-    }).then((fn) => { unAuto = fn; }).catch(() => {});
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unAuto = fn;
+      })
+      .catch(() => {});
     listen("jarvis-trial-expired", () => {
       if (aliveRef.current) {
         setExpired(true);
         setPhase("idle");
       }
-    }).then((fn) => { unExp = fn; }).catch(() => {});
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unExp = fn;
+      })
+      .catch(() => {});
 
     return () => {
+      disposed = true;
       aliveRef.current = false;
       unLevel?.();
       unAuto?.();
@@ -473,7 +595,11 @@ export function NotchJarvis({
       onBusyChange?.(false);
       onInputFocusChange?.(false);
       if (audioCtxRef.current) {
-        try { void audioCtxRef.current.close(); } catch { /* ignore */ }
+        try {
+          void audioCtxRef.current.close();
+        } catch {
+          /* ignore */
+        }
         audioCtxRef.current = null;
       }
       void invoke("jarvis_mic_cancel").catch(() => {});
@@ -488,6 +614,43 @@ export function NotchJarvis({
     setMuted(next);
     localStorage.setItem("kiro-jarvis-muted", String(next));
     if (next) stopAudioPlayback();
+  };
+
+  const cycleVoice = () => {
+    const idx = VOICE_ORDER.indexOf(voice);
+    const next = VOICE_ORDER[(idx + 1) % VOICE_ORDER.length];
+    setVoice(next);
+    localStorage.setItem("kiro-jarvis-voice", next);
+  };
+
+  const clearChat = () => {
+    stopAudioPlayback();
+    setTurns([]);
+    setChips([]);
+    setErrorText(null);
+    setPendingPower(null);
+    historyRef.current = [];
+    lastSpeakRef.current = null;
+    if (phase === "speaking") setPhase("idle");
+  };
+
+  const lastAssistantText = [...turns].reverse().find((x) => x.role === "assistant")?.content || "";
+
+  const copyLastReply = async () => {
+    if (!lastAssistantText) return;
+    try {
+      await navigator.clipboard.writeText(lastAssistantText);
+      setCopiedReply(true);
+      window.setTimeout(() => setCopiedReply(false), 1200);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const replayLast = () => {
+    if (!lastSpeakRef.current) return;
+    ensureAudioCtx();
+    void playCloudTts(lastSpeakRef.current.text, lastSpeakRef.current.lang, true);
   };
 
   const confirmPower = async () => {
@@ -511,11 +674,20 @@ export function NotchJarvis({
 
   const isLifetime = Boolean(quota?.unlimited || quota?.tier === "lifetime");
   const isLowTrial = !isLifetime && quota?.remainingSec != null && quota.remainingSec <= 600;
-  const orbScale = 1 + Math.min(0.18, level * 0.22);
 
   const quickPrompts = isTr
-    ? ["Sistem durumu", "Müziği durdur", "5 dk sayaç"]
-    : ["System status", "Pause music", "5m timer"];
+    ? [
+        "Sistem durumu",
+        contextSnapshot?.mediaPlaying ? "Müziği durdur" : "Sonraki şarkı",
+        "5 dk sayaç",
+        "Yağmur sesi",
+      ]
+    : [
+        "System status",
+        contextSnapshot?.mediaPlaying ? "Pause music" : "Next track",
+        "5m timer",
+        "Rain sound",
+      ];
 
   return (
     <div
@@ -532,7 +704,11 @@ export function NotchJarvis({
           <span className="jarvis-status-text">{statusLabel}</span>
         </div>
         <div className="jarvis-hud-actions">
-          {!isLifetime && quota?.remainingSec != null ? (
+          {isLifetime ? (
+            <span className="jarvis-tier-pill is-lifetime" title="Lifetime Pro">
+              ∞ PRO
+            </span>
+          ) : quota?.remainingSec != null ? (
             <span
               className={`jarvis-tier-pill${isLowTrial ? " is-low" : ""}`}
               title={t("jarvis.trialTip")}
@@ -542,12 +718,20 @@ export function NotchJarvis({
           ) : null}
           <button
             type="button"
+            className="jarvis-voice-pill"
+            title={isTr ? "Ses karakterini değiştir" : "Switch voice persona"}
+            onClick={cycleVoice}
+          >
+            {VOICE_LABELS[voice]}
+          </button>
+          <button
+            type="button"
             className="jarvis-icon-btn"
             aria-label={muted ? t("jarvis.unmute") : t("jarvis.mute")}
             title={muted ? t("jarvis.unmute") : t("jarvis.mute")}
             onClick={toggleMute}
           >
-            {muted ? <VolumeX size={13} strokeWidth={2} /> : <Volume2 size={13} strokeWidth={2} />}
+            {muted ? <VolumeX size={12.5} strokeWidth={2} /> : <Volume2 size={12.5} strokeWidth={2} />}
           </button>
           <button
             type="button"
@@ -556,7 +740,7 @@ export function NotchJarvis({
             title={t("drop.pin")}
             onClick={onTogglePin}
           >
-            <Pin size={12.5} strokeWidth={2} />
+            <Pin size={12} strokeWidth={2} />
           </button>
           <button
             type="button"
@@ -565,7 +749,7 @@ export function NotchJarvis({
             title={t("ai.close")}
             onClick={onClose}
           >
-            <X size={13} strokeWidth={2.2} />
+            <X size={12.5} strokeWidth={2.2} />
           </button>
         </div>
       </div>
@@ -592,6 +776,7 @@ export function NotchJarvis({
               type="button"
               className={`jarvis-orb is-${phase}`}
               aria-label={phase === "listening" ? t("jarvis.stopMic") : t("jarvis.startMic")}
+              title={isTr ? "Konuş (Space)" : "Speak (Space)"}
               onClick={() => {
                 ensureAudioCtx();
                 void toggleMic();
@@ -602,65 +787,108 @@ export function NotchJarvis({
                 <circle className="jarvis-ring-ticks" cx="60" cy="60" r="44" />
                 <circle className="jarvis-ring-inner" cx="60" cy="60" r="32" />
               </svg>
-              <span
-                className="jarvis-orb-core"
-                style={{ transform: `scale(${orbScale.toFixed(3)})` }}
-              >
-                {phase === "thinking" || phase === "transcribing" || phase === "connecting" || phase === "preparing" ? (
-                  <Loader2 size={18} className="jarvis-spin" />
+              <span ref={orbCoreRef} className="jarvis-orb-core">
+                {phase === "thinking" ||
+                phase === "transcribing" ||
+                phase === "connecting" ||
+                phase === "preparing" ? (
+                  <Loader2 size={17} className="jarvis-spin" />
                 ) : phase === "listening" ? (
-                  <MicOff size={18} strokeWidth={2.2} />
+                  <MicOff size={17} strokeWidth={2.2} />
                 ) : (
-                  <Mic size={18} strokeWidth={2.2} />
+                  <Mic size={17} strokeWidth={2.2} />
                 )}
               </span>
             </button>
 
-            <div className="jarvis-readout">
-              {lastUserText && (
-                <div className="jarvis-user-line">“{lastUserText}”</div>
-              )}
-              <div className={`jarvis-reply-line${errorText ? " is-error" : ""}`}>
-                {errorText || replyText || t("jarvis.hint")}
-              </div>
-              {chips.length > 0 && (
-                <div className="jarvis-chips">
-                  {chips.map((c, idx) => (
-                    <span className="jarvis-action-chip" key={`${c}-${idx}`}>
-                      <Check size={10} strokeWidth={2.5} />
-                      {c}
+            <div className="jarvis-readout-wrap">
+              <div ref={feedRef} className="jarvis-readout">
+                {turns.length === 0 && !errorText ? (
+                  <div className="jarvis-reply-line is-hint">{t("jarvis.hint")}</div>
+                ) : (
+                  turns.map((turn, idx) => (
+                    <div
+                      key={idx}
+                      className={turn.role === "user" ? "jarvis-user-line" : "jarvis-reply-line"}
+                    >
+                      {turn.role === "user" ? `“${turn.content}”` : turn.content}
+                    </div>
+                  ))
+                )}
+                {errorText && <div className="jarvis-reply-line is-error">{errorText}</div>}
+                {chips.length > 0 && (
+                  <div className="jarvis-chips">
+                    {chips.map((c, idx) => (
+                      <span className="jarvis-action-chip" key={`${c}-${idx}`}>
+                        <Check size={10} strokeWidth={2.5} />
+                        {c}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {pendingPower && (
+                  <div className="jarvis-confirm-bar">
+                    <span>
+                      {pendingPower === "restart"
+                        ? t("cc.power.confirmRestart")
+                        : t("cc.power.confirmShutdown")}
                     </span>
-                  ))}
-                </div>
-              )}
-              {pendingPower && (
-                <div className="jarvis-confirm-bar">
-                  <span>
-                    {pendingPower === "restart"
-                      ? t("cc.power.confirmRestart")
-                      : t("cc.power.confirmShutdown")}
-                  </span>
-                  <button
-                    type="button"
-                    className="jarvis-confirm-btn"
-                    onClick={() => setPendingPower(null)}
-                  >
-                    {t("cc.power.confirmCancel")}
-                  </button>
-                  <button
-                    type="button"
-                    className="jarvis-confirm-btn is-danger"
-                    onClick={() => void confirmPower()}
-                  >
-                    {t("cc.power.confirmYes")}
-                  </button>
+                    <button
+                      type="button"
+                      className="jarvis-confirm-btn"
+                      onClick={() => setPendingPower(null)}
+                    >
+                      {t("cc.power.confirmCancel")}
+                    </button>
+                    <button
+                      type="button"
+                      className="jarvis-confirm-btn is-danger"
+                      onClick={() => void confirmPower()}
+                    >
+                      {t("cc.power.confirmYes")}
+                    </button>
+                  </div>
+                )}
+              </div>
+              {(lastSpeakRef.current || lastAssistantText || turns.length > 0) && (
+                <div className="jarvis-stage-tools">
+                  {lastSpeakRef.current && (
+                    <button
+                      type="button"
+                      className="jarvis-tool-btn"
+                      title={isTr ? "Son yanıtı tekrar dinle" : "Replay last response"}
+                      onClick={replayLast}
+                    >
+                      <RotateCcw size={10.5} strokeWidth={2} />
+                    </button>
+                  )}
+                  {lastAssistantText && (
+                    <button
+                      type="button"
+                      className="jarvis-tool-btn"
+                      title={isTr ? "Yanıtı kopyala" : "Copy reply"}
+                      onClick={() => void copyLastReply()}
+                    >
+                      {copiedReply ? <Check size={10.5} strokeWidth={2.3} /> : <Copy size={10.5} strokeWidth={2} />}
+                    </button>
+                  )}
+                  {turns.length > 0 && (
+                    <button
+                      type="button"
+                      className="jarvis-tool-btn"
+                      title={isTr ? "Sohbeti temizle" : "Clear chat"}
+                      onClick={clearChat}
+                    >
+                      <Trash2 size={10.5} strokeWidth={2} />
+                    </button>
+                  )}
                 </div>
               )}
             </div>
           </div>
 
           {/* Quick prompts row */}
-          {!lastUserText && !replyText && (
+          {turns.length === 0 && (
             <div className="jarvis-quick-row">
               {quickPrompts.map((p) => (
                 <button

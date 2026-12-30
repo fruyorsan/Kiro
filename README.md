@@ -175,7 +175,7 @@ including everything released later, plus **unlimited J.A.R.V.I.S. (Beta)**
 (free tier includes 1 hour/day), **Kiro Boost+** (the forced GPU profile, Game
 DVR off and a higher process priority while you play), the audio-reactive glow,
 **Kiro Remote** and **Kiro Drop Cloud** with Live Universal Clipboard.
-**Christmas Sale (ends Jan 1): ₺189 / ~$4.99** (normally ₺215 / $5.99) — [Buy with CHRISTMAS26](https://buy.polar.sh/polar_cl_qHZCqyazjtSRRg3WBf0TW1gYZqC9G97Dy934f4c9x9W?discount_code=CHRISTMAS26).
+**Christmas Sale (ends Jan 1): ₺199 / ~$4.99** (normally ₺215 / $5.99) — [Buy with CHRISTMAS27](https://buy.polar.sh/polar_cl_qHZCqyazjtSRRg3WBf0TW1gYZqC9G97Dy934f4c9x9W?discount_code=CHRISTMAS27).
 Single themes are ₺99 ($2.99) each and the pets pack is ₺149 ($4.49). Keys are
 issued by Polar and pasted in Settings → Store.
 
@@ -608,6 +608,25 @@ bun run tauri dev
 ```
 
 `bun run tauri build` makes a release build. Before a pull request, read [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## What's new in 1.20.48
+
+- **Starlight Nocturne (free theme) &amp; Obsidian Noir style.** Added the free
+  Starlight Nocturne theme with its companion wolf pet, a Free Themes showcase
+  in Store &amp; Appearance, and the Obsidian Noir VIP surface style.
+- **Kiro Atmosphere.** Zero-asset 4-channel procedural focus soundscape studio
+  (Rain, Focus, Fireplace, Ocean) inside the Wellbeing hub with optional
+  Pomodoro auto-play.
+- **J.A.R.V.I.S. (Beta) polish.** Selectable voice personas
+  (`Andrew` / `Brian` / `Ava` / `Classic`), fixed TTS audio playback (no longer
+  blocked by CSP) and faster Edge Neural timeouts, cleaner non-overlapping HUD
+  header, Space push-to-talk, Groq fast STT fallback, and theme/style/soundscape/shelf
+  actions.
+- **AI, Shelf, Widgets &amp; Theme fixes.** Added Grok (xAI) and Perplexity AI
+  providers, multi-turn AI memory, collapsible `<think>` blocks, Control Center
+  page 5 PDF &amp; Shelf converter (with swipe navigation), 3-mode desktop
+  widget looks without clipped outer shadows, and smoother theme corner/bauble/glow
+  open/close transitions.
 
 ## What's new in 1.20.47
 

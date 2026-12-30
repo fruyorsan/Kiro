@@ -32,7 +32,7 @@ import {
  */
 export const PRICES_URL = "https://fruyorsan.github.io/Kiro/prices.json";
 
-const CACHE_KEY = "kiro-store-prices-v3";
+const CACHE_KEY = "kiro-store-prices-v4";
 // Short enough that a sale (or its removal) reaches installed copies quickly;
 // the document is a few KB of static JSON on a CDN.
 const REFRESH_MS = 2 * 60 * 1000;
@@ -43,7 +43,27 @@ const REFRESH_MS = 2 * 60 * 1000;
  * ignored, so the compiled catalog is what the user sees until the site has
  * been updated. Bump it together with the price change.
  */
-const MIN_FILE_DATE = "2026-12-22";
+const MIN_FILE_DATE = "2026-12-29";
+
+const DEFAULT_PRICE_FILE: PriceFile = {
+  updated: "2026-12-29",
+  products: {
+    "fb370747-6e44-4de6-807e-46ec5fdbedfc": {
+      price: "₺215",
+      usd: "~$5.99",
+      doner: "≈ 1 zurna 🌯",
+      sale: {
+        price: "₺199",
+        usd: "~$4.99",
+        oldPrice: "₺215",
+        startsAt: "2026-12-26T00:00:00+03:00",
+        endsAt: "2027-01-01T23:59:59+03:00",
+        checkoutUrl:
+          "https://buy.polar.sh/polar_cl_qHZCqyazjtSRRg3WBf0TW1gYZqC9G97Dy934f4c9x9W?discount_code=CHRISTMAS27",
+      },
+    },
+  },
+};
 
 export interface SaleOverride {
   /** Price shown while the sale window is active. */
@@ -179,7 +199,7 @@ export function applyPriceFile(file: PriceFile | null, now = Date.now()): StoreP
   // Ignore a file that predates this build's prices: a stale site copy (or a
   // cache written by the previous version) would otherwise put the old label
   // back after a price change shipped inside the app.
-  if (file?.updated && file.updated < MIN_FILE_DATE) file = null;
+  if (!file || (file.updated && file.updated < MIN_FILE_DATE)) file = DEFAULT_PRICE_FILE;
   const overrides = file?.products ?? {};
   const product = (p: StoreProduct) => withPrice(p, overrides[p.id], now);
   return {

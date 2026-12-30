@@ -13,6 +13,8 @@ import {
   Flame,
   HardDrive,
   Landmark,
+  Layers,
+  ListChecks,
   Lock,
   MemoryStick,
   Minus,
@@ -105,27 +107,75 @@ function formatMMSS(totalSec: number): string {
   return `${mm}:${ss}`;
 }
 
+function formatUptime(secs: number): string {
+  if (!Number.isFinite(secs) || secs <= 0) return "—";
+  const h = Math.floor(secs / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  return h > 0 ? `${h}s ${m}d` : `${m}d`;
+}
+
+function playPomoChime() {
+  try {
+    const ctx = new AudioContext();
+    const now = ctx.currentTime;
+    const playTone = (freq: number, startOffset: number, dur: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, now + startOffset);
+      gain.gain.setValueAtTime(0.001, now + startOffset);
+      gain.gain.exponentialRampToValueAtTime(0.14, now + startOffset + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + startOffset + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + startOffset);
+      osc.stop(now + startOffset + dur + 0.02);
+    };
+    playTone(587.33, 0, 0.35);
+    playTone(880, 0.22, 0.55);
+    window.setTimeout(() => {
+      void ctx.close().catch(() => {});
+    }, 1500);
+  } catch {
+    /* ignore */
+  }
+}
+
+type WidgetLook = "card" | "clear" | "minimal";
+const LOOK_ORDER: WidgetLook[] = ["card", "clear", "minimal"];
+
 function ClockWidget() {
   const [now, setNow] = useState(() => new Date());
   const [time24h, setTime24h] = useState(
     () => localStorage.getItem("kiro-time-format-24h") !== "false"
   );
+  const [minimalFoot, setMinimalFoot] = useState(
+    () => localStorage.getItem("kiro-widget-clock-minimal") === "true"
+  );
 
   useEffect(() => {
+    let disposed = false;
+    let unlistenFn: (() => void) | undefined;
     invoke<Record<string, unknown>>("load_settings")
       .then((s) => {
-        if ("kiro-time-format-24h" in s) {
+        if (!disposed && "kiro-time-format-24h" in s) {
           setTime24h(String(s["kiro-time-format-24h"]) !== "false");
         }
       })
       .catch(() => {});
-    const unlisten = listen<{ key: string; value: unknown }>("settings-changed", (e) => {
+    listen<{ key: string; value: unknown }>("settings-changed", (e) => {
       if (e.payload.key === "kiro-time-format-24h") {
         setTime24h(String(e.payload.value) !== "false");
       }
-    });
+    })
+      .then((f) => {
+        if (disposed) f();
+        else unlistenFn = f;
+      })
+      .catch(() => {});
     return () => {
-      unlisten.then((f) => f());
+      disposed = true;
+      unlistenFn?.();
     };
   }, []);
 
@@ -154,7 +204,18 @@ function ClockWidget() {
         {isDay ? <Sun size={11} /> : <Moon size={11} />}
         <span>{now.toLocaleDateString(dateLocale(), { weekday: "short" })}</span>
       </div>
-      <div className="dw-clock-time">
+      <div
+        className="dw-clock-time"
+        data-no-drag
+        style={{ cursor: "pointer" }}
+        onClick={() => {
+          const next = !minimalFoot;
+          setMinimalFoot(next);
+          try {
+            localStorage.setItem("kiro-widget-clock-minimal", String(next));
+          } catch {}
+        }}
+      >
         <span>
           {hh}
           <span className="dw-clock-colon">:</span>
@@ -165,9 +226,11 @@ function ClockWidget() {
       </div>
       <div className="dw-clock-foot">
         <div className="dw-clock-date">{dateText}</div>
-        <div className="dw-bar-track" style={{ height: 3 }}>
-          <div className="dw-bar-fill is-day" style={{ width: `${dayPct}%` }} />
-        </div>
+        {!minimalFoot && (
+          <div className="dw-bar-track" style={{ height: 3 }}>
+            <div className="dw-bar-fill is-day" style={{ width: `${dayPct}%` }} />
+          </div>
+        )}
       </div>
     </div>
   );
@@ -175,8 +238,16 @@ function ClockWidget() {
 
 function WeatherWidget() {
   const t = useT();
-  const { temperature, weatherCondition, weatherIcon: WeatherIcon, cityName, tempUnit } =
-    useWeather(true);
+  const {
+    temperature,
+    weatherCondition,
+    weatherIcon: WeatherIcon,
+    cityName,
+    tempUnit,
+    tempMax,
+    tempMin,
+    humidity,
+  } = useWeather(true);
   const unit = tempUnit === "fahrenheit" ? "°F" : "°C";
 
   return (
@@ -185,6 +256,7 @@ function WeatherWidget() {
       <div className="dw-content">
         <div className="dw-kicker">
           <span>{t("widget.weather")}</span>
+          {humidity !== null && <span className="dw-weather-extra">{humidity}%</span>}
         </div>
         <div className="dw-weather-main">
           <div className="dw-weather-temp">{temperature !== null ? `${temperature}${unit}` : "—"}</div>
@@ -194,7 +266,11 @@ function WeatherWidget() {
         </div>
         <div className="dw-weather-foot">
           <span className="dw-weather-city">{cityName || "—"}</span>
-          <span className="dw-weather-cond">{weatherCondition || ""}</span>
+          <span className="dw-weather-cond">
+            {tempMax !== null && tempMin !== null
+              ? `↑${tempMax}° ↓${tempMin}°`
+              : weatherCondition || ""}
+          </span>
         </div>
       </div>
     </>
@@ -211,19 +287,22 @@ function SystemWidget() {
     net_down: 0,
     uptime_secs: 0,
   });
+  const [cpuHist, setCpuHist] = useState<number[]>([]);
 
   useEffect(() => {
     let alive = true;
     const poll = () => {
-      if (document.hidden) return;
       invoke<SystemMetrics>("get_system_metrics")
         .then((res) => {
-          if (alive) setM(res);
+          if (!alive) return;
+          setM(res);
+          const v = Math.max(0, Math.min(100, Math.round(res.cpu)));
+          setCpuHist((prev) => [...prev.slice(-15), v]);
         })
         .catch(() => {});
     };
-    poll();
-    const id = window.setInterval(poll, 3000);
+    if (!document.hidden) poll();
+    const id = setVisibleInterval(poll, 3000);
     return () => {
       alive = false;
       window.clearInterval(id);
@@ -232,13 +311,35 @@ function SystemWidget() {
 
   const cpuPct = Math.max(0, Math.min(100, Math.round(m.cpu)));
   const ramPct = Math.max(0, Math.min(100, Math.round(m.ram)));
+  const sparkPoints = useMemo(() => {
+    if (cpuHist.length < 2) return "";
+    const step = 100 / Math.max(1, cpuHist.length - 1);
+    return cpuHist.map((v, i) => `${(i * step).toFixed(1)},${(20 - (v / 100) * 18).toFixed(1)}`).join(" ");
+  }, [cpuHist]);
 
   return (
     <div className="dw-content">
       <div className="dw-kicker">
         <Cpu size={11} />
         <span>{t("widget.system")}</span>
+        <span className="dw-sys-uptime">{formatUptime(m.uptime_secs)}</span>
       </div>
+      {sparkPoints && (
+        <svg className="dw-sys-spark" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true">
+          <polyline
+            fill="none"
+            stroke="var(--kiro-highlight, #60a5fa)"
+            strokeWidth="1.6"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+            points={sparkPoints}
+          />
+          <polygon
+            fill="color-mix(in srgb, var(--kiro-highlight, #60a5fa) 22%, transparent)"
+            points={`0,22 ${sparkPoints} 100,22`}
+          />
+        </svg>
+      )}
       <div className="dw-sys-bars">
         <div className="dw-sys-row">
           <div className="dw-sys-row-head">
@@ -300,10 +401,22 @@ function MediaWidget() {
               : [],
       }));
     };
-    invoke<MediaInfo | null>("get_media_info").then(apply).catch(() => {});
-    const unlisten = listen<MediaInfo>("media-update", (e) => apply(e.payload));
+    let disposed = false;
+    let unlistenFn: (() => void) | undefined;
+    invoke<MediaInfo | null>("get_media_info")
+      .then((next) => {
+        if (!disposed) apply(next);
+      })
+      .catch(() => {});
+    listen<MediaInfo>("media-update", (e) => apply(e.payload))
+      .then((f) => {
+        if (disposed) f();
+        else unlistenFn = f;
+      })
+      .catch(() => {});
     return () => {
-      unlisten.then((f) => f());
+      disposed = true;
+      unlistenFn?.();
     };
   }, []);
 
@@ -325,8 +438,22 @@ function MediaWidget() {
       )}
       <div className="dw-content">
         <div className="dw-media-wrap">
-          <div className="dw-media-art">
+          <div
+            className="dw-media-art"
+            data-no-drag
+            style={{ cursor: info.has_media ? "pointer" : "default" }}
+            onClick={() => {
+              if (info.has_media) invoke("open_lyrics_window").catch(() => {});
+            }}
+          >
             {art ? <img src={art} alt="" draggable={false} /> : <Music size={22} strokeWidth={1.7} />}
+            {info.is_playing && (
+              <span className="dw-eq" aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </span>
+            )}
           </div>
           <div className="dw-media-body">
             <div className="dw-media-meta">
@@ -375,6 +502,10 @@ function NoteWidget() {
   const t = useT();
   const [text, setText] = useState(() => localStorage.getItem(STICKY_NOTE_KEY) || "");
   const [savedLabel, setSavedLabel] = useState("");
+  const [checklistMode, setChecklistMode] = useState(
+    () => localStorage.getItem("kiro-widget-note-checklist") === "true"
+  );
+  const [newItemText, setNewItemText] = useState("");
   const saveTimer = useRef<number | undefined>(undefined);
   const flashTimer = useRef<number | undefined>(undefined);
 
@@ -383,10 +514,12 @@ function NoteWidget() {
   latestTextRef.current = text;
 
   useEffect(() => {
+    let disposed = false;
+    let unlistenFn: (() => void) | undefined;
     invoke<Record<string, unknown>>("load_settings")
       .then((s) => {
         const remote = s[STICKY_NOTE_KEY];
-        if (!pendingLocalRef.current && typeof remote === "string") {
+        if (!disposed && !pendingLocalRef.current && typeof remote === "string") {
           setText(remote);
           latestTextRef.current = remote;
           try {
@@ -395,16 +528,22 @@ function NoteWidget() {
         }
       })
       .catch(() => {});
-    const unlisten = listen<{ key: string; value: unknown }>("settings-changed", (e) => {
+    listen<{ key: string; value: unknown }>("settings-changed", (e) => {
       if (e.payload.key === STICKY_NOTE_KEY && typeof e.payload.value === "string") {
         // Ignore stale echoes while the user has newer unsaved text locally.
         if (pendingLocalRef.current && e.payload.value !== latestTextRef.current) return;
         setText(e.payload.value);
         latestTextRef.current = e.payload.value;
       }
-    });
+    })
+      .then((f) => {
+        if (disposed) f();
+        else unlistenFn = f;
+      })
+      .catch(() => {});
     return () => {
-      unlisten.then((f) => f());
+      disposed = true;
+      unlistenFn?.();
       window.clearTimeout(saveTimer.current);
       window.clearTimeout(flashTimer.current);
       // A close/disable inside the 400 ms debounce window must not drop the
@@ -437,19 +576,89 @@ function NoteWidget() {
     }, 400);
   };
 
+  const lines = text.split(/\r?\n/);
+
+  const toggleLine = (idx: number) => {
+    const nextLines = lines.map((line, i) => {
+      if (i !== idx) return line;
+      if (/^\[x\]\s*/i.test(line)) return line.replace(/^\[x\]\s*/i, "");
+      if (/^\[\s?\]\s*/.test(line)) return `[x] ${line.replace(/^\[\s?\]\s*/, "")}`;
+      return `[x] ${line}`;
+    });
+    persist(nextLines.join("\n"));
+  };
+
+  const addChecklistItem = () => {
+    const val = newItemText.trim();
+    if (!val) return;
+    setNewItemText("");
+    persist(text ? `${text.replace(/\s+$/, "")}\n${val}` : val);
+  };
+
   return (
     <div className="dw-content">
       <div className="dw-kicker">
         <StickyNote size={11} />
         <span>{t("widget.note")}</span>
+        <button
+          type="button"
+          data-no-drag
+          className={`dw-icon-btn${checklistMode ? " active" : ""}`}
+          style={{ width: 17, height: 17, marginLeft: "auto" }}
+          onClick={() => {
+            const next = !checklistMode;
+            setChecklistMode(next);
+            try {
+              localStorage.setItem("kiro-widget-note-checklist", String(next));
+            } catch {}
+          }}
+        >
+          <ListChecks size={10} />
+        </button>
       </div>
-      <textarea
-        data-no-drag
-        className="dw-note-textarea"
-        placeholder={t("widget.notePlaceholder")}
-        value={text}
-        onChange={(e) => persist(e.target.value)}
-      />
+      {checklistMode ? (
+        <div className="dw-checklist" data-no-drag>
+          <div className="dw-checklist-items">
+            {lines.filter((l) => l.trim().length > 0).map((line, idx) => {
+              const checked = /^\[x\]\s*/i.test(line);
+              const label = line.replace(/^\[[ xX]?\]\s*/, "");
+              return (
+                <button
+                  key={`${idx}-${label}`}
+                  type="button"
+                  className={`dw-checklist-row${checked ? " is-done" : ""}`}
+                  onClick={() => toggleLine(lines.indexOf(line))}
+                >
+                  <span className="dw-check-box">{checked ? "✓" : ""}</span>
+                  <span className="dw-check-label">{label}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="dw-checklist-add">
+            <input
+              type="text"
+              value={newItemText}
+              placeholder="+"
+              onChange={(e) => setNewItemText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") addChecklistItem();
+              }}
+            />
+            <button type="button" onClick={addChecklistItem}>
+              <Plus size={10} />
+            </button>
+          </div>
+        </div>
+      ) : (
+        <textarea
+          data-no-drag
+          className="dw-note-textarea"
+          placeholder={t("widget.notePlaceholder")}
+          value={text}
+          onChange={(e) => persist(e.target.value)}
+        />
+      )}
       <div className="dw-note-foot" data-no-drag>
         <span>{savedLabel || `${text.length}`}</span>
         <div className="dw-note-foot-right">
@@ -508,18 +717,28 @@ function WaterWidget() {
   }, []);
 
   useEffect(() => {
+    let disposed = false;
+    let unlistenFn: (() => void) | undefined;
     invoke<Record<string, unknown>>("load_settings")
-      .then((s) => applySync(s[WATER_SYNC_KEY]))
+      .then((s) => {
+        if (!disposed) applySync(s[WATER_SYNC_KEY]);
+      })
       .catch(() => {});
-    const unlisten = listen<{ key: string; value: unknown }>("settings-changed", (e) => {
+    listen<{ key: string; value: unknown }>("settings-changed", (e) => {
       if (e.payload.key === WATER_SYNC_KEY) applySync(e.payload.value);
-    });
-    const rollover = window.setInterval(() => {
+    })
+      .then((f) => {
+        if (disposed) f();
+        else unlistenFn = f;
+      })
+      .catch(() => {});
+    const rollover = setVisibleInterval(() => {
       const today = todayWaterKey();
       setState((prev) => (prev.day === today ? prev : { ...prev, day: today, ml: 0 }));
     }, 60_000);
     return () => {
-      unlisten.then((f) => f());
+      disposed = true;
+      unlistenFn?.();
       window.clearInterval(rollover);
     };
   }, [applySync]);
@@ -603,7 +822,7 @@ function CalendarWidget() {
   const [today, setToday] = useState(() => new Date());
 
   useEffect(() => {
-    const id = window.setInterval(() => {
+    const id = setVisibleInterval(() => {
       const n = new Date();
       setToday((prev) => (prev.getDate() === n.getDate() ? prev : n));
     }, 60_000);
@@ -696,6 +915,7 @@ function PomodoroWidget() {
         completedRef.current = true;
         endAtRef.current = null;
         setRunning(false);
+        playPomoChime();
         if (modeIdx === 0) setDoneCount((c) => Math.min(4, c + 1));
       }
     }, 250);
@@ -795,7 +1015,7 @@ function PrayerWidget() {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    const id = setVisibleInterval(() => setNowMs(Date.now()), 30_000);
     return () => window.clearInterval(id);
   }, []);
 
@@ -847,6 +1067,19 @@ function WidgetWindow() {
   const widgetId: DesktopWidgetId = isDesktopWidgetId(rawId) ? rawId : "clock";
   const [pinned, setPinned] = useState(false);
   const [locked, setLocked] = useState(false);
+  const [look, setLook] = useState<WidgetLook>(() => {
+    const saved = localStorage.getItem(`kiro-widget-look-${widgetId}`);
+    return saved === "clear" || saved === "minimal" ? saved : "card";
+  });
+
+  const cycleLook = () => {
+    const idx = LOOK_ORDER.indexOf(look);
+    const next = LOOK_ORDER[(idx + 1) % LOOK_ORDER.length];
+    setLook(next);
+    try {
+      localStorage.setItem(`kiro-widget-look-${widgetId}`, next);
+    } catch {}
+  };
 
   useEffect(() => {
     const cleanTheme = initTheme();
@@ -857,18 +1090,27 @@ function WidgetWindow() {
   }, []);
 
   useEffect(() => {
+    let disposed = false;
+    let unlistenFn: (() => void) | undefined;
     invoke<DesktopWidgetsState>("desktop_widgets_list")
       .then((s) => {
+        if (disposed) return;
         setPinned(!!s.positions?.[widgetId]?.pinned);
         setLocked(!!s.positions?.[widgetId]?.locked);
       })
       .catch(() => {});
-    const unlisten = listen<DesktopWidgetsState>("desktop-widgets-changed", (e) => {
+    listen<DesktopWidgetsState>("desktop-widgets-changed", (e) => {
       setPinned(!!e.payload.positions?.[widgetId]?.pinned);
       setLocked(!!e.payload.positions?.[widgetId]?.locked);
-    });
+    })
+      .then((f) => {
+        if (disposed) f();
+        else unlistenFn = f;
+      })
+      .catch(() => {});
     return () => {
-      unlisten.then((f) => f());
+      disposed = true;
+      unlistenFn?.();
     };
   }, [widgetId]);
 
@@ -898,13 +1140,21 @@ function WidgetWindow() {
   return (
     <div className="dw-root">
       <div
-        className={`dw-card${pinned ? " is-pinned" : ""}${locked ? " is-locked" : ""}`}
+        className={`dw-card dw-look-${look}${pinned ? " is-pinned" : ""}${locked ? " is-locked" : ""}`}
         onMouseDown={handleDragStart}
       >
         <div
           className={`dw-actions${pinned || locked ? " always-visible" : ""}`}
           data-no-drag
         >
+          <button
+            type="button"
+            className="dw-icon-btn"
+            title={look}
+            onClick={cycleLook}
+          >
+            <Layers size={10.5} />
+          </button>
           <button
             type="button"
             className={`dw-icon-btn${locked ? " is-lock-on" : ""}`}

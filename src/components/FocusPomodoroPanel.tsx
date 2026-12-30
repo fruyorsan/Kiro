@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { ChevronLeft, Minus, Pause, Play, Plus, RotateCcw, SkipForward, X } from "lucide-react";
-import { useT } from "../i18n";
+import { currentLanguage, useT } from "../i18n";
 import { WaterTracker } from "./WaterTracker";
 import {
   SESSIONS_BEFORE_LONG_BREAK,
@@ -9,7 +9,7 @@ import {
   type PomodoroState,
 } from "../hooks/usePomodoro";
 
-export type WellbeingTab = "pomodoro" | "breath" | "water";
+export type WellbeingTab = "pomodoro" | "breath" | "water" | "soundscape";
 
 interface HubIconProps {
   active: boolean;
@@ -69,6 +69,7 @@ interface PanelProps {
   onClose: () => void;
   formatTime: (seconds: number) => string;
   breathContent: ReactNode;
+  soundscapeContent?: ReactNode;
 }
 
 const PRESET_LABELS: Array<{ id: PomodoroPreset; labelKey?: string; text?: string }> = [
@@ -85,6 +86,7 @@ export function WellbeingHubPanel({
   onClose,
   formatTime,
   breathContent,
+  soundscapeContent,
 }: PanelProps) {
   const t = useT();
   const progressPct = pomo.totalSec > 0
@@ -138,6 +140,15 @@ export function WellbeingHubPanel({
             onClick={() => onTabChange("water")}
           >
             {t("cc.wellbeing.tabWater")}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "soundscape"}
+            className={`cc-wellbeing-tab ${tab === "soundscape" ? "active" : ""}`}
+            onClick={() => onTabChange("soundscape")}
+          >
+            {currentLanguage() === "tr" ? "Atmosfer" : "Atmosphere"}
           </button>
         </div>
 
@@ -304,6 +315,8 @@ export function WellbeingHubPanel({
         </div>
       ) : tab === "water" ? (
         <WaterTracker />
+      ) : tab === "soundscape" ? (
+        soundscapeContent ?? null
       ) : (
         breathContent
       )}

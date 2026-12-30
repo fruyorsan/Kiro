@@ -14,6 +14,8 @@ export function setVisibleInterval(handler: () => void, ms: number): number {
   return window.setInterval(() => {
     if (document.hidden) return;
     if (document.documentElement.classList.contains("perf-lite")) return;
+    const idleState = (window as unknown as { __kiroIdleState?: { frozen?: boolean } }).__kiroIdleState;
+    if (idleState?.frozen) return;
     handler();
   }, ms);
 }

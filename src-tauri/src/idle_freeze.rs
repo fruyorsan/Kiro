@@ -233,7 +233,7 @@ fn set_active(app: &AppHandle, on: bool) {
                 continue;
             }
             let _ = win.eval(&script);
-            if !always_on && !is_widget {
+            if (!always_on && !is_widget) || label == "main" {
                 set_memory_level(win, true);
                 if should_gc {
                     collect_garbage(win);
@@ -251,7 +251,7 @@ fn set_active(app: &AppHandle, on: bool) {
                 continue;
             }
             let _ = win.eval(&script);
-            if !always_on && !is_widget {
+            if (!always_on && !is_widget) || label == "main" {
                 set_memory_level(win, false);
             }
         }

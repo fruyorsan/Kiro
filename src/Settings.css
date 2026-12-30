@@ -1945,6 +1945,41 @@ input:checked + .slider:before {
   background: rgba(255, 255, 255, 0.85);
 }
 
+.style-preview-noir .style-tile-pill {
+  background:
+    radial-gradient(120% 100% at 50% 0%, rgba(206, 220, 248, 0.16), transparent 60%),
+    linear-gradient(180deg, #0b0d14 0%, #030407 100%);
+  box-shadow:
+    inset 0.5px 0 0 rgba(226, 236, 255, 0.34),
+    inset -0.5px 0 0 rgba(226, 236, 255, 0.34),
+    inset 0 -0.75px 0 rgba(226, 236, 255, 0.38);
+}
+
+.style-preview-noir .style-tile-pill i:first-child {
+  background: #fde68a;
+}
+
+.style-tile {
+  position: relative;
+}
+
+.style-tile-vip-badge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #fde68a;
+  background: rgba(15, 18, 28, 0.82);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+}
+
 .style-tile-label {
   font-size: 10.5px;
   font-weight: 600;
@@ -3818,6 +3853,7 @@ input:checked + .slider:before {
 .season-tone-eclipse .season-card-glyph { color: #dce6f5; }
 .season-tone-helios .season-card-glyph { color: #f5b935; }
 .season-tone-aurora .season-card-glyph { color: #8ff0e0; }
+.season-tone-celestial .season-card-glyph { color: #fde68a; }
 .season-tone-ember .season-card-glyph { color: #ff9a4a; }
 .season-tone-yozakura .season-card-glyph { color: #ffb3dd; }
 .season-tone-wave .season-card-glyph { color: #6eb4f0; }
@@ -3982,6 +4018,70 @@ input:checked + .slider:before {
   background: rgba(45, 212, 191, 0.15);
   border-color: rgba(94, 234, 212, 0.72);
   box-shadow: 0 4px 14px rgba(45, 212, 191, 0.24);
+}
+
+.season-tone-celestial.active {
+  background: rgba(99, 102, 241, 0.18);
+  border-color: rgba(253, 230, 138, 0.74);
+  box-shadow: 0 4px 14px rgba(99, 102, 241, 0.28);
+}
+
+.season-card-badge.is-free {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.48);
+  color: #6ee7b7;
+}
+
+.store-card-badge-new {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+.store-card-icon.store-tone-celestial {
+  color: #fde68a;
+  background: rgba(99, 102, 241, 0.18);
+}
+.store-card-icon.store-tone-aurora {
+  color: #6ee7b7;
+  background: rgba(45, 212, 191, 0.16);
+}
+.store-card-icon.store-tone-snow {
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.16);
+}
+.store-card-icon.store-tone-gilded {
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.16);
+}
+.store-card-icon.store-tone-eclipse {
+  color: #cbd5e1;
+  background: rgba(148, 163, 184, 0.16);
+}
+.store-card-icon.store-tone-helios {
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.16);
+}
+.store-card-icon.store-tone-rain {
+  color: #4ade80;
+  background: rgba(34, 197, 94, 0.16);
+}
+.store-card-icon.store-tone-leaves {
+  color: #fb923c;
+  background: rgba(249, 115, 22, 0.16);
+}
+.store-card-icon.store-tone-blossom {
+  color: #f9a8d4;
+  background: rgba(244, 114, 182, 0.16);
 }
 
 .season-card-label {

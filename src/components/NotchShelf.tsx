@@ -4,8 +4,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { AnimatePresence, Reorder } from "framer-motion";
-import { Check, Clipboard, Download, FolderInput, Loader2, Pin, SlidersHorizontal, Trash2, X, Zap } from "lucide-react";
-import { useT } from "../i18n";
+import { Check, Clipboard, Download, FolderInput, Loader2, Pin, SlidersHorizontal, Trash2, Upload, X, Zap } from "lucide-react";
+import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
+import { currentLanguage, useT } from "../i18n";
 
 export type ShelfItem = {
   id: string;
@@ -410,6 +411,7 @@ export function useShelf(windowLabel: string, enabled: boolean, persist: boolean
     reorder: setItems,
     remove,
     clear,
+    openConvertSession,
     openConvertForItem,
     runConvert,
     cancelConvert,
@@ -431,6 +433,8 @@ type Props = {
   onConvert: (opts: ConvertOptions) => void;
   onCancelConvert: () => void;
   onOpenConvertForItem: (item: ShelfItem) => void;
+  onPickImages?: (paths: string[]) => void;
+  onPickerOpenChange?: (open: boolean) => void;
   onSaveItem: (id: string) => Promise<void> | void;
   onReorder: (items: ShelfItem[]) => void;
   onRemove: (id: string) => void;
@@ -438,6 +442,9 @@ type Props = {
   onDragOutStart: () => void;
   onDragOutEnd: () => void;
   onSendToPhone?: (paths: string[]) => void;
+  pinned?: boolean;
+  onTogglePin?: () => void;
+  onClose?: () => void;
 };
 
 type ClipboardEntry = {
@@ -477,6 +484,8 @@ export function NotchShelf({
   onConvert,
   onCancelConvert,
   onOpenConvertForItem,
+  onPickImages,
+  onPickerOpenChange,
   onSaveItem,
   onReorder,
   onRemove,
@@ -484,13 +493,16 @@ export function NotchShelf({
   onDragOutStart,
   onDragOutEnd,
   onSendToPhone,
+  pinned,
+  onTogglePin,
+  onClose,
 }: Props) {
   const t = useT();
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [resetKey, setResetKey] = useState(0);
   const [scalePct, setScalePct] = useState<number | undefined>(undefined);
   const [keepFormat, setKeepFormat] = useState(false);
-  const [shelfTab, setShelfTab] = useState<"shelf" | "clipboard">("shelf");
+  const [shelfTab, setShelfTab] = useState<"shelf" | "convert" | "clipboard">("shelf");
   const [clipItems, setClipItems] = useState<ClipboardEntry[]>([]);
   const [clipCopiedId, setClipCopiedId] = useState<number | null>(null);
   const dragState = useRef<{ out: boolean } | null>(null);
@@ -499,6 +511,30 @@ export function NotchShelf({
   useEffect(() => {
     if (dropActive || convertSession) setShelfTab("shelf");
   }, [dropActive, convertSession]);
+
+  const pickImagesForConvert = async () => {
+    try {
+      onPickerOpenChange?.(true);
+      const selected = await openFileDialog({
+        multiple: true,
+        filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "bmp", "gif", "ico"] }],
+      });
+      if (!selected) return;
+      const paths = Array.isArray(selected) ? selected : [selected];
+      const valid = paths.filter((p): p is string => typeof p === "string" && p.length > 0);
+      if (valid.length > 0) {
+        if (onPickImages) onPickImages(valid);
+        else {
+          const match = items.find((i) => i.path === valid[0]);
+          if (match) onOpenConvertForItem(match);
+        }
+      }
+    } catch {
+      /* cancelled */
+    } finally {
+      onPickerOpenChange?.(false);
+    }
+  };
 
   useEffect(() => {
     let alive = true;
@@ -605,6 +641,15 @@ export function NotchShelf({
           </button>
           <button
             type="button"
+            className={`shelf-tab-btn${shelfTab === "convert" ? " active" : ""}`}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => setShelfTab("convert")}
+          >
+            <Zap size={11} />
+            <span>PDF</span>
+          </button>
+          <button
+            type="button"
             className={`shelf-tab-btn${shelfTab === "clipboard" ? " active" : ""}`}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => setShelfTab("clipboard")}
@@ -621,6 +666,30 @@ export function NotchShelf({
               onClick={() => invoke("clipboard_clear").catch(() => {})}
             >
               {t("shelf.clear")}
+            </button>
+          )}
+          {onTogglePin && (
+            <button
+              type="button"
+              className={`shelf-tab-btn${pinned ? " active" : ""}`}
+              style={{ marginLeft: "auto", padding: "2px 6px" }}
+              title={t("drop.pin")}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={onTogglePin}
+            >
+              <Pin size={10.5} />
+            </button>
+          )}
+          {onClose && (
+            <button
+              type="button"
+              className="shelf-tab-btn"
+              style={{ padding: "2px 6px", marginLeft: onTogglePin ? 2 : "auto" }}
+              title={t("ai.close")}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={onClose}
+            >
+              <X size={11} />
             </button>
           )}
         </div>
@@ -742,6 +811,23 @@ export function NotchShelf({
               {convertError && <div className="shelf-convert-error">{convertError}</div>}
             </>
           )}
+        </div>
+      ) : shelfTab === "convert" ? (
+        <div className="shelf-convert-picker-box">
+          <div className="shelf-convert-picker-hint">
+            {currentLanguage() === "tr"
+              ? "Görselleri PDF, JPG, PNG, WebP veya ICO formatına dönüştürün."
+              : "Convert images to PDF, JPG, PNG, WebP or ICO."}
+          </div>
+          <button
+            type="button"
+            className="shelf-chip primary"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => void pickImagesForConvert()}
+          >
+            <Upload size={11} />
+            <span>{currentLanguage() === "tr" ? "Görsel Seç" : "Pick Images"}</span>
+          </button>
         </div>
       ) : shelfTab === "clipboard" ? (
         clipItems.length === 0 ? (

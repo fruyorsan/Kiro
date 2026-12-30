@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { applyBackdrop, enableBackdrop, usesBackdrop, clearBackdrop } from "./backdrop";
 import { hydrateStorageFromSettings } from "./storage";
 import { applyGpuOffMode } from "./perfMode";
+import { entitlementHasLifetime, getEntitlements } from "./store/entitlements";
 
 // Convert a hex color string to rgba with a specified alpha
 function hexToRgba(hex: string, alpha: number): string {
@@ -113,7 +114,7 @@ export const THEME_PRESETS: ThemePreset[] = [
 
 export const DEFAULT_ACCENT_COLOR = "#0a84ff";
 
-export const THEME_STYLES = ["solid", "frosted", "liquid", "material", "obsidian"] as const;
+export const THEME_STYLES = ["solid", "frosted", "liquid", "material", "obsidian", "noir"] as const;
 
 // Background opacity each style is designed around; picking a style sets it, the slider can still change it.
 export const STYLE_OPACITY: Record<string, number> = {
@@ -122,6 +123,7 @@ export const STYLE_OPACITY: Record<string, number> = {
   liquid: 0.45,
   material: 0.96,
   obsidian: 0.88,
+  noir: 0.93,
 };
 
 const darkScheme = typeof window !== "undefined" && window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
@@ -230,7 +232,10 @@ export async function applyTheme(
 
   // Legacy Mode keeps the classic look: no glass or Material You, and monochrome highlights.
   const legacy = localStorage.getItem("kiro-legacy-mode") === "true";
-  const style = legacy ? "solid" : localStorage.getItem("kiro-theme-style") || "liquid";
+  const rawStyle = legacy ? "solid" : localStorage.getItem("kiro-theme-style") || "liquid";
+  // "noir" (Obsidian Noir) is exclusive to Lifetime holders.
+  const style =
+    rawStyle === "noir" && !entitlementHasLifetime(getEntitlements()) ? "obsidian" : rawStyle;
   root.classList.remove(...THEME_STYLES.map((s) => `style-${s}`));
   root.classList.add(`style-${(THEME_STYLES as readonly string[]).includes(style) ? style : "solid"}`);
 
@@ -514,11 +519,19 @@ export function initTheme(options: { backdrop?: boolean } = {}) {
     }
   });
 
+  // Re-evaluate Lifetime-gated surface style ("noir") when licenses load or change.
+  const licensePromise = listen('kiro-license-changed', () => {
+    if ((localStorage.getItem('kiro-theme-style') || '') === 'noir') {
+      applyThemeFromStorage();
+    }
+  });
+
   return () => {
     settingsPromise.then(f => f());
     accentPromise.then(f => f());
     externalPromise.then(f => f());
     monitorsPromise.then(f => f());
+    licensePromise.then(f => f());
     darkScheme?.removeEventListener('change', onSchemeChange);
     const root = document.documentElement;
     clearBackdrop(root);

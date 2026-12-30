@@ -15,6 +15,9 @@ export interface JarvisAction {
   id?: DesktopWidgetId;
   action?: "lock" | "sleep" | "restart" | "shutdown";
   text?: string;
+  theme?: string;
+  style?: string;
+  channel?: "rain" | "brown" | "fire" | "ocean" | "all";
 }
 
 export interface JarvisActionHooks {
@@ -24,6 +27,10 @@ export interface JarvisActionHooks {
   onDndChange?: (enabled: boolean) => void;
   onVolumeChange?: (value01: number) => void;
   onBrightnessChange?: (valuePct: number) => void;
+  onSetTheme?: (theme: string) => void;
+  onSetStyle?: (style: string) => void;
+  onSoundscape?: (channel: "rain" | "brown" | "fire" | "ocean" | "all", enabled: boolean) => void;
+  onOpenDrop?: () => void;
 }
 
 export interface JarvisActionResult {
@@ -270,6 +277,34 @@ export async function executeJarvisActions(
             await navigator.clipboard.writeText(String(act.text));
             executedChips.push(isTr ? "Kopyalandı" : "Copied");
           }
+          break;
+        }
+        case "set_theme": {
+          const theme = String(act.theme ?? "").trim();
+          if (theme) {
+            hooks.onSetTheme?.(theme);
+            executedChips.push(isTr ? `Tema: ${theme}` : `Theme: ${theme}`);
+          }
+          break;
+        }
+        case "set_style": {
+          const style = String(act.style ?? "").trim();
+          if (style) {
+            hooks.onSetStyle?.(style);
+            executedChips.push(isTr ? `Stil: ${style}` : `Style: ${style}`);
+          }
+          break;
+        }
+        case "soundscape": {
+          const ch = (act.channel ?? "rain") as "rain" | "brown" | "fire" | "ocean" | "all";
+          const en = Boolean(act.enabled ?? true);
+          hooks.onSoundscape?.(ch, en);
+          executedChips.push(en ? (isTr ? `Atmosfer: ${ch}` : `Atmosphere: ${ch}`) : (isTr ? "Atmosfer kapalı" : "Atmosphere off"));
+          break;
+        }
+        case "open_drop": {
+          hooks.onOpenDrop?.();
+          executedChips.push(isTr ? "PDF & Raf" : "PDF & Shelf");
           break;
         }
       }

@@ -61,6 +61,9 @@ interface WeatherState {
   temperature: number | null;
   weatherCondition: string;
   weatherIcon: ComponentType<LucideProps>;
+  tempMax: number | null;
+  tempMin: number | null;
+  humidity: number | null;
 }
 
 export interface ResolvedLocation {
@@ -106,7 +109,7 @@ async function fetchWeatherForCoords(
 ): Promise<WeatherState> {
   const unitParam = unit === "fahrenheit" ? "&temperature_unit=fahrenheit" : "";
   const response = await fetch(
-    `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,weather_code,is_day&timezone=auto${unitParam}`,
+    `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,relative_humidity_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto${unitParam}`,
   );
 
   if (!response.ok) {
@@ -123,11 +126,17 @@ async function fetchWeatherForCoords(
   const code = data.current.weather_code;
   const condition = WMO_CODES[code] || "Unknown";
   const isDay = data.current.is_day === 1;
+  const rawHum = data?.current?.relative_humidity_2m;
+  const rawMax = data?.daily?.temperature_2m_max?.[0];
+  const rawMin = data?.daily?.temperature_2m_min?.[0];
 
   return {
     temperature: temp,
     weatherCondition: condition,
     weatherIcon: getWeatherIcon(condition, isDay),
+    tempMax: typeof rawMax === "number" ? Math.round(rawMax) : null,
+    tempMin: typeof rawMin === "number" ? Math.round(rawMin) : null,
+    humidity: typeof rawHum === "number" ? Math.round(rawHum) : null,
   };
 }
 
@@ -245,6 +254,9 @@ export function useWeather(enabled: boolean) {
   const [tempUnit, setTempUnit] = useState<string>(
     () => localStorage.getItem("kiro-temp-unit") || "celsius",
   );
+  const [tempMax, setTempMax] = useState<number | null>(null);
+  const [tempMin, setTempMin] = useState<number | null>(null);
+  const [humidity, setHumidity] = useState<number | null>(null);
 
   const tempUnitRef = useRef(tempUnit);
   tempUnitRef.current = tempUnit;
@@ -276,6 +288,9 @@ export function useWeather(enabled: boolean) {
         setTemperature(result.temperature);
         setWeatherCondition(result.weatherCondition);
         setWeatherIcon(() => result.weatherIcon);
+        setTempMax(result.tempMax);
+        setTempMin(result.tempMin);
+        setHumidity(result.humidity);
         persistWeather(result.temperature, result.weatherCondition);
 
         // Update city name if resolved from IP geolocation
@@ -415,5 +430,8 @@ export function useWeather(enabled: boolean) {
     weatherIcon,
     cityName,
     tempUnit,
+    tempMax,
+    tempMin,
+    humidity,
   };
 }

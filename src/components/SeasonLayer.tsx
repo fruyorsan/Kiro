@@ -41,6 +41,7 @@ import { drawFrostSpread } from "./frostSpread";
 import { activatePackStyle, getLoadedPack, getPackVineFilter, useInstalledPacks } from "../packs/packStore";
 import { renderPerimeterLayersFromBlueprint } from "../packs/perimeterEngine";
 import { AURORA_BLUEPRINT } from "../packs/auroraBlueprint";
+import { CELESTIAL_BLUEPRINT } from "../packs/celestialBlueprint";
 import "../season.css";
 
 // The Rust idle freeze holds `window.requestAnimationFrame` while the machine
@@ -308,7 +309,7 @@ const DRIFT_BIN_PX = 2;
 const PERIM_PAD = 18;
 const STATIC_PAD_X = 36;
 const STATIC_PAD_Y = 56;
-const RASTER_CACHE_MAX = 2;
+const RASTER_CACHE_MAX = 6;
 const MOTION_PAINT_MS = 20;
 
 const BUILTIN_VINE_FILTERS: Partial<Record<SeasonEffect, string>> = {
@@ -316,6 +317,7 @@ const BUILTIN_VINE_FILTERS: Partial<Record<SeasonEffect, string>> = {
   eclipse: "drop-shadow(0 2px 5px rgba(0, 0, 0, 0.95)) drop-shadow(0 0 3px rgba(220, 232, 250, 0.28))",
   helios: "drop-shadow(0 1.5px 3px rgba(70, 40, 5, 0.55)) drop-shadow(0 0 6px rgba(245, 185, 53, 0.38))",
   aurora: "drop-shadow(0 1.5px 3px rgba(4, 14, 28, 0.7)) drop-shadow(0 0 6px rgba(46, 230, 166, 0.36)) drop-shadow(0 0 9px rgba(129, 140, 248, 0.24))",
+  celestial: "drop-shadow(0 1.5px 3px rgba(8, 9, 26, 0.8)) drop-shadow(0 0 5px rgba(129, 140, 248, 0.34)) drop-shadow(0 0 8px rgba(251, 191, 36, 0.2))",
 };
 
 function getVineFilter(season: SeasonEffect | null | undefined): string {
@@ -838,9 +840,9 @@ function naturalVineSpan(W: number, H: number, c: CornerRadii, m: ContourModel):
     // grows. It also climbs into both bottom corners and a little way up each
     // flank, so the growth looks like ivy that came over the edge instead of a
     // garland glued to one line. Asymmetric entry/exit keeps it grown, not drawn.
-    const cornerRun = clamp(H * 0.26, 22, 140);
-    const startRun = Math.min(rightLen, cornerRun * (0.7 + seededNoise(1, 3) * 0.9));
-    const endRun = Math.min(leftLen, cornerRun * (0.5 + seededNoise(2, 7) * 0.8));
+    const cornerRun = clamp(H * 0.22, 24, 76);
+    const startRun = Math.min(rightLen, cornerRun * (0.78 + seededNoise(1, 3) * 0.42));
+    const endRun = Math.min(leftLen, cornerRun * (0.78 + seededNoise(2, 7) * 0.42));
     const start = topLen + arcTR + Math.max(0, rightLen - startRun);
     const span = startRun + arcBR + botLen + arcBL + endRun;
     return [start, Math.min(span, total)];
@@ -850,9 +852,9 @@ function naturalVineSpan(W: number, H: number, c: CornerRadii, m: ContourModel):
     // Same panel, but docked to the bottom-right corner of the screen: now the
     // free edge is the TOP one. Mirrored walk: come up the left flank, over the
     // top edge, drop down the right flank.
-    const cornerRun = clamp(H * 0.26, 22, 140);
-    const startRun = Math.min(leftLen, cornerRun * (0.6 + seededNoise(3, 5) * 0.9));
-    const endRun = Math.min(rightLen, cornerRun * (0.5 + seededNoise(4, 9) * 0.8));
+    const cornerRun = clamp(H * 0.22, 24, 76);
+    const startRun = Math.min(leftLen, cornerRun * (0.78 + seededNoise(3, 5) * 0.42));
+    const endRun = Math.min(rightLen, cornerRun * (0.78 + seededNoise(4, 9) * 0.42));
     const start = topLen + arcTR + rightLen + arcBR + botLen + arcBL + Math.max(0, leftLen - startRun);
     const span = startRun + arcTL + topLen + arcTR + endRun;
     return [start, Math.min(span, total)];
@@ -884,6 +886,19 @@ function buildPerimeterLayers(
     const pack = getLoadedPack(season);
     if (!pack?.perimeter) return { staticSvg: "", dynamicSvg: "" };
     const res = renderPerimeterLayersFromBlueprint(pack.perimeter, W, H, c, m, uid, {
+      samplePerimeter,
+      perimeterLength,
+      contourSpan,
+      vineSpan,
+      naturalVineSpan,
+      seededNoise,
+      clamp,
+    }, motionLite);
+    return { staticSvg: res.staticSvg, dynamicSvg: res.dynamicSvg };
+  }
+
+  if (season === "celestial") {
+    const res = renderPerimeterLayersFromBlueprint(CELESTIAL_BLUEPRINT, W, H, c, m, uid, {
       samplePerimeter,
       perimeterLength,
       contourSpan,
@@ -952,7 +967,7 @@ function buildPerimeterLayers(
     : "#f0bd7a";
 
   const stemClose = vineClosed ? " Z" : "";
-  const fadePx = clamp(H * 0.55, 40, 210);
+  const fadePx = clamp(H * 0.16, 16, 36);
   const spanRamp = (t: number) => {
     const d = t * spanLen;
     const head = clamp(d / fadePx, 0, 1);
@@ -1027,7 +1042,7 @@ function buildPerimeterLayers(
   let ornT = 0;
   const pushOrn = (html: string) => {
     const op = fadeAt(ornT);
-    if (op < 0.72) return;
+    if (op < 0.38) return;
     ornaments.push(op >= 0.995 ? html : `<g opacity="${op.toFixed(3)}">${html}</g>`);
   };
   const leafShades =
@@ -1983,6 +1998,8 @@ export const SeasonLayer = memo(function SeasonLayer({
   const perimeterSvgRef = useRef<SVGSVGElement>(null);
   const rasterCacheRef = useRef<Map<string, RasterEntry>>(new Map());
   const rasterSeqRef = useRef(0);
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
 
   const clearRasterCache = () => {
     rasterSeqRef.current++;
@@ -2103,6 +2120,8 @@ export const SeasonLayer = memo(function SeasonLayer({
     motionH: number;
     motionCornersKey: string;
     lastMotionPaintAt: number;
+    pendingRasterW: number;
+    pendingRasterH: number;
     isMotionActive: boolean;
     /** Whether the current theme has an active dynamic SVG overlay. */
     hasDynamic: boolean;
@@ -2290,6 +2309,8 @@ export const SeasonLayer = memo(function SeasonLayer({
     motionH: -1,
     motionCornersKey: "",
     lastMotionPaintAt: 0,
+    pendingRasterW: -1,
+    pendingRasterH: -1,
     isMotionActive: false,
     hasDynamic: false,
     perimGen: 0,
@@ -2385,19 +2406,23 @@ export const SeasonLayer = memo(function SeasonLayer({
     }
   };
 
-  const exitMotionMode = () => {
+  const exitMotionMode = (keepLiveFallback = false) => {
     const sim = simRef.current;
     sim.isMotionActive = false;
     sim.motionW = -1;
     sim.motionH = -1;
     sim.motionCornersKey = "";
+    sim.pendingRasterW = -1;
+    sim.pendingRasterH = -1;
     layerRef.current?.classList.remove("is-resizing");
-    if (liveStaticGroupRef.current) {
-      liveStaticGroupRef.current.innerHTML = "";
-    }
-    if (liveStaticSvgRef.current) {
-      liveStaticSvgRef.current.style.display = "none";
-      liveStaticSvgRef.current.style.transform = "";
+    if (!keepLiveFallback) {
+      if (liveStaticGroupRef.current) {
+        liveStaticGroupRef.current.innerHTML = "";
+      }
+      if (liveStaticSvgRef.current) {
+        liveStaticSvgRef.current.style.display = "none";
+        liveStaticSvgRef.current.style.transform = "";
+      }
     }
   };
 
@@ -2405,7 +2430,25 @@ export const SeasonLayer = memo(function SeasonLayer({
     if (w < 24 || h < 18) return;
     const sim = simRef.current;
     const now = performance.now();
+    // Do not cancel an in-flight raster for sub-pixel spring-tail ticks at the
+    // exact same target size; keep scaling the live vector contour smoothly.
+    if (
+      !forceRebuild &&
+      sim.pendingRasterW > 0 &&
+      Math.abs(w - sim.pendingRasterW) < 2 &&
+      Math.abs(h - sim.pendingRasterH) < 2
+    ) {
+      const liveSvg = liveStaticSvgRef.current;
+      if (liveSvg && sim.motionW > 0 && sim.motionH > 0) {
+        const sx = w / sim.motionW;
+        const sy = h / sim.motionH;
+        liveSvg.style.transform = `scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
+      }
+      return;
+    }
     rasterSeqRef.current++;
+    sim.pendingRasterW = -1;
+    sim.pendingRasterH = -1;
 
     if (!sim.isMotionActive) {
       sim.isMotionActive = true;
@@ -2501,7 +2544,8 @@ export const SeasonLayer = memo(function SeasonLayer({
     entry: RasterEntry,
     perimShape: string,
     perimKey: string,
-    activeSeason: SeasonEffect
+    activeSeason: SeasonEffect,
+    keepLiveFallback = false
   ) => {
     const sim = simRef.current;
     const perimCanvas = perimeterCanvasRef.current;
@@ -2572,7 +2616,7 @@ export const SeasonLayer = memo(function SeasonLayer({
       }
     }
 
-    exitMotionMode();
+    exitMotionMode(keepLiveFallback);
     sim.lastPaintW = w;
     sim.lastPaintH = h;
     sim.lastPerimShape = perimShape;
@@ -2640,6 +2684,7 @@ export const SeasonLayer = memo(function SeasonLayer({
     const perimShape = `${season}|${edge}|${openBottom ? 1 : 0}|${packVer}|${revision}|${Math.round(sim.corners.tl / 2)},${Math.round(sim.corners.tr / 2)},${Math.round(sim.corners.br / 2)},${Math.round(sim.corners.bl / 2)}`;
 
     if (!force) {
+      if (pausedRef.current) return;
       const movedFromSettled =
         sim.lastPaintW < 0 ||
         Math.abs(w - sim.lastPaintW) >= 1.5 ||
@@ -2654,7 +2699,7 @@ export const SeasonLayer = memo(function SeasonLayer({
       clearLivePerimeter();
       return;
     }
-    if (paused) {
+    if (pausedRef.current) {
       exitMotionMode();
       return;
     }
@@ -2664,7 +2709,16 @@ export const SeasonLayer = memo(function SeasonLayer({
     const qH = Math.round(h);
     const perimKey = `${season}|${qW}|${qH}|${Math.round(sim.corners.tl / 2)},${Math.round(sim.corners.tr / 2)},${Math.round(sim.corners.br / 2)},${Math.round(sim.corners.bl / 2)}|${edge}|${openBottom ? 1 : 0}|${packVer}|${dpr}`;
 
-    if (perimKey === sim.lastPerimKey && !sim.isMotionActive && sim.lastPaintW > 0) {
+    if (perimKey === sim.lastPerimKey && sim.lastPaintW > 0) {
+      if (sim.isMotionActive) {
+        if (perimeterCanvasRef.current && perimeterCanvasRef.current.width > 0) {
+          perimeterCanvasRef.current.style.opacity = "1";
+        }
+        if (perimeterSvgRef.current) {
+          perimeterSvgRef.current.style.display = sim.hasDynamic ? "" : "none";
+        }
+        exitMotionMode();
+      }
       return;
     }
 
@@ -2701,6 +2755,8 @@ export const SeasonLayer = memo(function SeasonLayer({
       return;
     }
 
+    sim.pendingRasterW = qW;
+    sim.pendingRasterH = qH;
     const seq = ++rasterSeqRef.current;
     const targetSeason = season;
     const cssW = Math.ceil(qW + STATIC_PAD_X * 2);
@@ -2716,7 +2772,28 @@ export const SeasonLayer = memo(function SeasonLayer({
         }
         return;
       }
-      if (layers.staticSvg && !offCanvas) return;
+      if (layers.staticSvg && !offCanvas) {
+        const liveSvg = liveStaticSvgRef.current;
+        const liveGroup = liveStaticGroupRef.current;
+        if (liveSvg && liveGroup) {
+          liveSvg.style.display = "";
+          liveSvg.style.transform = "";
+          liveSvg.setAttribute("viewBox", `${-PERIM_PAD} ${-PERIM_PAD} ${qW + PERIM_PAD * 2} ${qH + PERIM_PAD * 2}`);
+          liveSvg.style.width = `${qW + PERIM_PAD * 2}px`;
+          liveSvg.style.height = `${qH + PERIM_PAD * 2}px`;
+          liveGroup.innerHTML = layers.staticSvg;
+        }
+        applyPerimeterResult(
+          qW,
+          qH,
+          { canvas: null, w: qW, h: qH, cssW, cssH, dynamicSvg: layers.dynamicSvg },
+          perimShape,
+          perimKey,
+          targetSeason,
+          true
+        );
+        return;
+      }
       const entry: RasterEntry = {
         canvas: offCanvas,
         w: qW,
@@ -2737,7 +2814,7 @@ export const SeasonLayer = memo(function SeasonLayer({
           evicted.canvas.height = 0;
         }
       }
-      applyPerimeterResult(qW, qH, entry, perimShape, perimKey, targetSeason);
+      applyPerimeterResult(qW, qH, entry, perimShape, perimKey, targetSeason, false);
     });
   };
 
@@ -2776,12 +2853,7 @@ export const SeasonLayer = memo(function SeasonLayer({
       lastCommittedW = w;
       const hostCorners = readHostCorners(el);
       const isOpen = openBottom || h > 60;
-      paintLiveRef.current(
-        measuredW ?? (sim.liveW > 0 ? sim.liveW : w),
-        measuredH ?? (sim.liveH > 0 ? sim.liveH : h),
-        hostCorners,
-        true
-      );
+      paintLiveRef.current(w, h, hostCorners, true);
       simRef.current.wakeRaf?.();
       setGeom((prev) => {
         const sameSize = prev.w === w && prev.h === h;
@@ -2797,12 +2869,13 @@ export const SeasonLayer = memo(function SeasonLayer({
 
     const sync = (entries?: ResizeObserverEntry[]) => {
       const box = entries?.[0]?.borderBoxSize?.[0];
-      const liveW = box ? box.inlineSize : el.clientWidth;
-      const liveH = box ? box.blockSize : el.clientHeight;
+      const liveW = el.clientWidth || box?.inlineSize || 0;
+      const liveH = el.clientHeight || box?.blockSize || 0;
       if (liveW <= 0 || liveH <= 0) return;
       const sim = simRef.current;
       sim.liveW = liveW;
       sim.liveH = liveH;
+      if (pausedRef.current) return;
       if (lastCommittedW === 0) {
         commitGeom(liveW, liveH);
         return;
@@ -2817,13 +2890,13 @@ export const SeasonLayer = memo(function SeasonLayer({
       sim.wakeRaf?.();
       if (
         settleTimer === undefined ||
-        Math.abs(liveW - sim.lastMoveW) >= 0.9 ||
-        Math.abs(liveH - sim.lastMoveH) >= 0.9
+        Math.abs(liveW - sim.lastMoveW) >= 0.4 ||
+        Math.abs(liveH - sim.lastMoveH) >= 0.4
       ) {
         sim.lastMoveW = liveW;
         sim.lastMoveH = liveH;
         if (settleTimer !== undefined) window.clearTimeout(settleTimer);
-        settleTimer = window.setTimeout(() => commitGeom(), 40);
+        settleTimer = window.setTimeout(() => commitGeom(), 65);
       }
     };
 
@@ -2869,9 +2942,7 @@ export const SeasonLayer = memo(function SeasonLayer({
       clearLivePerimeter();
       return;
     }
-    if (!simRef.current.isMotionActive) {
-      paintLiveRef.current(w, h, readHostCorners(el), true);
-    }
+    paintLiveRef.current(w, h, readHostCorners(el), true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [season, edge, openBottom, packVer, revision, paused]);
 
@@ -3417,9 +3488,10 @@ export const SeasonLayer = memo(function SeasonLayer({
 
   useEffect(() => {
     if (!season || effectivePaused) {
-      if (effectivePaused && rasterCacheRef.current.size > 1) {
+      if (effectivePaused && rasterCacheRef.current.size > 2) {
         const keepKey = simRef.current.lastPerimKey;
-        for (const [k, entry] of rasterCacheRef.current.entries()) {
+        for (const [k, entry] of Array.from(rasterCacheRef.current.entries())) {
+          if (rasterCacheRef.current.size <= 2) break;
           if (k === keepKey) continue;
           if (entry.canvas) {
             entry.canvas.width = 0;
@@ -3606,9 +3678,10 @@ export const SeasonLayer = memo(function SeasonLayer({
       const idleFrozen = Boolean(
         (window as { __kiroIdleState?: { frozen?: boolean } }).__kiroIdleState?.frozen
       );
-      if (idleFrozen && rasterCacheRef.current.size > 1) {
+      if (idleFrozen && rasterCacheRef.current.size > 2) {
         const keepKey = simRef.current.lastPerimKey;
-        for (const [k, entry] of rasterCacheRef.current.entries()) {
+        for (const [k, entry] of Array.from(rasterCacheRef.current.entries())) {
+          if (rasterCacheRef.current.size <= 2) break;
           if (k === keepKey) continue;
           if (entry.canvas) {
             entry.canvas.width = 0;
@@ -4774,6 +4847,7 @@ export const SeasonLayer = memo(function SeasonLayer({
       cr.hopVy = cr.petStreak === 2 ? -170 : -155;
       cr.scaleBoost = cr.petStreak === 2 ? 0.24 : 0.22;
       const themeQuotesTr: Partial<Record<SeasonEffect, string[]>> = {
+        celestial: ["Yıldızlar parlıyor! ✦", "Ay ışığı ♥", "Gece esintisi!"],
         aurora: ["Kuzey ışıkları! ✨", "Yıldız tozu ♥", "Buz gibi serin!"],
         rdr: ["Yeehaw! 🤠", "Dört nala! ♥", "Kanyon esintisi!"],
         arcane: ["Yıldız ışığı! ✨", "Altın küre! ♥", "Büyülü an!"],
@@ -4789,6 +4863,7 @@ export const SeasonLayer = memo(function SeasonLayer({
         maestro: ["Bir çay daha alayım ☕", "2008 Malibu stili ✦", "Blöf yapıyorsun, anladım ;)", "Bazen tek ihtiyacın bir viski ve iyi bir fikir."],
       };
       const themeQuotesEn: Partial<Record<SeasonEffect, string[]>> = {
+        celestial: ["Starlight glows! ✦", "Moonbeam ♥", "Midnight breeze!"],
         aurora: ["Northern glow! ✨", "Stardust ♥", "Crisp polar breeze!"],
         rdr: ["Yeehaw! 🤠", "Galloping! ♥", "Frontier breeze!"],
         arcane: ["Starlight! ✨", "Golden orb! ♥", "Pure magic!"],

@@ -372,6 +372,11 @@ export function entitlementHasAudioReactive(entitlements: Entitlements): boolean
   return entitlements.allAccess || entitlements.audioReactive;
 }
 
+export function entitlementHasLifetime(entitlements: Entitlements): boolean {
+  if (DEV_UNLOCK) return true;
+  return entitlements.allAccess;
+}
+
 function unwrapLicenseKey(result: PolarActivation | PolarLicenseKey): PolarLicenseKey {
   const wrapped = result as PolarActivation;
   if (wrapped.license_key) return wrapped.license_key;

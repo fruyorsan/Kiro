@@ -1,4 +1,4 @@
-import { Palette, Droplet, Contrast, Droplets, Sun, Square, Maximize2, Layers, SwatchBook, Highlighter, ImagePlus, Snowflake, Zap, Sparkles, Lock, Music, Eye, RotateCcw } from "lucide-react";
+import { Palette, Droplet, Contrast, Droplets, Sun, Square, Maximize2, Layers, SwatchBook, Highlighter, ImagePlus, Snowflake, Zap, Sparkles, Lock, Music, Eye, RotateCcw, Crown } from "lucide-react";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
@@ -41,10 +41,10 @@ import {
 } from "../components/NotchMascotEyes";
 import { prepareKiroLogo, resetKiroLogo, setKiroLogoSrc, useKiroLogo } from "../kiroLogo";
 import { isPremiumTheme } from "../store/catalog";
-import { ensurePacksSynced, entitlementHasAudioReactive, entitlementHasTheme, retryPacksNow, useEntitlements } from "../store/entitlements";
+import { ensurePacksSynced, entitlementHasAudioReactive, entitlementHasLifetime, entitlementHasTheme, retryPacksNow, useEntitlements } from "../store/entitlements";
 import { arePacksLoaded, getPackSyncError, hasLoadedPack, useInstalledPacks } from "../packs/packStore";
 
-const STYLES = ["solid", "frosted", "liquid", "material", "obsidian"];
+const STYLES = ["solid", "frosted", "liquid", "material", "obsidian", "noir"];
 
 function presetBackground(preset: ThemePreset): string {
   return hslToHex(hexToHsl(preset.color).h, preset.saturation * 100, preset.brightness * 100);
@@ -123,6 +123,7 @@ export function AppearanceTab({
   const kiroLogo = useKiroLogo();
   const entitlements = useEntitlements();
   const audioReactiveOwned = entitlementHasAudioReactive(entitlements);
+  const lifetimeOwned = entitlementHasLifetime(entitlements);
   useInstalledPacks();
   const [logoBusy, setLogoBusy] = useState(false);
   const [logoError, setLogoError] = useState("");
@@ -259,6 +260,17 @@ export function AppearanceTab({
 
   const seasonOptions = [
     { value: "auto", label: t("appearance.season.auto"), tone: "auto" },
+    // Free themes first
+    { value: "celestial", label: t("appearance.season.celestial"), tone: "celestial" },
+    { value: "aurora", label: t("appearance.season.aurora"), tone: "aurora" },
+    { value: "snow", label: t("appearance.season.snow"), tone: "snow" },
+    { value: "gilded", label: t("appearance.season.gilded"), tone: "gilded" },
+    { value: "eclipse", label: t("appearance.season.eclipse"), tone: "eclipse" },
+    { value: "helios", label: t("appearance.season.helios"), tone: "helios" },
+    { value: "rain", label: t("appearance.season.rain"), tone: "rain" },
+    { value: "leaves", label: t("appearance.season.leaves"), tone: "leaves" },
+    { value: "blossom", label: t("appearance.season.blossom"), tone: "blossom" },
+    // Paid themes below
     { value: "arcane", label: t("appearance.season.arcane"), tone: "arcane" },
     { value: "bordeaux", label: t("appearance.season.bordeaux"), tone: "bordeaux" },
     { value: "christmas", label: t("appearance.season.christmas"), tone: "christmas" },
@@ -275,14 +287,6 @@ export function AppearanceTab({
     { value: "tentacle", label: t("appearance.season.tentacle"), tone: "tentacle" },
     { value: "marble", label: t("appearance.season.marble"), tone: "marble" },
     { value: "mosaic", label: t("appearance.season.mosaic"), tone: "mosaic" },
-    { value: "snow", label: t("appearance.season.snow"), tone: "snow" },
-    { value: "aurora", label: t("appearance.season.aurora"), tone: "aurora" },
-    { value: "gilded", label: t("appearance.season.gilded"), tone: "gilded" },
-    { value: "eclipse", label: t("appearance.season.eclipse"), tone: "eclipse" },
-    { value: "helios", label: t("appearance.season.helios"), tone: "helios" },
-    { value: "rain", label: t("appearance.season.rain"), tone: "rain" },
-    { value: "leaves", label: t("appearance.season.leaves"), tone: "leaves" },
-    { value: "blossom", label: t("appearance.season.blossom"), tone: "blossom" },
     { value: "off", label: t("appearance.season.off"), tone: "off" },
   ] as const;
 
@@ -293,15 +297,22 @@ export function AppearanceTab({
           <>
             <SettingRow icon={Layers} label={t("appearance.style")} desc={t("appearance.style.desc")} divider={false} />
             <div className="style-tiles" role="radiogroup" aria-label={t("appearance.style")}>
-              {STYLES.map((style) => (
+              {STYLES.map((style) => {
+                const locked = style === "noir" && !lifetimeOwned;
+                return (
                 <button
                   key={style}
                   type="button"
                   role="radio"
                   aria-checked={themeStyle === style}
-                  className={`style-tile${themeStyle === style ? " active" : ""}`}
-                  onClick={() => handleThemeStyleChange(style)}
+                  className={`style-tile${themeStyle === style ? " active" : ""}${locked ? " is-locked" : ""}`}
+                  onClick={() => (locked ? openStore() : handleThemeStyleChange(style))}
                 >
+                  {style === "noir" && (
+                    <span className="style-tile-vip-badge">
+                      <Crown size={9} strokeWidth={2.3} /> VIP
+                    </span>
+                  )}
                   <span className={`style-tile-preview style-preview-${style}`}>
                     <span className="style-tile-pill">
                       <i />
@@ -317,10 +328,11 @@ export function AppearanceTab({
                   </span>
                   <span className="style-tile-label">{t(`appearance.style.${style}`)}</span>
                 </button>
-              ))}
+                );
+              })}
             </div>
             <div className="setting-divider" />
-            {(themeStyle === "frosted" || themeStyle === "liquid" || themeStyle === "obsidian") && <GlassWallpaper />}
+            {(themeStyle === "frosted" || themeStyle === "liquid" || themeStyle === "obsidian" || themeStyle === "noir") && <GlassWallpaper />}
 
             <SettingRow
               icon={ImagePlus}
@@ -491,6 +503,12 @@ export function AppearanceTab({
                           <path d="M4 17c3-6 5-10 8-10s4 5 8-2" />
                           <path d="M4 13c2.5-4 4.5-7 7-7s3.5 3.5 7-2" opacity="0.55" />
                           <circle cx="17.5" cy="14.5" r="1.2" fill="currentColor" stroke="none" />
+                        </svg>
+                      )}
+                      {opt.value === "celestial" && (
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M16.5 14.5A6.5 6.5 0 0 1 9.5 4.2a6.5 6.5 0 1 0 7 10.3Z" fill="currentColor" fillOpacity="0.24" />
+                          <path d="M17.5 4.5l.6 1.8 1.8.6-1.8.6-.6 1.8-.6-1.8-1.8-.6 1.8-.6z" fill="currentColor" stroke="none" />
                         </svg>
                       )}
                       {opt.value === "christmas" && (

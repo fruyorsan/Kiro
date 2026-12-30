@@ -1,4 +1,5 @@
 import { Fragment, useMemo, type ReactNode } from "react";
+import { currentLanguage } from "./i18n";
 
 /**
  * Tiny markdown renderer for AI answers.
@@ -196,10 +197,25 @@ function renderBlock(block: Block, index: number): ReactNode {
 }
 
 export function AiMarkdown({ text }: { text: string }) {
-  const blocks = useMemo(() => parseBlocks(text), [text]);
+  const { thoughts, body } = useMemo(() => {
+    const found: string[] = [];
+    const cleaned = text.replace(/<think>([\s\S]*?)<\/think>/gi, (_, inner: string) => {
+      const t = inner.trim();
+      if (t) found.push(t);
+      return "";
+    });
+    return { thoughts: found, body: cleaned.trim() };
+  }, [text]);
+  const blocks = useMemo(() => parseBlocks(body), [body]);
 
   return (
     <div className="ai-md">
+      {thoughts.length > 0 && (
+        <details className="ai-think-details">
+          <summary>{currentLanguage() === "tr" ? "Düşünce süreci" : "Thinking"}</summary>
+          <div className="ai-think-body">{thoughts.join("\n\n")}</div>
+        </details>
+      )}
       {blocks.map((block, index) => (
         <Fragment key={index}>{renderBlock(block, index)}</Fragment>
       ))}

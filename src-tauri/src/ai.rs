@@ -200,6 +200,8 @@ enum Provider {
     Groq,
     DeepSeek,
     Mistral,
+    Xai,
+    Perplexity,
     /// Freebuff (freebuff.com). Freebuff is built on Codebuff and its backend
     /// is the same one the Codebuff SDK calls, which does expose an
     /// OpenAI-dialect chat completions route. The key comes from
@@ -216,6 +218,8 @@ impl Provider {
             "groq" => Provider::Groq,
             "deepseek" | "ds" => Provider::DeepSeek,
             "mistral" => Provider::Mistral,
+            "xai" | "grok" => Provider::Xai,
+            "perplexity" | "pplx" => Provider::Perplexity,
             "freebuff" | "codebuff" | "fb" => Provider::Freebuff,
             _ => Provider::Claude,
         }
@@ -230,6 +234,8 @@ impl Provider {
             Provider::Groq => "Groq",
             Provider::DeepSeek => "DeepSeek",
             Provider::Mistral => "Mistral",
+            Provider::Xai => "Grok",
+            Provider::Perplexity => "Perplexity",
             Provider::Freebuff => "Freebuff",
         }
     }
@@ -253,6 +259,8 @@ impl Provider {
             Provider::Groq => "llama-3.3-70b-versatile",
             Provider::DeepSeek => "deepseek-chat",
             Provider::Mistral => "mistral-small-latest",
+            Provider::Xai => "grok-3-mini",
+            Provider::Perplexity => "sonar",
             // Freebuff's own default coding model.
             Provider::Freebuff => "deepseek-v4.1-flash",
         }
@@ -267,6 +275,8 @@ impl Provider {
             Provider::Groq => "https://api.groq.com/openai/v1/chat/completions",
             Provider::DeepSeek => "https://api.deepseek.com/chat/completions",
             Provider::Mistral => "https://api.mistral.ai/v1/chat/completions",
+            Provider::Xai => "https://api.x.ai/v1/chat/completions",
+            Provider::Perplexity => "https://api.perplexity.ai/chat/completions",
             Provider::Freebuff => "https://www.codebuff.com/api/v1/chat/completions",
             Provider::Claude | Provider::Gemini => "",
         }
@@ -282,6 +292,8 @@ impl Provider {
             Provider::Groq => "https://api.groq.com/",
             Provider::DeepSeek => "https://api.deepseek.com/",
             Provider::Mistral => "https://api.mistral.ai/",
+            Provider::Xai => "https://api.x.ai/",
+            Provider::Perplexity => "https://api.perplexity.ai/",
             Provider::Freebuff => "https://www.codebuff.com/",
             Provider::Claude => "https://api.anthropic.com/",
         }
@@ -298,6 +310,8 @@ impl Provider {
             Provider::Groq => "kiro-ai-key-groq",
             Provider::DeepSeek => "kiro-ai-key-deepseek",
             Provider::Mistral => "kiro-ai-key-mistral",
+            Provider::Xai => "kiro-ai-key-xai",
+            Provider::Perplexity => "kiro-ai-key-perplexity",
             Provider::Freebuff => "kiro-ai-key-freebuff",
         }
     }
@@ -311,6 +325,8 @@ impl Provider {
             Provider::Groq => "kiro-ai-model-groq",
             Provider::DeepSeek => "kiro-ai-model-deepseek",
             Provider::Mistral => "kiro-ai-model-mistral",
+            Provider::Xai => "kiro-ai-model-xai",
+            Provider::Perplexity => "kiro-ai-model-perplexity",
             Provider::Freebuff => "kiro-ai-model-freebuff",
         }
     }
@@ -793,11 +809,26 @@ fn parse_images(images: Vec<String>) -> Vec<InlineImage> {
         .collect()
 }
 
+#[derive(Clone, Deserialize)]
+pub struct AiHistoryTurn {
+    pub role: String,
+    pub content: String,
+}
+
+fn trim_history(history: &[AiHistoryTurn]) -> Vec<&AiHistoryTurn> {
+    let start = history.len().saturating_sub(6);
+    history[start..]
+        .iter()
+        .filter(|h| !h.content.trim().is_empty())
+        .collect()
+}
+
 async fn ask_anthropic(
     key: &str,
     model: &str,
     prompt: &str,
     images: &[InlineImage],
+    history: &[AiHistoryTurn],
     stream: Option<&StreamSink<'_>>,
 ) -> Result<String, String> {
     let content = if images.is_empty() {
@@ -819,7 +850,15 @@ async fn ask_anthropic(
         blocks.push(serde_json::json!({ "type": "text", "text": prompt }));
         serde_json::Value::Array(blocks)
     };
-    let mut messages = vec![serde_json::json!({ "role": "user", "content": content })];
+    let mut messages: Vec<serde_json::Value> = trim_history(history)
+        .into_iter()
+        .map(|h| {
+            let role = if h.role == "assistant" { "assistant" } else { "user" };
+            let text: String = h.content.trim().chars().take(1200).collect();
+            serde_json::json!({ "role": role, "content": text })
+        })
+        .collect();
+    messages.push(serde_json::json!({ "role": "user", "content": content }));
     let client = http_client()?;
     let mut answer = String::new();
 
@@ -926,6 +965,7 @@ async fn ask_openai(
     model: &str,
     prompt: &str,
     images: &[InlineImage],
+    history: &[AiHistoryTurn],
     stream: Option<&StreamSink<'_>>,
 ) -> Result<String, String> {
     ask_chat_completions(
@@ -935,6 +975,7 @@ async fn ask_openai(
         model,
         prompt,
         images,
+        history,
         stream,
     )
     .await
@@ -950,6 +991,7 @@ async fn ask_chat_completions(
     model: &str,
     prompt: &str,
     images: &[InlineImage],
+    history: &[AiHistoryTurn],
     stream: Option<&StreamSink<'_>>,
 ) -> Result<String, String> {
     let content = if images.is_empty() {
@@ -969,7 +1011,15 @@ async fn ask_chat_completions(
         parts.push(serde_json::json!({ "type": "text", "text": prompt }));
         serde_json::Value::Array(parts)
     };
-    let mut messages = vec![serde_json::json!({ "role": "user", "content": content })];
+    let mut messages: Vec<serde_json::Value> = trim_history(history)
+        .into_iter()
+        .map(|h| {
+            let role = if h.role == "assistant" { "assistant" } else { "user" };
+            let text: String = h.content.trim().chars().take(1200).collect();
+            serde_json::json!({ "role": role, "content": text })
+        })
+        .collect();
+    messages.push(serde_json::json!({ "role": "user", "content": content }));
     let client = http_client()?;
     let mut answer = String::new();
 
@@ -1079,6 +1129,7 @@ async fn ask_gemini(
     model: &str,
     prompt: &str,
     images: &[InlineImage],
+    history: &[AiHistoryTurn],
     stream: Option<&StreamSink<'_>>,
 ) -> Result<String, String> {
     let mut parts: Vec<serde_json::Value> = images
@@ -1093,7 +1144,15 @@ async fn ask_gemini(
         })
         .collect();
     parts.push(serde_json::json!({ "text": prompt }));
-    let mut contents = vec![serde_json::json!({ "role": "user", "parts": parts })];
+    let mut contents: Vec<serde_json::Value> = trim_history(history)
+        .into_iter()
+        .map(|h| {
+            let role = if h.role == "assistant" { "model" } else { "user" };
+            let text: String = h.content.trim().chars().take(1200).collect();
+            serde_json::json!({ "role": role, "parts": [{ "text": text }] })
+        })
+        .collect();
+    contents.push(serde_json::json!({ "role": "user", "parts": parts }));
     let valid_model = !model.is_empty()
         && model.len() <= 128
         && model
@@ -1450,12 +1509,14 @@ pub async fn ai_ask(
     prompt: String,
     images: Option<Vec<String>>,
     stream_id: Option<String>,
+    history: Option<Vec<AiHistoryTurn>>,
 ) -> Result<String, String> {
     let images = parse_images(images.unwrap_or_default());
+    let history = history.unwrap_or_default();
     // An empty id would make every event target nobody; treat it like "no
     // streaming" and use the plain request path.
     let stream_id = stream_id.filter(|id| !id.trim().is_empty());
-    let result = ask_provider(app, prompt, images, stream_id.as_deref()).await;
+    let result = ask_provider(app, prompt, images, history, stream_id.as_deref()).await;
     if let Err(ref err) = result {
         crate::diagnostics::log(&format!("ai_ask error: {err}"));
     }
@@ -1471,6 +1532,7 @@ async fn ask_provider(
     app: AppHandle,
     prompt: String,
     images: Vec<InlineImage>,
+    history: Vec<AiHistoryTurn>,
     stream_id: Option<&str>,
 ) -> Result<String, String> {
     let prompt: String = prompt.trim().chars().take(MAX_PROMPT).collect();
@@ -1507,7 +1569,7 @@ async fn ask_provider(
         if provider != requested {
             let _ = app.emit("ai-provider-used", ProviderId::of(provider));
         }
-        match ask_one(&app, provider, &backend, &prompt, &images, sink).await {
+        match ask_one(&app, provider, &backend, &prompt, &images, &history, sink).await {
             Ok(answer) => return Ok(answer),
             Err(error) => {
                 if more && is_provider_switchable(&error) {
@@ -1535,6 +1597,8 @@ impl ProviderId {
             Provider::Groq => "groq",
             Provider::DeepSeek => "deepseek",
             Provider::Mistral => "mistral",
+            Provider::Xai => "xai",
+            Provider::Perplexity => "perplexity",
             Provider::Freebuff => "freebuff",
         }
     }
@@ -1574,6 +1638,8 @@ fn provider_candidates(
         Provider::Groq,
         Provider::DeepSeek,
         Provider::Mistral,
+        Provider::Xai,
+        Provider::Perplexity,
         Provider::Freebuff,
     ]
     .into_iter()
@@ -1592,13 +1658,14 @@ async fn ask_one(
     backend: &str,
     prompt: &str,
     images: &[InlineImage],
+    history: &[AiHistoryTurn],
     sink: Option<&StreamSink<'_>>,
 ) -> Result<String, String> {
     // Claude can run through the local Code CLI when there is no API key.
     if provider == Provider::Claude && backend != "cli" {
         if let Some(key) = provider_key(app, provider) {
             let model = provider_model(app, provider);
-            return ask_anthropic(&key, &model, prompt, images, sink).await;
+            return ask_anthropic(&key, &model, prompt, images, history, sink).await;
         }
         if backend == "api" || !images.is_empty() {
             // The CLI takes a plain text prompt only, so an attached screenshot
@@ -1614,7 +1681,19 @@ async fn ask_one(
         }
     }
     if provider == Provider::Claude {
-        let prompt = prompt.to_string();
+        let hist = trim_history(history);
+        let prompt = if hist.is_empty() {
+            prompt.to_string()
+        } else {
+            let mut buf = String::from("Previous conversation:\n");
+            for h in hist {
+                let role = if h.role == "assistant" { "Assistant" } else { "User" };
+                let snippet: String = h.content.trim().chars().take(1200).collect();
+                buf.push_str(&format!("{role}: {snippet}\n"));
+            }
+            buf.push_str(&format!("\nUser: {prompt}"));
+            buf
+        };
         return tauri::async_runtime::spawn_blocking(move || ask_cli(&prompt))
             .await
             .map_err(|error| error.to_string())?;
@@ -1628,11 +1707,13 @@ async fn ask_one(
     })?;
     let model = provider_model(app, provider);
     match provider {
-        Provider::OpenAI => ask_openai(&key, &model, prompt, images, sink).await,
+        Provider::OpenAI => ask_openai(&key, &model, prompt, images, history, sink).await,
         Provider::OpenRouter
         | Provider::Groq
         | Provider::DeepSeek
         | Provider::Mistral
+        | Provider::Xai
+        | Provider::Perplexity
         | Provider::Freebuff => {
             ask_chat_completions(
                 provider.endpoint(),
@@ -1641,6 +1722,7 @@ async fn ask_one(
                 &model,
                 prompt,
                 images,
+                history,
                 sink,
             )
             .await
@@ -1685,7 +1767,7 @@ async fn ask_one(
             loop {
                 let current = candidates[index].clone();
                 let emitted_before = sink.map(|sink| sink.emitted()).unwrap_or(0);
-                match ask_gemini(&key, &current, prompt, images, sink).await {
+                match ask_gemini(&key, &current, prompt, images, history, sink).await {
                     Ok(answer) => {
                         // Remember the winner so the next question skips the
                         // fallback chain entirely. Also write it to settings, so
@@ -2146,6 +2228,8 @@ pub fn ai_open_console(provider: String) -> Result<(), String> {
         "groq" => "https://console.groq.com/keys",
         "deepseek" | "ds" => "https://platform.deepseek.com/api_keys",
         "mistral" => "https://console.mistral.ai/api-keys",
+        "xai" | "grok" => "https://console.x.ai",
+        "perplexity" | "pplx" => "https://www.perplexity.ai/settings/api",
         "freebuff" | "codebuff" | "fb" => "https://www.codebuff.com/api-keys",
         _ => "https://console.anthropic.com/settings/keys",
     };

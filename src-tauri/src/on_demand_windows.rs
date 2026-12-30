@@ -152,6 +152,7 @@ fn build(app: &AppHandle, spec: &Spec) -> Option<WebviewWindow> {
                 }
                 api.prevent_close();
                 let _ = win.hide();
+                crate::idle_freeze::collect_garbage(&win);
                 set_memory_level(&win, true);
                 set_suspended(&win, true);
                 crate::memory_saver::trim_soon();

@@ -2451,6 +2451,14 @@ fn icon_cache(app: &AppHandle) -> &'static std::sync::Mutex<std::collections::Ha
         if let Ok(content) = std::fs::read_to_string(&cache_path) {
             if let Ok(existing) = serde_json::from_str::<std::collections::HashMap<String, String>>(&content) {
                 map = existing;
+                if map.len() > MAX_ICON_CACHE_ENTRIES {
+                    let drop_n = map.len() - MAX_ICON_CACHE_ENTRIES;
+                    let drop_keys: Vec<String> = map.keys().take(drop_n).cloned().collect();
+                    for k in drop_keys {
+                        map.remove(&k);
+                    }
+                }
+                map.shrink_to_fit();
             }
         }
         std::sync::Mutex::new(map)
@@ -2533,9 +2541,7 @@ pub async fn get_app_icon(app: AppHandle, path: String, name: Option<String>, hw
                 // `find` already required `icon.is_some()`, but cloning through
                 // the Option keeps this panic-free if that filter ever changes.
                 if let Some(icon) = scanned.icon.clone() {
-                    if let Ok(mut c) = cache.lock() {
-                        c.insert(cache_key.clone(), icon.clone());
-                    }
+                    insert_icon_cache(cache_key.clone(), icon.clone());
                     schedule_icon_cache_save(app.clone());
                     return Ok(Some(icon));
                 }
@@ -2554,7 +2560,7 @@ pub async fn get_app_icon(app: AppHandle, path: String, name: Option<String>, hw
         }).await.unwrap_or(None);
 
         if let Some(icon) = pin_icon {
-            if let Ok(mut c) = cache.lock() { c.insert(cache_key.clone(), icon.clone()); }
+            insert_icon_cache(cache_key.clone(), icon.clone());
             schedule_icon_cache_save(app.clone());
             return Ok(Some(icon));
         }
@@ -2615,7 +2621,7 @@ pub async fn get_app_icon(app: AppHandle, path: String, name: Option<String>, hw
         }).await.unwrap_or(None);
 
         if let Some(base64) = result {
-            if let Ok(mut c) = cache.lock() { c.insert(cache_key.clone(), base64.clone()); }
+            insert_icon_cache(cache_key.clone(), base64.clone());
             schedule_icon_cache_save(app);
             return Ok(Some(base64));
         }

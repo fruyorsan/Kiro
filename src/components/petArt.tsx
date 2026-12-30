@@ -196,6 +196,37 @@ export function renderThemePetSvg(season: SeasonEffect | null, uid = ""): React.
           <circle cx="13.2" cy="7.5" r="0.55" fill="#fff9e2"/><circle cx="14.8" cy="7.5" r="0.55" fill="#fff9e2"/>
         </svg>
       );
+    case "celestial":
+      return (
+        <svg viewBox="0 0 32 24" width="28" height="21" fill="none">
+          <defs>
+            <radialGradient id={`petWolfBody${s}`} cx="36%" cy="26%" r="76%">
+              <stop offset="0%" stopColor="#6366f1"/>
+              <stop offset="50%" stopColor="#312e81"/>
+              <stop offset="100%" stopColor="#1e1b4b"/>
+            </radialGradient>
+            <linearGradient id={`petWolfTail${s}`} x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#fef3c7"/>
+              <stop offset="48%" stopColor="#a5b4fc"/>
+              <stop offset="100%" stopColor="#312e81"/>
+            </linearGradient>
+          </defs>
+          <path className="pet-tail" d="M8.4,16.8 C3.8,15.6 2.2,11.0 5.0,9.2 C7.8,7.6 10.0,11.8 9.6,15.8 Z" fill={`url(#petWolfTail${s})`} stroke="#e0e7ff" strokeWidth="0.65"/>
+          <path className="pet-legs" d="M12.2,17.4 L11.8,21.2 M15.6,17.6 L15.6,21.2 M19.6,17.4 L20.0,21.2" stroke="#1e1b4b" strokeWidth="1.6" strokeLinecap="round"/>
+          <path d="M9.0,17.0 C9.6,12.2 13.8,10.2 18.8,11.0 C21.4,11.4 23.0,13.6 22.4,17.0 Z" fill={`url(#petWolfBody${s})`} stroke="#c7d2fe" strokeWidth="0.72"/>
+          <path d="M11.6,15.2 Q15.6,13.8 19.2,15.4" stroke="rgba(254,243,199,0.55)" strokeWidth="0.65" fill="none" strokeLinecap="round"/>
+          <path className="pet-ear-l" d="M17.2,10.6 L16.4,5.2 L19.8,9.0 Z" fill="#312e81" stroke="#e0e7ff" strokeWidth="0.68" strokeLinejoin="round"/>
+          <path className="pet-ear-r" d="M20.4,10.2 L23.0,5.2 L23.4,10.2 Z" fill="#312e81" stroke="#e0e7ff" strokeWidth="0.68" strokeLinejoin="round"/>
+          <ellipse cx="21.0" cy="12.2" rx="4.0" ry="3.3" fill={`url(#petWolfBody${s})`} stroke="#c7d2fe" strokeWidth="0.7"/>
+          <circle cx="24.6" cy="12.5" r="0.95" fill="#0f172a"/>
+          <path d="M21.0,9.4 L21.25,8.5 L21.5,9.4 L22.4,9.65 L21.5,9.9 L21.25,10.8 L21.0,9.9 L20.1,9.65 Z" fill="#fde68a"/>
+          <g className="pet-eye">
+            <circle cx="21.5" cy="11.7" r="1.05" fill="#fef3c7"/>
+            <circle cx="21.7" cy="11.7" r="0.52" fill="#1e1b4b"/>
+            <circle cx="21.25" cy="11.4" r="0.28" fill="#ffffff"/>
+          </g>
+        </svg>
+      );
     case "aurora":
       return (
         <svg viewBox="0 0 32 24" width="27" height="20" fill="none">

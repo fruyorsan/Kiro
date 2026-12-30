@@ -51,8 +51,10 @@ html.perf-lite .season-layer {
    contour updates don't spawn Web Animations on rebuilt frames, while keeping
    full resting opacity and the theme's drop-shadow filter so the settle handoff
    to the cached canvas is visually seamless. */
-.season-layer.is-resizing * {
-  animation: none !important;
+.season-layer.is-resizing *,
+.season-layer.is-resizing *::before,
+.season-layer.is-resizing *::after {
+  animation-play-state: paused !important;
 }
 
 .season-perimeter-dynamic {
@@ -862,6 +864,83 @@ html.perf-lite .season-layer {
   box-shadow: 0 0 5px rgba(94, 234, 212, 0.65);
 }
 
+/* Celestial (Free S-tier showcase): midnight indigo vine, champagne stars & moon drops. */
+.season-celestial .season-perim-vine {
+  filter: drop-shadow(0 1.5px 3px rgba(8, 9, 26, 0.8)) drop-shadow(0 0 5px rgba(129, 140, 248, 0.34)) drop-shadow(0 0 8px rgba(251, 191, 36, 0.2));
+}
+
+.celestial-twinkle {
+  animation: celestial-twinkle 4.4s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@keyframes celestial-twinkle {
+  0%, 100% { opacity: 0.36; }
+  45% { opacity: 1; }
+  72% { opacity: 0.6; }
+}
+
+.celestial-sway {
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
+  animation: celestial-sway 6.4s ease-in-out infinite alternate;
+}
+
+@keyframes celestial-sway {
+  from { transform: rotate(-2.8deg); }
+  to { transform: rotate(2.8deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .celestial-twinkle,
+  .celestial-sway {
+    animation: none;
+  }
+}
+
+.season-celestial .season-flake {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fffbeb 20%, rgba(253, 230, 138, 0.85) 58%, rgba(251, 191, 36, 0) 100%);
+  box-shadow: 0 0 6px rgba(253, 230, 138, 0.65);
+}
+
+.season-celestial .season-flake.season-variant-1 {
+  width: 6px;
+  height: 6px;
+  border-radius: 0;
+  clip-path: polygon(50% 0%, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0% 50%, 38% 38%);
+  background: #fef3c7;
+  box-shadow: 0 0 5px rgba(254, 243, 199, 0.78);
+}
+
+.season-celestial .season-flake.season-variant-2 {
+  width: 4.5px;
+  height: 4.5px;
+  background: radial-gradient(circle, #eef2ff 22%, #818cf8 64%, rgba(99, 102, 241, 0) 100%);
+  box-shadow: 0 0 6px rgba(129, 140, 248, 0.65);
+}
+
+.season-celestial .season-flake.season-variant-3 {
+  width: 4px;
+  height: 6px;
+  border-radius: 0;
+  clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%);
+  background: linear-gradient(180deg, #fffbeb 0%, #c7d2fe 55%, #6366f1 100%);
+  box-shadow: 0 0 5px rgba(199, 210, 254, 0.62);
+}
+
+.season-celestial .season-scattered[data-kind="spark"] {
+  width: 6px;
+  height: 6px;
+  border-radius: 0;
+  clip-path: polygon(50% 0%, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0% 50%, 38% 38%);
+  background: linear-gradient(135deg, #fffbeb, #fde68a 52%, #818cf8);
+  box-shadow: 0 0 5px rgba(253, 230, 138, 0.68);
+}
+
 /* Unified Theme Pets: walk/hop/flutter along the top ridge of the dock.
    The box is bottom-aligned so every pet stands on the same line no matter
    how tall its own artwork is; the svg fills the box height, width follows. */
@@ -1391,6 +1470,7 @@ html.perf-lite .season-layer {
 .season-sakura .season-audio-aura { --aura-color: #ffb3cf; }
 .season-maestro .season-audio-aura { --aura-color: #f5b942; }
 .season-aurora .season-audio-aura { --aura-color: #2ee6a6; }
+.season-celestial .season-audio-aura { --aura-color: #a5b4fc; }
 .season-arcane .season-audio-aura { --aura-color: #f5c84c; }
 .season-christmas .season-audio-aura { --aura-color: #ff6b6b; }
 .season-rdr .season-audio-aura { --aura-color: #ff7a33; }

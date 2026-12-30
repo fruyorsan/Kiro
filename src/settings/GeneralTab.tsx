@@ -280,6 +280,8 @@ const AI_PROVIDERS = [
   { value: "groq", label: "Groq", keyHint: "gsk_…", model: "llama-3.3-70b-versatile" },
   { value: "deepseek", label: "DeepSeek", keyHint: "sk-…", model: "deepseek-chat" },
   { value: "mistral", label: "Mistral", keyHint: "…", model: "mistral-small-latest" },
+  { value: "xai", label: "Grok (xAI)", keyHint: "xai-…", model: "grok-3-mini" },
+  { value: "perplexity", label: "Perplexity", keyHint: "pplx-…", model: "sonar" },
   { value: "freebuff", label: "Freebuff", keyHint: "cb_…", model: "deepseek-v4.1-flash" },
 ];
 
