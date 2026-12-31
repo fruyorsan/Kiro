@@ -27,13 +27,16 @@ what came back lives in [outreach-log.md](outreach-log.md).
 - winget PR #517982 — all 10 validation checks and `license/cla` passed; waiting
   for a community moderator approval/merge. After merge, update PRESS.md
   "Package managers" from pending to `winget install fruyorsan.Kiro`.
-- Awesome-list PRs opened (2026-12-30):
-  - `chrysler-stone/awesome-tauri-apps`: <https://github.com/chrysler-stone/awesome-tauri-apps/pull/183>
-  - `shrink-glitch/Awesome-Rust-Apps-for-Windows`: <https://github.com/shrink-glitch/Awesome-Rust-Apps-for-Windows/pull/45>
-  - `jaywcjlove/awesome-rust-apps`: <https://github.com/jaywcjlove/awesome-rust-apps/pull/139>
-- Not eligible yet (checked 2026-12-30):
+- Awesome-list PRs:
+  - **MERGED:** `jaywcjlove/awesome-rust-apps`: <https://github.com/jaywcjlove/awesome-rust-apps/pull/139> (merged 2026-12-31)
+  - Open: `fosslife/awesome-ricing`: <https://github.com/fosslife/awesome-ricing/pull/109> (4.6k+ stars, Bars/Panels/Widgets)
+  - Open: `chrysler-stone/awesome-tauri-apps`: <https://github.com/chrysler-stone/awesome-tauri-apps/pull/183>
+  - Open: `shrink-glitch/Awesome-Rust-Apps-for-Windows`: <https://github.com/shrink-glitch/Awesome-Rust-Apps-for-Windows/pull/45>
+- Not eligible yet (checked 2026-12-31, Kiro at 40 stars):
+  - `rust-unofficial/awesome-rust` (62k+ stars) requires 50+ GitHub stars (+10 to go).
+  - `0PandaDEV/awesome-windows` (3.3k+ stars) requires 50+ GitHub stars (+10 to go).
   - `tauri-apps/awesome-tauri` no longer accepts application submissions.
-  - `0PandaDEV/awesome-windows` requires 50+ GitHub stars (Kiro is at 37).
+  - `luong-komorebi/Awesome-Linux-Software` and `inputsh/awesome-linux` are archived.
 
 ## Next (needs the owner, cannot be done from a commit)
 
