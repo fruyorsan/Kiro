@@ -23,7 +23,7 @@ then the wording switches to "signed".
 | Maintainer Type | `Individual` |
 | Build System * | `GitHub Actions` |
 | First Name / Last Name * | the name for the SignPath account, e.g. `Furkan` / `Akkose` |
-| Email * | `furknn.jpg@gmail.com` — the address in `COMMERCIAL.md`. **Not** `fruyorsan@users.noreply.github.com`: commit addresses are a privacy alias, not a mailbox, and the approval mail has to arrive somewhere. |
+| Email * | `Kirotaskbar@outlook.com` — the address in `COMMERCIAL.md`. **Not** `fruyorsan@users.noreply.github.com`: commit addresses are a privacy alias, not a mailbox, and the approval mail has to arrive somewhere. |
 | Company Name | leave empty — the project is maintained by one person, not a company. |
 | Primary Discovery Channel * | answer honestly. The options are roughly: search engine, AI assistant, GitHub repository, Reddit, blog article, conference, other. If it was another project's release notes or README that mentioned SignPath, that is "GitHub repository". |
 | Please specify the exact source | the query you used, the project you saw it in, or the URL. Optional, but a specific answer reads better than none. |

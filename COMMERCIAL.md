@@ -54,7 +54,7 @@ advertised before then.
 
 ## Contact
 
-Email **furknn.jpg@gmail.com** with the subject `Kiro licensing`. A reply usually
+Email **Kirotaskbar@outlook.com** with the subject `Kiro licensing`. A reply usually
 takes two business days.
 
 ---
