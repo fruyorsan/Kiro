@@ -263,7 +263,7 @@ export function NotchTab({
           />
         </SettingRow>
 
-        {notchMode !== "fixed" && <NotchEdgeDelay />}
+        {(notchMode !== "fixed" || (showPerMonitor && Object.values(notchModeByMonitor).some((m) => m !== "fixed"))) && <NotchEdgeDelay />}
 
         <SettingRow icon={MonitorCheck} label={t("common.showOn")} desc={t("notch.showOn.desc")}>
           <Dropdown

@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Timer } from "lucide-react";
 import { SettingRow } from "./SettingRow";
 import { Dropdown } from "./Dropdown";
 import { useT } from "../i18n";
+import { loadSettingsCached, useSettingsSync } from "../hooks/useSettingsSync";
 
 const DELAYS = ["0", "200", "400", "700", "1000", "2000"];
 
@@ -12,6 +13,28 @@ export function NotchEdgeDelay() {
   const [value, setValue] = useState(() => {
     const saved = localStorage.getItem("kiro-notch-edge-delay");
     return saved && DELAYS.includes(saved) ? saved : "200";
+  });
+
+  useEffect(() => {
+    let alive = true;
+    loadSettingsCached()
+      .then((map) => {
+        if (!alive) return;
+        const raw = map["kiro-notch-edge-delay"];
+        if (raw !== undefined && raw !== null) {
+          const s = String(raw);
+          if (DELAYS.includes(s)) setValue(s);
+        }
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
+
+  useSettingsSync({
+    "kiro-notch-edge-delay": (v) => {
+      const s = v == null ? "200" : String(v);
+      if (DELAYS.includes(s)) setValue(s);
+    },
   });
 
   const change = (next: string) => {

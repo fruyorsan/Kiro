@@ -8,6 +8,7 @@ import { Dropdown } from "./Dropdown";
 import { applyUiFont, readUiFont, UI_FONT_KEY, type UiFont } from "../uiFont";
 import { LANGUAGES, getLanguagePreference, setLanguagePreference, useT } from "../i18n";
 import { useEntitlements } from "../store/entitlements";
+import { loadSettingsCached, useSettingsSync } from "../hooks/useSettingsSync";
 
 /**
  * Live "auto performance is running" pill. The mode engages on its own when a
@@ -303,6 +304,40 @@ function AiSection() {
     setModel(localStorage.getItem(modelSetting) ?? providerInfo.model);
   }, [keySetting, modelSetting, providerInfo.model]);
 
+  useEffect(() => {
+    let alive = true;
+    loadSettingsCached()
+      .then((map) => {
+        if (!alive) return;
+        const p = map["kiro-ai-provider"];
+        if (typeof p === "string" && p) setProvider(p);
+        const b = map["kiro-ai-backend"];
+        if (typeof b === "string" && b) setBackend(b);
+        const k = map[keySetting];
+        if (k !== undefined && k !== null) setKey(String(k));
+        const m = map[modelSetting];
+        if (m !== undefined && m !== null && String(m).trim() !== "") setModel(String(m));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [keySetting, modelSetting]);
+
+  useSettingsSync(
+    {
+      "kiro-ai-provider": (v) => {
+        if (v !== null && v !== undefined && String(v)) setProvider(String(v));
+      },
+      "kiro-ai-backend": (v) => {
+        if (v !== null && v !== undefined && String(v)) setBackend(String(v));
+      },
+      [keySetting]: (v) => setKey(v == null ? "" : String(v)),
+      [modelSetting]: (v) => setModel(v == null || String(v).trim() === "" ? providerInfo.model : String(v)),
+    },
+    [keySetting, modelSetting, providerInfo.model]
+  );
+
   const save = (k: string, v: string) => {
     localStorage.setItem(k, v);
     invoke("save_setting", { key: k, value: v }).catch(() => {});
@@ -407,6 +442,41 @@ export function GeneralTab({
   const [uiFont, setUiFontState] = useState<UiFont>(readUiFont);
   const [greetingOn, setGreetingOn] = useState(() => localStorage.getItem("kiro-startup-greeting") !== "false");
   const [batteryOpt, setBatteryOpt] = useState(() => localStorage.getItem("kiro-battery-opt") !== "false");
+
+  useEffect(() => {
+    let alive = true;
+    loadSettingsCached()
+      .then((map) => {
+        if (!alive) return;
+        const fontVal = map[UI_FONT_KEY];
+        if (fontVal === "classic" || fontVal === "modern") {
+          setUiFontState(fontVal);
+          applyUiFont(fontVal);
+        }
+        const greetVal = map["kiro-startup-greeting"];
+        if (greetVal !== undefined && greetVal !== null) {
+          setGreetingOn(greetVal !== false && greetVal !== "false");
+        }
+        const batVal = map["kiro-battery-opt"];
+        if (batVal !== undefined && batVal !== null) {
+          setBatteryOpt(batVal !== false && batVal !== "false");
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useSettingsSync({
+    [UI_FONT_KEY]: (v) => {
+      const next: UiFont = v === "classic" ? "classic" : "modern";
+      setUiFontState(next);
+      applyUiFont(next);
+    },
+    "kiro-startup-greeting": (v) => setGreetingOn(v !== false && v !== "false"),
+    "kiro-battery-opt": (v) => setBatteryOpt(v !== false && v !== "false"),
+  });
   const toggleBatteryOpt = () => {
     const next = !batteryOpt;
     setBatteryOpt(next);

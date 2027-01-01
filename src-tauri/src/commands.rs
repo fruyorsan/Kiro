@@ -979,10 +979,20 @@ fn is_launcher_window(label: &str) -> bool {
     label == "main" || label.starts_with("main-") || label == "dock" || label.starts_with("dock-") || label == "settings" || label == "pet"
 }
 
+fn is_steam_rungame_uri(raw: &str) -> bool {
+    let lower = raw.trim().to_ascii_lowercase();
+    lower
+        .strip_prefix("steam://rungameid/")
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+}
+
 fn is_safe_launch_path(raw: &str) -> bool {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.starts_with("\\\\") || trimmed.starts_with("//") {
         return false;
+    }
+    if is_steam_rungame_uri(trimmed) {
+        return true;
     }
     let lower = trimmed.to_ascii_lowercase();
     if lower.starts_with("shell:") || lower.starts_with("ms-settings:") || trimmed.starts_with("::{") {
@@ -1167,9 +1177,11 @@ fn launch_path(path: &str, args: Option<&str>) {
         use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
         let wide_open: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
 
-        // Shortcuts and shell app ids go through the shell so args and package identity survive.
+        // Shortcuts, Steam game URIs and shell app ids go through the shell so args and package identity survive.
         let shell_target = if path.to_lowercase().ends_with(".lnk") {
             Some(path.to_string())
+        } else if is_steam_rungame_uri(path) {
+            Some(path.trim().to_string())
         } else if is_aumid_path(path) {
             let id = path.trim().trim_start_matches("shell:AppsFolder\\");
             Some(format!("shell:AppsFolder\\{}", id))
@@ -2837,8 +2849,122 @@ pub fn save_pinned_apps(app: AppHandle, apps: Vec<AppInfo>) -> Result<(), String
     let mut apps = apps;
     normalize_pinned_paths(&mut apps);
     let content = serde_json::to_string(&apps).map_err(|e| e.to_string())?;
-    std::fs::write(path, content).map_err(|e| e.to_string())?;
+    crate::utils::write_text_atomic(&path, &content).map_err(|e| e.to_string())?;
+    let _ = app.emit("pinned-apps-changed", &apps);
     Ok(())
+}
+
+#[cfg(kiro_windows)]
+#[tauri::command]
+pub async fn resolve_app_for_pin(path: String) -> Result<AppInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let trimmed = normalize_pinned_path(path.trim().trim_matches('"'));
+        if trimmed.is_empty() || !is_safe_launch_path(&trimmed) {
+            return Err("Invalid or blocked path".into());
+        }
+        let file = std::path::Path::new(&trimmed);
+        if !file.is_file() {
+            return Err("File not found".into());
+        }
+        let ext = file
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        let stem = file
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "Could not determine application name".to_string())?;
+
+        match ext.as_str() {
+            "exe" | "bat" | "cmd" | "com" | "msc" => {
+                let resolved_path = resolve_helper_target(&trimmed).unwrap_or_else(|| trimmed.clone());
+                let resolved_file = std::path::Path::new(&resolved_path);
+                let executable = resolved_file
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|s| s.to_string());
+                let name = if resolved_path != trimmed && stem.to_ascii_lowercase().contains("webhelper") {
+                    resolved_file
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or(&stem)
+                        .to_string()
+                } else {
+                    stem
+                };
+                Ok(AppInfo {
+                    name,
+                    path: resolved_path,
+                    icon: None,
+                    is_running: false,
+                    hwnd: None,
+                    executable,
+                    all_hwnds: None,
+                    args: None,
+                })
+            }
+            "lnk" => {
+                use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+                let com_ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
+                let executable = crate::utils::resolve_shortcut(&trimmed).and_then(|(target, _args)| {
+                    let fname = std::path::Path::new(&target)
+                        .file_name()
+                        .and_then(|n| n.to_str())?
+                        .to_string();
+                    if fname.eq_ignore_ascii_case("explorer.exe") { None } else { Some(fname) }
+                });
+                if com_ok {
+                    unsafe { CoUninitialize(); }
+                }
+                Ok(AppInfo {
+                    name: stem,
+                    path: trimmed,
+                    icon: None,
+                    is_running: false,
+                    hwnd: None,
+                    executable,
+                    all_hwnds: None,
+                    args: None,
+                })
+            }
+            "url" => {
+                let content = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+                let url = content
+                    .lines()
+                    .find_map(|line| {
+                        let line = line.trim();
+                        line.strip_prefix("URL=")
+                            .or_else(|| line.strip_prefix("url="))
+                            .or_else(|| {
+                                let (k, v) = line.split_once('=')?;
+                                k.trim().eq_ignore_ascii_case("url").then_some(v.trim())
+                            })
+                    })
+                    .map(|u| u.trim().to_string())
+                    .unwrap_or_default();
+                if is_steam_rungame_uri(&url) {
+                    Ok(AppInfo {
+                        name: stem,
+                        path: url,
+                        icon: None,
+                        is_running: false,
+                        hwnd: None,
+                        executable: None,
+                        all_hwnds: None,
+                        args: None,
+                    })
+                } else {
+                    Err("Only Steam game shortcuts (.url) are supported for dock pinning".into())
+                }
+            }
+            _ => Err("Unsupported file type for dock pin".into()),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(kiro_windows)]
@@ -2846,12 +2972,17 @@ pub fn save_pinned_apps(app: AppHandle, apps: Vec<AppInfo>) -> Result<(), String
 /// an uninstalled app kept sitting in the dock forever: launching it failed and
 /// "Dock'tan Kaldır" had no visible effect when the stored path shape differed
 /// from the running window. Only absolute file paths are checked; AUMIDs
-/// (no separator), shell targets and environment-variable paths are kept.
+/// (no separator), shell targets, Steam game URIs and environment-variable paths are kept.
 fn prune_missing_pins(apps: &mut Vec<AppInfo>) -> bool {
     let before = apps.len();
     apps.retain(|app| {
         let path = app.path.trim();
-        if path.is_empty() || path == "start" || path.starts_with("kiro-") || path.starts_with("shell:") {
+        if path.is_empty()
+            || path == "start"
+            || path.starts_with("kiro-")
+            || path.starts_with("shell:")
+            || is_steam_rungame_uri(path)
+        {
             return true;
         }
         if path.contains('%') || path.contains("${") {
@@ -8693,5 +8824,49 @@ mod license_tests {
         assert_eq!(first, second);
         assert_ne!(first, other);
         assert_eq!(first.len(), 16);
+    }
+
+    #[test]
+    fn launch_path_allows_steam_rungame_uri_only() {
+        assert!(super::is_safe_launch_path("steam://rungameid/1091500"));
+        assert!(!super::is_safe_launch_path("steam://rungameid/123 && calc"));
+        assert!(!super::is_safe_launch_path("steam://rungameid/"));
+        assert!(!super::is_safe_launch_path("http://evil.example"));
+        assert!(super::is_safe_launch_path("C:\\Apps\\app.exe"));
+        assert!(super::is_safe_launch_path("shell:AppsFolder\\Foo!Bar"));
+    }
+
+    #[cfg(kiro_windows)]
+    #[test]
+    fn prune_missing_pins_keeps_steam_and_virtual_entries() {
+        let make = |name: &str, path: &str| crate::types::AppInfo {
+            name: name.into(),
+            path: path.into(),
+            icon: None,
+            is_running: false,
+            hwnd: None,
+            executable: None,
+            all_hwnds: None,
+            args: None,
+        };
+        let mut apps = vec![
+            make("Steam Game", "steam://rungameid/1091500"),
+            make("Settings", "kiro-settings"),
+            make("Start", "start"),
+            make("UWP App", "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"),
+            make("Gone", "C:\\definitely_does_not_exist_12345.exe"),
+        ];
+        let changed = super::prune_missing_pins(&mut apps);
+        assert!(changed);
+        let paths: Vec<&str> = apps.iter().map(|a| a.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            vec![
+                "steam://rungameid/1091500",
+                "kiro-settings",
+                "start",
+                "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
+            ]
+        );
     }
 }

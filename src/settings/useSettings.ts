@@ -281,7 +281,9 @@ export function useSettings() {
     const raw = localStorage.getItem("kiro-dock-mode") || "smart";
     return raw === "auto-hide" ? "smart" : raw;
   });
-  const [notchMode, setNotchMode] = useState("fixed");
+  const [notchMode, setNotchMode] = useState(() =>
+    normalizeMode(localStorage.getItem("kiro-notch-mode"), "fixed")
+  );
   const [dockMonitorMode, setDockMonitorMode] = useState<MonitorMode>(
     () => (localStorage.getItem("kiro-dock-monitor-mode") as MonitorMode) || "primary"
   );

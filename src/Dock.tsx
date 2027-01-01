@@ -1,7 +1,8 @@
-﻿import { Suspense, lazy, useState, useEffect, useLayoutEffect, useMemo, useRef, memo, type MouseEvent as ReactMouseEvent } from 'react';
+﻿import { Suspense, lazy, useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, memo, type MouseEvent as ReactMouseEvent } from 'react';
 import { motion, AnimatePresence, Reorder } from 'framer-motion';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import './Dock.css';
@@ -44,7 +45,33 @@ interface AppInfo {
 
 // Browser hosts (Edge/Chrome/Brave/ApplicationFrameHost) run every PWA/UWP window, so the
 // title is part of the identity or two PWAs would merge into one item.
-const HOST_PROCESSES = ['msedge.exe', 'chrome.exe', 'brave.exe', 'applicationframehost.exe'];
+const HOST_PROCESSES = [
+  'msedge.exe',
+  'chrome.exe',
+  'brave.exe',
+  'opera.exe',
+  'vivaldi.exe',
+  'arc.exe',
+  'chromium.exe',
+  'applicationframehost.exe',
+];
+const SHARED_LAUNCHER_EXES = new Set([
+  'update.exe',
+  'java.exe',
+  'javaw.exe',
+  'python.exe',
+  'pythonw.exe',
+  'node.exe',
+  'cmd.exe',
+  'powershell.exe',
+  'pwsh.exe',
+  'wt.exe',
+  'rundll32.exe',
+  'mmc.exe',
+  'wscript.exe',
+  'mshta.exe',
+  'conhost.exe',
+]);
 export function isBrowserHost(path: string) {
   const p = path.toLowerCase();
   return HOST_PROCESSES.some(host => p.includes(host));
@@ -70,8 +97,30 @@ const itemKey = (app: AppInfo) => appIdentity(app.path, app.executable, app.name
 export function isSameApp(a: AppInfo, b: AppInfo): boolean {
   if (!a.path || !b.path) return false;
   if (itemKey(a) === itemKey(b)) return true;
-  // Browser hosts run many apps under one exe, only the full identity can match those.
-  if (isBrowserHost(a.path) || isBrowserHost(b.path)) return false;
+  if (
+    a.args &&
+    b.args &&
+    a.args.trim() &&
+    b.args.trim() &&
+    a.args.trim().toLowerCase() !== b.args.trim().toLowerCase()
+  ) {
+    return false;
+  }
+  const normExe = (s: string) => (s.endsWith(".exe") ? s : `${s}.exe`);
+  const aExe = a.executable?.toLowerCase() || fileOf(a.path);
+  const bExe = b.executable?.toLowerCase() || fileOf(b.path);
+  // Browser hosts run many apps under one exe, only the full identity can match those —
+  // except a bare browser launcher like "msedge" matching its own main window by display name.
+  const aHost = isBrowserHost(a.path);
+  const bHost = isBrowserHost(b.path);
+  if (aHost || bHost) {
+    const aBare = isIdentifier(a.path);
+    const bBare = isIdentifier(b.path);
+    if (aBare !== bBare && aExe && bExe && normExe(aExe) === normExe(bExe)) {
+      return a.name.trim().toLowerCase() === b.name.trim().toLowerCase();
+    }
+    return false;
+  }
   const aId = isIdentifier(a.path);
   const bId = isIdentifier(b.path);
   // Two opaque shell ids match only exactly (checked above).
@@ -91,11 +140,21 @@ export function isSameApp(a: AppInfo, b: AppInfo): boolean {
     return stem.length >= 3 && idLower.includes(stem);
   }
   if (appIdentity(a.path) === appIdentity(b.path)) return true;
-  const normExe = (s: string) => (s.endsWith(".exe") ? s : `${s}.exe`);
-  const aExe = a.executable?.toLowerCase() || fileOf(a.path);
-  const bExe = b.executable?.toLowerCase() || fileOf(b.path);
   if (!aExe || !bExe) return false;
-  return normExe(aExe) === normExe(bExe);
+  const aNormExe = normExe(aExe);
+  const bNormExe = normExe(bExe);
+  if (aNormExe !== bNormExe) return false;
+  if (SHARED_LAUNCHER_EXES.has(aNormExe)) {
+    return a.name.trim().toLowerCase() === b.name.trim().toLowerCase();
+  }
+  if (
+    a.path.toLowerCase().endsWith('.lnk') &&
+    b.path.toLowerCase().endsWith('.lnk') &&
+    a.name.trim().toLowerCase() !== b.name.trim().toLowerCase()
+  ) {
+    return false;
+  }
+  return true;
 }
 
 const fileOf = (p: string) =>
@@ -138,6 +197,9 @@ function parseMenuShortcuts(val: string | null): DockMenuShortcut[] {
 }
 
 const MAX_ICON_CACHE = 128;
+const INSTALLED_APPS_TTL_MS = 60_000;
+let installedAppsCache: AppInfo[] = [];
+let installedAppsAt = 0;
 const solidIconCache = new Map<string, boolean>();
 let cornerCanvas: HTMLCanvasElement | null = null;
 let cornerCtx: CanvasRenderingContext2D | null = null;
@@ -850,6 +912,27 @@ const Dock = memo(function Dock() {
     });
 
     const unlistenMonitors = listen("monitors-changed", refreshDockMode);
+    const unlistenPinned = listen<AppInfo[]>("pinned-apps-changed", (event) => {
+      if (!Array.isArray(event.payload)) return;
+      const incoming = event.payload;
+      const cur = pinnedAppsRef.current;
+      const same =
+        cur.length === incoming.length &&
+        cur.every((p, i) => {
+          const n = incoming[i];
+          return (
+            p.path === n.path &&
+            p.name === n.name &&
+            (p.executable ?? "") === (n.executable ?? "") &&
+            (p.args ?? "") === (n.args ?? "")
+          );
+        });
+      if (same) return;
+      const next = incoming.map((a) => ({ ...a, is_pinned: true }));
+      pinnedAppsRef.current = next;
+      setPinnedApps(next);
+      next.forEach((app) => fetchIcon(app.path, app.name));
+    });
 
     return () => {
       clearTimeout(warmTimer);
@@ -858,6 +941,7 @@ const Dock = memo(function Dock() {
       unlistenFullscreen.then(f => f());
       unlistenShellSurface.then(f => f());
       unlistenMonitors.then(f => f());
+      unlistenPinned.then(f => f());
     };
   }, []);
 
@@ -1156,31 +1240,88 @@ const Dock = memo(function Dock() {
     handleNewInstance(app);
   };
 
+  const showToast = useCallback((message: string, ms = 4000) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast(message);
+    toastTimerRef.current = setTimeout(() => setToast(null), ms);
+  }, []);
+
+  const sanitizePinnedApp = (app: AppInfo): AppInfo => ({
+    name: app.name,
+    path: app.path,
+    icon: null,
+    is_running: false,
+    is_pinned: true,
+    hwnd: undefined,
+    all_hwnds: undefined,
+    executable: app.executable,
+    args: app.args,
+  });
+
+  const pinApp = async (app: AppInfo): Promise<boolean> => {
+    if (!app.path || app.path === 'start') return false;
+    const prev = pinnedAppsRef.current;
+    if (prev.some(a => isSameApp(a, app))) return false;
+    const entry = sanitizePinnedApp(app);
+    const next = [...prev, entry];
+    pinnedAppsRef.current = next;
+    setPinnedApps(next);
+    fetchIcon(entry.path, entry.name);
+    try {
+      await invoke('save_pinned_apps', { apps: next });
+      return true;
+    } catch (err) {
+      console.error('Failed to save pinned apps:', err);
+      pinnedAppsRef.current = prev;
+      setPinnedApps(prev);
+      showToast(typeof err === 'string' ? err : t('dockmenu.pinError'));
+      return false;
+    }
+  };
+
   const togglePin = async (app: AppInfo) => {
     // The Start button is painted by the dock itself, it is not a stored pin.
     // Without this guard its menu entry "Unpin from Dock" was a dead click that
     // could never remove the icon.
     if (app.path === 'start') return;
-    let newPinned;
+    const prev = pinnedAppsRef.current;
+    let newPinned: AppInfo[];
     if (app.is_pinned) {
       // itemKey is exact: a pin stored as a .lnk/AUMID and a running window
       // pointing at the .exe have different keys. Remove every matching pin
       // entry, and leave the app visible on the dock if it is still running.
-      newPinned = pinnedApps.filter(a => itemKey(a) !== itemKey(app) && !isSameApp(a, app));
+      newPinned = prev.filter(a => itemKey(a) !== itemKey(app) && !isSameApp(a, app));
     } else {
       // Same app pinned under another entry shape (running window vs shortcut) must not duplicate.
-      if (pinnedApps.some(a => isSameApp(a, app))) return;
-      newPinned = [...pinnedApps, { ...app, is_pinned: true, is_running: false, hwnd: undefined }];
-      fetchIcon(app.path, app.name); 
+      if (prev.some(a => isSameApp(a, app))) {
+        closeMenu();
+        return;
+      }
+      const entry = sanitizePinnedApp(app);
+      newPinned = [...prev, entry];
+      fetchIcon(entry.path, entry.name);
     }
+    pinnedAppsRef.current = newPinned;
     setPinnedApps(newPinned);
-    await invoke('save_pinned_apps', { apps: newPinned });
+    try {
+      await invoke('save_pinned_apps', { apps: newPinned });
+    } catch (err) {
+      console.error('Failed to save pinned apps:', err);
+      pinnedAppsRef.current = prev;
+      setPinnedApps(prev);
+      showToast(typeof err === 'string' ? err : t('dockmenu.pinError'));
+    }
     closeMenu();
   };
 
-  const menuRef = useRef<HTMLDivElement>(null);
-  const popupRef = useRef<HTMLDivElement>(null);
-  const searchRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const popupRef = useRef<HTMLDivElement | null>(null);
+  const searchRef = useRef<HTMLDivElement | null>(null);
+  const pickerOpenRef = useRef(false);
+  const [menuMountTick, setMenuMountTick] = useState(0);
+  const bumpMenuMount = useCallback(() => setMenuMountTick((n) => n + 1), []);
+  const pinAppRef = useRef(pinApp);
+  pinAppRef.current = pinApp;
 
   const handleContextMenu = (e: React.MouseEvent, app: AppInfo | null) => {
     e.stopPropagation();
@@ -1242,12 +1383,10 @@ const Dock = memo(function Dock() {
 
   const closeMenu = () => {
     setContextMenu(null);
-    invoke('set_menu_open', { open: false, rect: null }).catch(() => {});
   };
 
   const closePopup = () => {
     setShowAddPopup(false);
-    invoke('set_menu_open', { open: false, rect: null }).catch(() => {});
   };
 
   useLayoutEffect(() => {
@@ -1278,52 +1417,69 @@ const Dock = memo(function Dock() {
   const anyMenuOpen = Boolean(contextMenu || showAddPopup || showSearch);
 
   useEffect(() => {
-    let open = false;
-    let rect = null;
+    let ro: ResizeObserver | null = null;
+    let rafId = 0;
+    let settleTimer = 0;
 
-    if (contextMenu && menuRef.current) {
-      const r = menuRef.current.getBoundingClientRect();
-      rect = {
-        x: Math.round(r.x),
-        y: Math.round(r.y),
-        width: Math.round(r.width),
-        height: Math.round(r.height),
-      };
-      open = true;
-    } else if (showAddPopup && popupRef.current) {
-      const r = popupRef.current.getBoundingClientRect();
-      rect = {
-        x: Math.round(r.x),
-        y: Math.round(r.y),
-        width: Math.round(r.width),
-        height: Math.round(r.height)
-      };
-      open = true;
-    } else if (showSearch && searchRef.current) {
-      const r = searchRef.current.getBoundingClientRect();
-      rect = {
-        x: Math.round(r.x),
-        y: Math.round(r.y),
-        width: Math.round(r.width),
-        height: Math.round(r.height),
-      };
-      open = true;
+    const getActiveEl = (): HTMLDivElement | null => {
+      if (contextMenu) return menuRef.current;
+      if (showAddPopup) return popupRef.current;
+      if (showSearch) return searchRef.current;
+      return null;
+    };
+
+    const reportMenuRect = () => {
+      let open = false;
+      let rect: { x: number; y: number; width: number; height: number } | null = null;
+
+      if (nativeMenuOpenRef.current) {
+        open = true;
+        rect = null;
+      } else if (anyMenuOpen) {
+        open = true;
+        const el = getActiveEl();
+        if (el) {
+          const r = el.getBoundingClientRect();
+          if (r.width >= 10 && r.height >= 10) {
+            rect = {
+              x: Math.round(r.x),
+              y: Math.round(r.y),
+              width: Math.round(r.width),
+              height: Math.round(r.height),
+            };
+          } else {
+            rect = null;
+          }
+        } else {
+          rect = null;
+        }
+      }
+
+      menuStateRef.current = { open, rect };
+      const key = rect ? `${open}:${rect.x},${rect.y},${rect.width},${rect.height}` : `${open}:`;
+      if (key === lastMenuSentKeyRef.current) return;
+      lastMenuSentKeyRef.current = key;
+      invoke('set_menu_open', { open, rect }).catch(() => { lastMenuSentKeyRef.current = ""; });
+    };
+
+    reportMenuRect();
+
+    if (anyMenuOpen && !nativeMenuOpenRef.current) {
+      const el = getActiveEl();
+      if (el) {
+        ro = new ResizeObserver(reportMenuRect);
+        ro.observe(el);
+      }
+      rafId = requestAnimationFrame(reportMenuRect);
+      settleTimer = window.setTimeout(reportMenuRect, 200);
     }
 
-    // A native menu is up: report it as open with no rect, so the dock stays
-    // awake while it is on screen and the backend keeps clicks for it.
-    if (nativeMenuOpenRef.current) {
-      open = true;
-      rect = null;
-    }
-
-    menuStateRef.current = { open, rect };
-    const key = rect ? `${open}:${rect.x},${rect.y},${rect.width},${rect.height}` : `${open}:`;
-    if (key === lastMenuSentKeyRef.current) return;
-    lastMenuSentKeyRef.current = key;
-    invoke('set_menu_open', { open, rect }).catch(() => { lastMenuSentKeyRef.current = ""; });
-
-  }, [contextMenu, showAddPopup, showSearch, pinnedApps, activeApps, scale]);
+    return () => {
+      ro?.disconnect();
+      if (rafId) cancelAnimationFrame(rafId);
+      if (settleTimer) window.clearTimeout(settleTimer);
+    };
+  }, [anyMenuOpen, contextMenu, showAddPopup, showSearch, menuMountTick, pinnedApps, activeApps, scale]);
   // Confirm menu rect every 4s ONLY while a menu/popup/search panel is open.
   useEffect(() => {
     if (!anyMenuOpen) return;
@@ -1730,7 +1886,7 @@ const Dock = memo(function Dock() {
       // the native hitbox was already reported closed, so every click fell
       // through to the window behind. Only close when focus really left us.
       blurTimer = window.setTimeout(() => {
-        if (document.hasFocus()) return;
+        if (document.hasFocus() || pickerOpenRef.current) return;
         closeMenu();
         closePopup();
         setShowSearch(false);
@@ -1841,9 +1997,42 @@ const Dock = memo(function Dock() {
 
         if (payload.type === 'drop') {
           const target = targetAt(payload.position);
+          const droppedPaths = (payload.paths ?? []) as string[];
+          const ratio = window.devicePixelRatio || 1;
+          const cx = payload.position.x / ratio;
+          const cy = payload.position.y / ratio;
+          const dockRect = dockRef.current?.getBoundingClientRect();
+          const overDock = Boolean(
+            dockRect &&
+              cx >= dockRect.left &&
+              cx <= dockRect.right &&
+              cy >= dockRect.top &&
+              cy <= dockRect.bottom
+          );
+          const isPinnable = (p: string) => /\.(exe|lnk|url)$/i.test(p.trim());
+          const allPinnable = droppedPaths.length > 0 && droppedPaths.every(isPinnable);
           setFileDragTarget(null);
+          if (droppedPaths.length === 0) return;
+
+          if ((!target && overDock) || (allPinnable && overDock)) {
+            const pinnable = droppedPaths.filter(isPinnable);
+            if (pinnable.length === 0) return;
+            void (async () => {
+              for (const file of pinnable) {
+                try {
+                  const resolved = await invoke<AppInfo>('resolve_app_for_pin', { path: file });
+                  await pinAppRef.current(resolved);
+                } catch (err) {
+                  console.error('Failed to pin dropped file:', err);
+                  showToast(typeof err === 'string' ? err : t('dockmenu.pinError'));
+                }
+              }
+            })();
+            return;
+          }
+
           if (!target) return;
-          for (const file of (payload.paths ?? []) as string[]) {
+          for (const file of droppedPaths) {
             invoke('open_file_with', { appPath: target, filePath: file })
               .catch((err) => console.error('Failed to open dropped file:', err));
           }
@@ -1943,7 +2132,7 @@ const Dock = memo(function Dock() {
   );
 
   return (
-    <div className={`dock-container ${isDragging ? 'dragging' : ''}`} onClick={closeMenu}>
+    <div className={`dock-container ${isDragging ? 'dragging' : ''}`} onClick={() => { if (contextMenu) closeMenu(); }}>
       <div style={{ width: '100%', height: '100%', display: 'flex', justifyContent: 'center', alignItems: 'flex-end' }}>
         <motion.div
           ref={dockRef}
@@ -2671,7 +2860,10 @@ const Dock = memo(function Dock() {
           <AddAppPopup 
             containerRef={popupRef}
             onClose={closePopup} 
-            onAdd={(app: AppInfo) => { togglePin(app); closePopup(); }}
+            onAdd={(app: AppInfo) => { void pinApp(app); closePopup(); }}
+            onError={(msg) => showToast(msg)}
+            onPickerOpenChange={(open) => { pickerOpenRef.current = open; }}
+            onMounted={bumpMenuMount}
             scale={scale}
             runningApps={activeApps}
             pinned={pinnedApps}
@@ -2685,6 +2877,7 @@ const Dock = memo(function Dock() {
           <Suspense fallback={null}>
             <DockSearch
               containerRef={searchRef}
+              onMounted={bumpMenuMount}
               scale={scale}
               bottom={popupBottom}
               pinned={pinnedApps}
@@ -2717,6 +2910,9 @@ const Dock = memo(function Dock() {
 function AddAppPopup({
   onClose,
   onAdd,
+  onError,
+  onPickerOpenChange,
+  onMounted,
   containerRef,
   scale,
   runningApps,
@@ -2725,6 +2921,9 @@ function AddAppPopup({
 }: {
   onClose: () => void;
   onAdd: (app: AppInfo) => void;
+  onError: (msg: string) => void;
+  onPickerOpenChange: (open: boolean) => void;
+  onMounted: () => void;
   containerRef: React.RefObject<HTMLDivElement | null>;
   scale: number;
   runningApps: AppInfo[];
@@ -2732,15 +2931,49 @@ function AddAppPopup({
   bottom: number;
 }) {
   const t = useT();
-  const [apps, setApps] = useState<AppInfo[]>([]);
+  const [apps, setApps] = useState<AppInfo[]>(() => installedAppsCache);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => installedAppsCache.length === 0);
+  const [browsing, setBrowsing] = useState(false);
   const [listIcons, setListIcons] = useState<Record<string, string>>({});
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const mountedRef = useRef(false);
+  const pickerOpenRef = useRef(false);
+
+  useLayoutEffect(() => {
+    onMounted();
+  }, [onMounted]);
+
+  const handleBrowse = async () => {
+    if (pickerOpenRef.current) return;
+    pickerOpenRef.current = true;
+    onPickerOpenChange(true);
+    setBrowsing(true);
+    try {
+      const selected = await openFileDialog({
+        multiple: false,
+        directory: false,
+        filters: [{ name: t("dock.menu.apps"), extensions: ["exe", "lnk", "url", "bat", "cmd"] }],
+      });
+      if (typeof selected !== "string" || !selected) return;
+      const resolved = await invoke<AppInfo>("resolve_app_for_pin", { path: selected });
+      if (pinned.some((p) => isSameApp(p, resolved))) {
+        onClose();
+        return;
+      }
+      onAdd(resolved);
+    } catch (err) {
+      console.error("Failed to browse app for pin:", err);
+      onError(typeof err === "string" ? err : t("dockmenu.pinError"));
+    } finally {
+      pickerOpenRef.current = false;
+      onPickerOpenChange(false);
+      setBrowsing(false);
+    }
+  };
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(search), 150);
@@ -2827,10 +3060,16 @@ function AddAppPopup({
 
   useEffect(() => {
     let alive = true;
+    const isFresh =
+      installedAppsCache.length > 0 && Date.now() - installedAppsAt < INSTALLED_APPS_TTL_MS;
+    if (isFresh) return;
     const load = async () => {
       try {
         const res = await invoke<AppInfo[]>("get_installed_apps");
-        if (alive) setApps(res.sort((a, b) => a.name.localeCompare(b.name)));
+        const sorted = res.sort((a, b) => a.name.localeCompare(b.name));
+        installedAppsCache = sorted;
+        installedAppsAt = Date.now();
+        if (alive) setApps(sorted);
       } catch {
         // ignore load failure
       } finally {
@@ -2866,6 +3105,7 @@ function AddAppPopup({
       }
     };
     const handleMouseDown = (e: MouseEvent) => {
+      if (pickerOpenRef.current) return;
       const popup = containerRef.current;
       if (popup && !popup.contains(e.target as Node)) {
         onClose();
@@ -2875,7 +3115,7 @@ function AddAppPopup({
       // Same transient blur as the launcher: borrowing the keyboard moves focus
       // to the dock, so only dismiss when the focus actually stayed elsewhere.
       blurTimer = window.setTimeout(() => {
-        if (!document.hasFocus()) onClose();
+        if (!document.hasFocus() && !pickerOpenRef.current) onClose();
       }, 350);
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -2932,13 +3172,10 @@ function AddAppPopup({
         ref={containerRef}
         className="add-app-popup"
         style={{ transformOrigin: "bottom center" }}
-        initial={{ opacity: 0, scaleY: 0 }}
-        animate={{ opacity: 1, scaleY: 1 }}
-        exit={{ opacity: 0, scaleY: 0, transition: { duration: 0.16, ease: "easeIn" } }}
-        transition={{
-          opacity: { duration: 0.15 },
-          scaleY: { type: "spring", stiffness: 300, damping: 28, mass: 0.9 }
-        }}
+        initial={{ opacity: 0, y: 8, scaleY: 0.96 }}
+        animate={{ opacity: 1, y: 0, scaleY: 1 }}
+        exit={{ opacity: 0, y: 6, transition: { duration: 0.12, ease: "easeIn" } }}
+        transition={{ duration: 0.15, ease: "easeOut" }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="popup-search-row">
@@ -3021,6 +3258,19 @@ function AddAppPopup({
                 : t("dockmenu.emptyHint")}
             </div>
           )}
+        </div>
+        <div className="popup-footer">
+          <button
+            type="button"
+            className="popup-browse-btn"
+            disabled={browsing}
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleBrowse();
+            }}
+          >
+            {t("dockmenu.browseApp")}
+          </button>
         </div>
       </motion.div>
     </div>

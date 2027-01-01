@@ -1,12 +1,18 @@
 <div align="center">
 
+# Kiro Taskbar
+
 https://github.com/user-attachments/assets/33bca18d-d59e-4cd1-8f95-5a6c89c0c21f
 
 <sub>70 seconds: the notch, live panels, seasonal effects, desktop widgets, AI in the notch and the dock.</sub>
 
 <br />
 
-### A taskbar replacement and desktop customization for Windows and Linux.
+### Kiro Taskbar — A taskbar replacement and desktop customization for Windows and Linux.
+
+<sub>Independent open-source desktop taskbar replacement (not affiliated with Amazon Kiro IDE).</sub>
+
+<br />
 
 A spring-animated **dynamic-island notch** and a dock replace the Windows 10 and
 Windows 11 taskbar: solid, frosted or liquid glass, or a Material You palette;
@@ -46,7 +52,7 @@ instead of competing with it.
 
 <div align="center"><sub>The Control Center notch, dock, snowman and System, Clock, Weather and Focus widgets over the desktop with the Snow &amp; Ice seasonal effect. Go fullscreen and it all steps aside at the OS level, so the game keeps its direct-to-screen flip.</sub></div>
 
-## Why Kiro
+## Why Kiro Taskbar
 
 Windows gives you a taskbar and a notification area. Kiro gives you a desktop
 that reacts: a notch that holds music, system controls, your calendar, notes and
@@ -82,7 +88,7 @@ out of the way the moment a game goes fullscreen.
 | What you get | How it works |
 | --- | --- |
 | **A notch that does things** | Music with enlarged animated synced lyrics and free fullscreen mode, a Control Center you arrange yourself, Keep Awake, power controls, status, a calendar and a file shelf in one spring-animated island. |
-| **J.A.R.V.I.S. (Beta)** | Zero-idle voice &amp; text assistant on the fourth Control Center page: opens Windows apps and websites, controls volume/brightness/media/Wi-Fi/Bluetooth/DND, sets timers, opens fullscreen lyrics, reports live CPU/RAM/battery stats and replies with natural neural speech. Free **1 hour/day trial**; **unlimited with Lifetime**. |
+| **J.A.R.V.I.S. (Beta)** | Zero-idle voice &amp; text assistant on the fifth (last) Control Center page, after Shelf/PDF: opens Windows apps and websites, controls volume/brightness/media/Wi-Fi/Bluetooth/DND, sets timers, opens fullscreen lyrics, reports live CPU/RAM/battery stats and replies with natural neural speech. Free **1 hour/day trial**; **unlimited with Lifetime**. |
 | **Fullscreen Animated Lyrics** | **100% free** on-demand fullscreen lyrics window with **Edit** (default, bold top-left kinetic typography), **Cinematic** and **Flow** modes, vibrant blurred color orbs (**Auto / Song / Theme**) that follow the track or your theme, a draggable windowed mode, adaptive album-art backdrop and live `±0.25s` sync adjustment (`[`/`]`). |
 | **A dock that replaces your taskbar** | Mirrors your real taskbar, same pinned apps and order, with real icons and names, and a dot on apps that want your attention. |
 | **Themes and seasons** | Solid, Frosted Glass, Liquid Glass or Material You; Snow &amp; Ice, Rain Ivy, Autumn or Blossom on every edge; nine colour presets, your own accent and your own mascot picture. |
@@ -91,12 +97,12 @@ out of the way the moment a game goes fullscreen.
 | **Phone transfer with a QR scan** | Kiro Drop opens from the Control Center's QR button or from **Send to Phone** on the shelf. On the same Wi-Fi it is free and needs no cloud (up to 512 MB per upload, 2 GB per session); **Kiro Drop Cloud**, included in Lifetime, adds AES-256 end-to-end encrypted rooms over 4G/5G or any network (up to 15 MB per file) plus a Live Universal Clipboard between PC and phone, and the room auto-deletes after about 30 minutes. |
 | **Native where it counts** | The tray opens the real Windows flyout, and Quit ends an app like Task Manager's End task. |
 | **Out of your way** | Fixed, Smart or Peek modes, and both stay hidden over fullscreen games. |
-| **Made for your setup** | Every monitor, one monitor, or a specific one. English and Turkish. Every option lives in a plain `settings.json`. |
+| **Made for your setup** | Every monitor, one monitor, or a specific one. 10 full UI languages (English, Turkish, German, Spanish, French, Portuguese, Russian, Chinese, Japanese, Korean). Every option lives in a plain `settings.json`. |
 | **Light on the system** | Audio capture, cursor tracking and thumbnail work pause themselves when nothing needs them. Seasonal particles are compositor-only and stop in games. Memory Saver hands unused RAM back to Windows. |
 | **Notes with pictures** | A small notebook in the dock: name a note, give it a colour, attach up to six pictures (including direct **`Ctrl+V` screenshot paste** and drag-and-drop) and export it as text. Pictures are smartly compressed so the notebook stays light. |
 | **Pictures in, PDF out** | Drop pictures on the notch and convert them to PDF, JPG, PNG, WebP or ICO. Several images merge into one PDF in the order you dropped them, and the same panel compresses heavy files. |
 | **Focus, without a timer app** | Pomodoro, guided breathing and a daily water intake tracker live in the notch: 25/5, 50/10 and 15/3 presets or your own, pause and restart, break alerts, 4-4-4, box and 4-7-8 breathing, and Do Not Disturb switched on for you while a session runs. |
-| **Desktop widgets** | Pin compact Clock, Weather, System, Media, Note, Water, Calendar, Pomodoro and Prayer Times widgets right onto your desktop, with lock, pin-on-top and theme matching. |
+| **Desktop widgets &amp; Audio Mixer** | Pin compact Clock, Weather, System, Media, Note, Water, Calendar, Pomodoro and Prayer Times widgets right onto your desktop, plus the header **Audio Mixer** widget (per-app sliders, one-click mute all/restore, output device switching, and Lifetime Smart Audio Scenes: Game, Focus, Music &amp; Custom presets), with lock, pin-on-top and theme matching. |
 | **Offline prayer times** | Optional status widget computed locally (Diyanet angles, no network or API key required) showing the next prayer time, with the full day's schedule on hover. |
 | **Startup greeting, mascot eyes &amp; UI font** | Optional time-of-day greeting animation when the notch opens, animated mascot eyes with a customizable colour picker in **Settings › Appearance**, plus a live interface font switcher (**Modern / Plus Jakarta Sans** or **Classic / Inter**) in Settings › General. |
 | **Automatic Performance Mode** | When a fullscreen game or app is in front, Kiro stops capturing previews/icons, slows background polling, disables blur and animation work, stops trimming memory, and hides its always-on-top windows at the OS level so the game keeps direct-to-screen flip. Everything returns on exit. |
@@ -199,8 +205,7 @@ unlocked.
 
 ## J.A.R.V.I.S. (Beta)
 
-Swipe to the fourth Control Center page (or tap the **J.A.R.V.I.S. BETA** pill
-in the Widgets page header) for a compact, zero-idle voice and text assistant
+Swipe to the fifth (last) Control Center page, right after Shelf &amp; PDF, for a compact, zero-idle voice and text assistant
 right inside the notch — **no extra notch growth, no background daemon while
 closed**.
 

@@ -96,6 +96,7 @@ import {
   Music,
   CalendarDays,
   QrCode,
+  SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
 import {
@@ -834,7 +835,7 @@ function App() {
       setPhoneDropActive(true);
       setPhoneDropPinned(true);
       setCcView('main');
-      setCcPage(2);
+      setCcPage(CC_PAGE_PDROP);
       setKiroMode('command-center');
       setIsHovered(true);
     });
@@ -1763,9 +1764,14 @@ function App() {
   const [ccLayout, setCcLayout] = useState(() => parseCcLayout(localStorage.getItem("kiro-cc-layout")));
   const ccResolved = resolveCcLayout(ccLayout);
   // Control center pager: 0 is tiles/actions/sliders, 1 is widgets/power,
-  // 2 is Kiro Drop, 3 is J.A.R.V.I.S., 4 is PDF Converter & Shelf.
+  // 2 is Kiro Drop, 3 is PDF Converter & Shelf, 4 is J.A.R.V.I.S. (always last).
+  const CC_PAGE_MAIN = 0;
+  const CC_PAGE_SYSTEM = 1;
+  const CC_PAGE_PDROP = 2;
+  const CC_PAGE_SHELF = 3;
+  const CC_PAGE_JARVIS = 4;
   const CC_PAGE_COUNT = 5;
-  const [ccPage, setCcPage] = useState(0);
+  const [ccPage, setCcPage] = useState(CC_PAGE_MAIN);
   const [desktopWidgets, setDesktopWidgets] = useState<DesktopWidgetsState>({ enabled: [], positions: {} });
   const [powerConfirm, setPowerConfirm] = useState<null | "sleep" | "restart" | "shutdown">(null);
   const [powerHint, setPowerHint] = useState<string | null>(null);
@@ -2342,17 +2348,17 @@ function App() {
   }, [ccPage, kiroMode]);
 
   const phoneDropHeld =
-    kiroMode === 'command-center' && ccPage === 2 && (phoneDropPinned || phoneDropPickerOpen);
+    kiroMode === 'command-center' && ccPage === CC_PAGE_PDROP && (phoneDropPinned || phoneDropPickerOpen);
   const jarvisHeld =
-    kiroMode === 'command-center' && ccPage === 3 && (jarvisPinned || jarvisBusy || jarvisInputFocused);
+    kiroMode === 'command-center' && ccPage === CC_PAGE_JARVIS && (jarvisPinned || jarvisBusy || jarvisInputFocused);
   const shelfHeld =
     kiroMode === 'command-center' &&
-    ccPage === 4 &&
+    ccPage === CC_PAGE_SHELF &&
     (shelfPinned || shelfPickerOpen || shelfActivityHeld);
   const panelHeld = phoneDropHeld || jarvisHeld || shelfHeld;
 
   useEffect(() => {
-    if (kiroMode !== 'command-center' || ccPage !== 3 || !jarvisInputFocused) return;
+    if (kiroMode !== 'command-center' || ccPage !== CC_PAGE_JARVIS || !jarvisInputFocused) return;
     invoke("set_window_keyboard_focus", { enabled: true }).catch(() => {});
     return () => {
       invoke("set_window_keyboard_focus", { enabled: false, restorePrevious: false }).catch(() => {});
@@ -2361,16 +2367,19 @@ function App() {
 
   useEffect(() => {
     if (ccView !== 'main' && (!isHovered || kiroMode !== 'command-center')) setCcView('main');
-    if (ccPage !== 0 && !panelHeld && (!isHovered || kiroMode !== 'command-center')) setCcPage(0);
-    if (ccPage !== 3 && (jarvisPinned || jarvisInputFocused)) {
+    if (ccPage !== CC_PAGE_MAIN && !panelHeld && (!isHovered || kiroMode !== 'command-center')) setCcPage(CC_PAGE_MAIN);
+    if (ccPage !== CC_PAGE_JARVIS && (jarvisPinned || jarvisInputFocused)) {
       setJarvisPinned(false);
       setJarvisInputFocused(false);
+    }
+    if (ccPage !== CC_PAGE_SHELF && shelfPinned) {
+      setShelfPinned(false);
     }
     if (wellbeingOpen && ((!isHovered && !(wellbeingTab === "breath" && breathPinned)) || kiroMode !== 'command-center')) {
       setWellbeingOpen(false);
       setBreathPinned(false);
     }
-  }, [ccView, ccPage, panelHeld, jarvisPinned, jarvisInputFocused, wellbeingOpen, wellbeingTab, breathPinned, isHovered, kiroMode]);
+  }, [ccView, ccPage, panelHeld, jarvisPinned, jarvisInputFocused, shelfPinned, wellbeingOpen, wellbeingTab, breathPinned, isHovered, kiroMode]);
 
   // Lightweight 60s hydration reminder check (runs only on primary notch window).
   useEffect(() => {
@@ -2458,9 +2467,9 @@ function App() {
     manualMusicRef.current = next.mode === 'music';
     if (next.mode !== 'music') setMusicPinned(false);
     if (next.mode === 'command-center') {
-      setCcPage(next.page ?? 0);
+      setCcPage(next.page ?? CC_PAGE_MAIN);
       setPhoneDropPinned(false);
-      setShelfPinned((next.page ?? 0) === 4);
+      setShelfPinned((next.page ?? CC_PAGE_MAIN) === CC_PAGE_SHELF);
       setCcView('main');
     } else {
       setPhoneDropPinned(false);
@@ -2475,7 +2484,7 @@ function App() {
     setPhoneDropPinned(false);
     setCcPage((p) => {
       const next = (p + dir + CC_PAGE_COUNT) % CC_PAGE_COUNT;
-      setShelfPinned(next === 4);
+      setShelfPinned(next === CC_PAGE_SHELF);
       return next;
     });
   };
@@ -3586,7 +3595,7 @@ function App() {
         setKiroMode('command-center');
         setCcView('main');
         setShelfPinned(true);
-        setCcPage(4);
+        setCcPage(CC_PAGE_SHELF);
       } else {
         setKiroMode('shelf');
       }
@@ -3597,7 +3606,7 @@ function App() {
         setKiroMode('command-center');
         setCcView('main');
         setShelfPinned(true);
-        setCcPage(4);
+        setCcPage(CC_PAGE_SHELF);
       } else {
         setKiroMode('shelf');
       }
@@ -3720,7 +3729,7 @@ function App() {
   // Auto-clear power confirmation when leaving page 2 or after 4s.
   useEffect(() => {
     if (!powerConfirm) return;
-    if (!isHovered || kiroMode !== "command-center" || ccPage !== 1) {
+    if (!isHovered || kiroMode !== "command-center" || ccPage !== CC_PAGE_SYSTEM) {
       setPowerConfirm(null);
       return;
     }
@@ -3879,6 +3888,7 @@ function App() {
       case "calendar": return <CalendarDays size={14} strokeWidth={1.85} />;
       case "pomodoro": return <Timer size={14} strokeWidth={1.85} />;
       case "prayer": return <Landmark size={14} strokeWidth={1.85} />;
+      case "mixer": return <SlidersHorizontal size={14} strokeWidth={1.85} />;
     }
   };
 
@@ -5071,9 +5081,10 @@ function App() {
                                 e.stopPropagation();
                                 closeAi();
                                 setPhoneDropPinned(false);
+                                setShelfPinned(false);
                                 setCcView('main');
                                 setJarvisPinned(true);
-                                setCcPage(3);
+                                setCcPage(CC_PAGE_JARVIS);
                               }}
                             >
                               <Sparkles size={12.5} strokeWidth={2} />
@@ -5398,7 +5409,7 @@ function App() {
                     )}
 
                     <div style={{ display: showConnections || aiVisible || wellbeingVisible ? 'none' : 'contents' }}>
-                    {ccPage === 0 ? (
+                    {ccPage === CC_PAGE_MAIN ? (
                     <div className="cc-page cc-page-main">
                     {/* Pills Grid */}
                     <div className="cc-pills-grid" style={ccResolved.tiles.length ? undefined : { display: 'none' }}>
@@ -5542,7 +5553,7 @@ function App() {
                           setWidgetTip(null);
                           setCcView('main');
                           setPhoneDropPinned(true);
-                          setCcPage(2);
+                          setCcPage(CC_PAGE_PDROP);
                         }}
                       >
                         <QrCode size={15} strokeWidth={2} />
@@ -5628,7 +5639,7 @@ function App() {
                       </div>
                     </div>
                     </div>
-                    ) : ccPage === 3 ? (
+                    ) : ccPage === CC_PAGE_JARVIS ? (
                     <div className="cc-page cc-page-jarvis">
                       <Suspense
                         fallback={
@@ -5642,7 +5653,7 @@ function App() {
                             setJarvisPinned(false);
                             setJarvisBusy(false);
                             setJarvisInputFocused(false);
-                            setCcPage(0);
+                            setCcPage(CC_PAGE_MAIN);
                           }}
                           onOpenStore={() => {
                             setJarvisPinned(false);
@@ -5701,7 +5712,7 @@ function App() {
                               setJarvisInputFocused(false);
                               setCcView('main');
                               setShelfPinned(true);
-                              setCcPage(4);
+                              setCcPage(CC_PAGE_SHELF);
                             },
                             onOpenPhoneDrop: () => {
                               setJarvisPinned(false);
@@ -5709,7 +5720,7 @@ function App() {
                               setCcView('main');
                               setShelfPinned(false);
                               setPhoneDropPinned(true);
-                              setCcPage(2);
+                              setCcPage(CC_PAGE_PDROP);
                             },
                           }}
                           contextSnapshot={{
@@ -5726,7 +5737,7 @@ function App() {
                         />
                       </Suspense>
                     </div>
-                    ) : ccPage === 4 ? (
+                    ) : ccPage === CC_PAGE_SHELF ? (
                     <div className="cc-page cc-page-shelf">
                       <NotchShelf
                         panelRef={shelf.panelRef}
@@ -5753,7 +5764,7 @@ function App() {
                         onClose={() => {
                           setShelfPinned(false);
                           setShelfPickerOpen(false);
-                          setCcPage(0);
+                          setCcPage(CC_PAGE_MAIN);
                         }}
                         onDragOutStart={() => {
                           clearTimeout(shelfCollapseTimer.current);
@@ -5770,7 +5781,7 @@ function App() {
                               setPhoneDropActive(true);
                               setPhoneDropPinned(true);
                               setCcView('main');
-                              setCcPage(2);
+                              setCcPage(CC_PAGE_PDROP);
                               setKiroMode('command-center');
                               setIsHovered(true);
                             })
@@ -5778,7 +5789,7 @@ function App() {
                         }}
                       />
                     </div>
-                    ) : ccPage === 2 ? (
+                    ) : ccPage === CC_PAGE_PDROP ? (
                     <div className="cc-page cc-page-pdrop">
                       <Suspense fallback={null}>
                         <NotchPhoneDrop
@@ -5787,7 +5798,7 @@ function App() {
                           onClose={() => {
                             setPhoneDropPinned(false);
                             setPhoneDropPickerOpen(false);
-                            setCcPage(0);
+                            setCcPage(CC_PAGE_MAIN);
                           }}
                           onOpenStore={() => {
                             setPhoneDropPinned(false);
@@ -5812,19 +5823,29 @@ function App() {
                         <div className="cc-widget-header-right">
                           <button
                             type="button"
-                            className="cc-jarvis-header-pill"
-                            title={t("jarvis.openTip")}
+                            className={`cc-mixer-header-pill${desktopWidgets.enabled.includes("mixer") ? " is-active" : ""}`}
+                            title={
+                              desktopWidgets.enabled.includes("mixer")
+                                ? `${t("cc.widgets.onScreen")} · ${t("cc.widgets.resetHint")}`
+                                : t("widget.mixer.tip")
+                            }
                             onClick={(e) => {
                               e.stopPropagation();
-                              setPhoneDropPinned(false);
-                              setCcView('main');
-                              setJarvisPinned(true);
-                              setCcPage(3);
+                              toggleDesktopWidget("mixer");
+                            }}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              if (desktopWidgets.enabled.includes("mixer")) {
+                                resetDesktopWidgetPos("mixer");
+                              }
                             }}
                           >
-                            <Sparkles size={10} strokeWidth={2.2} />
-                            <span>J.A.R.V.I.S.</span>
-                            <span className="jarvis-beta-pill is-mini">BETA</span>
+                            {desktopWidgets.enabled.includes("mixer") && (
+                              <span className="cc-mixer-header-dot" aria-hidden="true" />
+                            )}
+                            <SlidersHorizontal size={10.5} strokeWidth={2.2} />
+                            <span>{t("widget.mixer")}</span>
                           </button>
                           {!powerHint && desktopWidgets.enabled.length > 0 && (
                             <button
@@ -5839,7 +5860,7 @@ function App() {
                       </div>
 
                       <div className="cc-widget-grid">
-                        {DESKTOP_WIDGETS.map((w) => {
+                        {DESKTOP_WIDGETS.filter((w) => !w.headerOnly).map((w) => {
                           const active = desktopWidgets.enabled.includes(w.id);
                           return (
                             <button
@@ -6014,7 +6035,7 @@ function App() {
                               aria-selected={ccPage === index}
                               aria-label={t("cc.pageLabel", { n: index + 1 })}
                               className={`cc-pager-dot${ccPage === index ? ' active' : ''}`}
-                              onClick={(e) => { e.stopPropagation(); setCcView('main'); setPhoneDropPinned(false); setShelfPinned(index === 4); setCcPage(index); }}
+                              onClick={(e) => { e.stopPropagation(); setCcView('main'); setPhoneDropPinned(false); setShelfPinned(index === CC_PAGE_SHELF); setCcPage(index); }}
                             />
                           ))}
                         </div>
@@ -6065,7 +6086,7 @@ function App() {
                             setPhoneDropActive(true);
                             setPhoneDropPinned(true);
                             setCcView('main');
-                            setCcPage(2);
+                            setCcPage(CC_PAGE_PDROP);
                             setKiroMode('command-center');
                             setIsHovered(true);
                           })

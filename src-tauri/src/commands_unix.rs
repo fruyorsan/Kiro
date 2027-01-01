@@ -768,6 +768,51 @@ pub async fn load_pinned_apps(app: AppHandle) -> Vec<AppInfo> {
         .collect()
 }
 
+#[tauri::command]
+pub async fn resolve_app_for_pin(path: String) -> Result<AppInfo, String> {
+    let trimmed = path.trim().trim_matches('"').to_string();
+    if trimmed.is_empty() {
+        return Err("Invalid path".into());
+    }
+    let file = std::path::Path::new(&trimmed);
+    if !file.is_file() {
+        return Err("File not found".into());
+    }
+    let ext = file
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    let stem = file
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| trimmed.clone());
+    let name = if ext == "desktop" {
+        std::fs::read_to_string(file)
+            .ok()
+            .and_then(|text| {
+                text.lines()
+                    .find_map(|l| l.strip_prefix("Name=").map(|v| v.trim().to_string()))
+                    .filter(|v| !v.is_empty())
+            })
+            .unwrap_or(stem)
+    } else {
+        stem
+    };
+    Ok(AppInfo {
+        name,
+        path: trimmed,
+        icon: None,
+        is_running: false,
+        hwnd: None,
+        executable: None,
+        all_hwnds: None,
+        args: None,
+    })
+}
+
 // ---------------------------------------------------------------------------
 // media
 // ---------------------------------------------------------------------------

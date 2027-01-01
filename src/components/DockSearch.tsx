@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useRef, useState } from "react";
+﻿import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import { useT } from "../i18n";
@@ -307,9 +307,10 @@ interface Props {
   onClose: () => void;
   onLaunch: (app: SearchApp) => void;
   containerRef?: React.RefObject<HTMLDivElement | null>;
+  onMounted?: () => void;
 }
 
-export function DockSearch({ scale, bottom, pinned, running, onClose, onLaunch, containerRef: externalRef }: Props) {
+export function DockSearch({ scale, bottom, pinned, running, onClose, onLaunch, containerRef: externalRef, onMounted }: Props) {
   const t = useT();
   const [query, setQuery] = useState("");
   const [apps, setApps] = useState<SearchApp[]>(() => loadInstalledApps().cached);
@@ -319,6 +320,10 @@ export function DockSearch({ scale, bottom, pinned, running, onClose, onLaunch, 
   const ownRef = useRef<HTMLDivElement>(null);
   const containerRef = externalRef ?? ownRef;
   const listRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    onMounted?.();
+  }, [onMounted]);
 
   // One backend call for the whole session, shared through the module cache.
   useEffect(() => {

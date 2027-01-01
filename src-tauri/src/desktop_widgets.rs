@@ -19,6 +19,7 @@ pub const WIDGET_SPECS: &[(&str, f64, f64)] = &[
     ("calendar", 242.0, 204.0),
     ("pomodoro", 238.0, 138.0),
     ("prayer", 244.0, 154.0),
+    ("mixer", 272.0, 218.0),
 ];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

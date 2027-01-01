@@ -1,6 +1,6 @@
-# Kiro
+# Kiro Taskbar
 
-> Free, open-source (GPLv3) taskbar replacement and dynamic-island desktop shell for Windows 10/11 and Linux. Built with Rust and Tauri. No telemetry, no account required.
+> Free, open-source (GPLv3) taskbar replacement and dynamic-island desktop shell for Windows 10/11 and Linux. Built with Rust and Tauri. No telemetry, no account required. Independent desktop taskbar replacement (not affiliated with Amazon Kiro IDE).
 
 ## Summary
 
@@ -15,6 +15,8 @@ Kiro replaces the native Windows taskbar with a spring-animated dynamic-island n
 - **J.A.R.V.I.S. (Beta) & 9 AI Assistants**: Local whisper.cpp voice input and neural TTS plus ChatGPT, Claude, Gemini, Grok (xAI), Perplexity, and more right inside the notch.
 - **Kiro Drop**: Instant QR-code local Wi-Fi file transfer between phone and PC (free), with optional E2EE cloud sync and universal clipboard.
 - **Themes & Surface Styles**: 5 surface styles and 23+ animated seasonal themes (including free themes like Starlight Nocturne, Aurora, Snow, Gilded, Eclipse, Helios, Rain, Leaves, and Blossom).
+- **Desktop Widgets & Audio Mixer**: Pin compact Clock, Weather, System, Media, Note, Water, Calendar, Pomodoro, and Prayer Times widgets plus a Desktop Audio Mixer widget (per-app volume sliders, mute all/restore, output device switching, and Lifetime Smart Audio Scenes for Game, Focus, Music, and Custom presets).
+- **10 Full UI Languages**: English, Turkish, German, Spanish, French, Portuguese, Russian, Simplified Chinese, Japanese, and Korean.
 - **Privacy First**: GPLv3 open source, no telemetry, no analytics, no account required.
 
 ## Relevant Keywords & Comparisons

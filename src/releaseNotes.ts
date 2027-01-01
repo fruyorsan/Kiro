@@ -12,6 +12,68 @@
  * old behaviour (the published release body), so this file is never required.
  */
 export const RELEASE_NOTES: Record<string, Record<string, string[]>> = {
+  "1.20.51": {
+    en: [
+      "Desktop Audio Mixer widget (replaces J.A.R.V.I.S. pill in Widgets header): per-app volume sliders, one-click mute all/restore, and instant headset/speaker output switching.",
+      "Lifetime Smart Audio Scenes inside Audio Mixer: Game, Focus, Music, and saveable Custom presets.",
+      "8 more complete UI languages: German, Spanish, French, Portuguese, Russian, Simplified Chinese, Japanese, and Korean (10 full languages total alongside English and Turkish).",
+      "Dock pinning, Settings & notch order fixes: fixed Add App popup click-through/auto-dismiss, added Browse (.exe/.lnk/.url) and drag-to-pin, Steam & shared-launcher fixes, Shelf before J.A.R.V.I.S. (now last), and Settings input paste/search/sync fixes.",
+    ],
+    tr: [
+      "Masaüstü Ses Mikseri widget'ı (Widget başlığındaki J.A.R.V.I.S. rozetinin yerine): uygulama bazlı ses sürgüleri, tek tıkla tümünü sustur/geri al ve kulaklık/hoparlör çıkış değiştirme.",
+      "Lifetime Akıllı Ses Sahneleri: Ses Mikseri içinde Oyun, Odak, Müzik ve kaydedilebilir Özel profil desteği.",
+      "8 yeni tam dil desteği: Almanca, İspanyolca, Fransızca, Portekizce, Rusça, Basitleştirilmiş Çince, Japonca ve Korece (İngilizce ve Türkçe ile toplam 10 tam dil).",
+      "Dock sabitleme, Ayarlar ve çentik sırası düzeltmeleri: Uygulama Ekle popup tıklama/kapanma hatası, Dosyadan Seç (.exe/.lnk/.url) ve sürükle-sabitle, Steam/ortak launcher düzeltmeleri, Raf'ın J.A.R.V.I.S.'ten önce gelmesi ve Ayarlar yapıştır/arama/senkron düzeltmeleri.",
+    ],
+    de: [
+      "Desktop-Audiomixer-Widget (ersetzt das J.A.R.V.I.S.-Badge im Widget-Header): Lautstärkeregler pro App, Alle stumm/wiederherstellen und sofortiger Ausgabegerätewechsel.",
+      "Lifetime Smart-Audioszenen im Audiomixer: Spiel, Fokus, Musik und speicherbares eigenes Profil.",
+      "8 weitere vollständige Sprachen: Deutsch, Spanisch, Französisch, Portugiesisch, Russisch, Chinesisch, Japanisch und Koreanisch (insgesamt 10 vollständige Sprachen).",
+      "Dock-, Einstellungs- und Notch-Korrekturen: App-hinzufügen-Popup behoben, Durchsuchen & Drag-to-Pin, Steam- und Launcher-Fixes, Ablage vor J.A.R.V.I.S. (zuletzt) sowie Einfügen/Suche/Sync in Einstellungen.",
+    ],
+    es: [
+      "Widget Mezclador de audio de escritorio (reemplaza la insignia J.A.R.V.I.S.): volumen por app, silenciar/restaurar todo y cambio rápido entre auriculares y altavoces.",
+      "Escenas de audio inteligentes Lifetime en el mezclador: Juego, Enfoque, Música y perfil personalizado guardable.",
+      "8 nuevos idiomas completos: alemán, español, francés, portugués, ruso, chino simplificado, japonés y coreano (10 idiomas completos en total).",
+      "Correcciones de Dock, Ajustes y muesca: clic/cierre del menú Añadir app, Examinar y arrastrar para fijar, Steam y lanzadores compartidos, Estante antes de J.A.R.V.I.S. (último) y mejoras de pegar/búsqueda/sincronización.",
+    ],
+    fr: [
+      "Widget Mixeur audio bureau (remplace le badge J.A.R.V.I.S.) : volume par application, tout couper/restaurer et changement instantané casque/haut-parleurs.",
+      "Scènes audio intelligentes Lifetime dans le mixeur : Jeu, Focus, Musique et préréglage personnalisé enregistrable.",
+      "8 nouvelles langues complètes : allemand, espagnol, français, portugais, russe, chinois simplifié, japonais et coréen (10 langues complètes au total).",
+      "Corrections Dock, Paramètres et encoche : fenêtre Ajouter une app corrigée, Parcourir et glisser-épingler, Steam/lanceurs partagés, Étagère avant J.A.R.V.I.S. (en dernier) et coller/recherche/sync.",
+    ],
+    pt: [
+      "Widget Mixer de Áudio na área de trabalho (substitui o selo J.A.R.V.I.S.): volume por app, silenciar/restaurar tudo e troca rápida de fone/alto-falante.",
+      "Cenas de áudio inteligentes Lifetime no mixer: Jogo, Foco, Música e perfil personalizado salvável.",
+      "8 novos idiomas completos: alemão, espanhol, francês, português, russo, chinês simplificado, japonês e coreano (10 idiomas completos no total).",
+      "Correções de Dock, Configurações e entalhe: clique/fechamento em Adicionar app, Procurar e arrastar para fixar, Steam e launchers compartilhados, Prateleira antes de J.A.R.V.I.S. (por último) e colar/busca/sincronização.",
+    ],
+    ru: [
+      "Виджет «Микшер звука» на рабочем столе (вместо значка J.A.R.V.I.S.): громкость для каждого приложения, выключение/возврат всего звука и переключение наушников/динамиков.",
+      "Умные аудиосцены Lifetime в микшере: Игра, Фокус, Музыка и сохраняемый пользовательский профиль.",
+      "8 новых полных языков: немецкий, испанский, французский, португальский, русский, китайский, японский и корейский (всего 10 полных языков).",
+      "Исправления Dock, Настроек и выреза: исправлено окно добавления приложений, выбор файла и перетаскивание для закрепления, Steam/общие лаунчеры, Полка перед J.A.R.V.I.S. (последним) и вставка/поиск/синхронизация.",
+    ],
+    zh: [
+      "桌面音频混音器小组件（替代小组件标题栏中的 J.A.R.V.I.S. 徽章）：按应用调节音量、一键静音/恢复以及快速切换耳机/扬声器。",
+      "Lifetime 智能音频场景：混音器内置「游戏」「专注」「音乐」及可保存的「自定义」预设。",
+      "新增 8 种完整界面语言：德语、西班牙语、法语、葡萄牙语、俄语、简体中文、日语和韩语（共 10 种完整语言）。",
+      "Dock、设置与灵动岛修复：修复「添加应用」弹窗点击穿透/秒关，新增浏览和拖放固定，修复 Steam 与共享启动器冲突，架子/PDF 移至 J.A.R.V.I.S. 之前（最后），并改进设置粘贴/搜索/同步。",
+    ],
+    ja: [
+      "デスクトップオーディオミキサーウィジェット（ヘッダーの J.A.R.V.I.S. バッジを置換）：アプリ別音量、一括ミュート/復元、ヘッドホン/スピーカー即時切替。",
+      "Lifetime スマートオーディオシーン：ゲーム・集中・音楽・保存可能なカスタムプリセットを内蔵。",
+      "8言語を完全対応化：ドイツ語・スペイン語・フランス語・ポルトガル語・ロシア語・簡体字中国語・日本語・韓国語（合計10言語）。",
+      "Dock・設定・ノッチの修正：アプリ追加ポップアップのクリック/終了不具合、参照とドラッグ固定、Steam/共有ランチャー対応、シェルフを J.A.R.V.I.S.（最後）の前へ配置、設定の貼り付け/検索/同期を改善。",
+    ],
+    ko: [
+      "데스크톱 오디오 믹서 위젯(위젯 헤더의 J.A.R.V.I.S. 배지 대체): 앱별 볼륨 조절, 전체 음소거/복원, 헤드셋/스피커 즉시 전환.",
+      "Lifetime 스마트 오디오 씬: 게임, 집중, 음악 및 저장 가능한 사용자 지정 프리셋 지원.",
+      "8개 언어 완전 번역 추가: 독일어, 스페인어, 프랑스어, 포르투갈어, 러시아어, 중국어 간체, 일본어, 한국어 (총 10개 완전 지원 언어).",
+      "Dock, 설정 및 노치 수정: 앱 추가 팝업 클릭/닫힘 오류 수정, 파일 찾아보기 및 드래그 고정, Steam/공유 런처 개선, 선반을 J.A.R.V.I.S.(마지막) 앞으로 배치, 설정 붙여넣기/검색/동기화 개선.",
+    ],
+  },
   "1.20.49": {
     en: [
       "Fullscreen auto-hide in Fixed mode: notch, dock and rounded screen corners now step aside automatically for YouTube and any fullscreen app, even when Fixed mode is selected.",

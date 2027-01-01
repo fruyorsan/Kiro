@@ -266,6 +266,7 @@ fn main() {
             get_installed_apps,
             save_pinned_apps,
             load_pinned_apps,
+            resolve_app_for_pin,
             clear_icon_cache,
             set_custom_icon,
             remove_custom_icon,

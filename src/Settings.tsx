@@ -36,18 +36,18 @@ const TABS: { id: SettingsTab; labelKey: string; group: TabGroupId; icon: typeof
 
 const TAB_GROUPS: TabGroupId[] = ["core", "surfaces", "system"];
 
-const SEARCH_INDEX: { tab: SettingsTab; labelTr: string; labelEn: string; keywords: string }[] = [
-  { tab: "general", labelTr: "Başlangıç ve Dil", labelEn: "Startup & Language", keywords: "startup language dil türkçe english autostart font yazı tipi plus jakarta inter" },
-  { tab: "general", labelTr: "Performans, FPS ve Boost+", labelEn: "Performance, FPS & Boost+", keywords: "fps gpu hardware acceleration perf lite cpu güç power ram bellek tasarruf boost+ game oyun" },
-  { tab: "general", labelTr: "Yapay Zekâ Sağlayıcıları (AI)", labelEn: "AI Providers", keywords: "ai yapay zeka claude chatgpt openai gemini grok xai perplexity deepseek openrouter groq mistral jarvis api key" },
-  { tab: "appearance", labelTr: "Tema ve Cam Stili", labelEn: "Theme & Surface Style", keywords: "theme dark light frosted liquid material solid obsidian noir vip color renk saydamlık opacity göz eye mascot çentik" },
-  { tab: "appearance", labelTr: "Mevsim Efekti ve Pet", labelEn: "Seasonal Effect & Pet", keywords: "season mevsim kar snow buz icicle yağmur rain sarmaşık ivy yaprak autumn sonbahar çiçek blossom celestial gece yıldızı starlight aurora kutup pet kedi köpek kurt maestro" },
-  { tab: "appearance", labelTr: "Vurgu Rengi ve Ölçek", labelEn: "Accent Colour & Scale", keywords: "accent vurgu color renk scale ölçek corners köşe saturation brightness" },
+const SEARCH_INDEX: { tab: SettingsTab; sectionId?: string; labelTr: string; labelEn: string; keywords: string }[] = [
+  { tab: "general", sectionId: "general-system", labelTr: "Başlangıç ve Dil", labelEn: "Startup & Language", keywords: "startup language dil türkçe english autostart font yazı tipi plus jakarta inter" },
+  { tab: "general", sectionId: "general-fps", labelTr: "Performans, FPS ve Boost+", labelEn: "Performance, FPS & Boost+", keywords: "fps gpu hardware acceleration perf lite cpu güç power ram bellek tasarruf boost+ game oyun" },
+  { tab: "general", sectionId: "general-ai", labelTr: "Yapay Zekâ Sağlayıcıları (AI)", labelEn: "AI Providers", keywords: "ai yapay zeka claude chatgpt openai gemini grok xai perplexity deepseek openrouter groq mistral jarvis api key" },
+  { tab: "appearance", sectionId: "appearance-surface", labelTr: "Tema ve Cam Stili", labelEn: "Theme & Surface Style", keywords: "theme dark light frosted liquid material solid obsidian noir vip color renk saydamlık opacity göz eye mascot çentik" },
+  { tab: "appearance", sectionId: "appearance-season", labelTr: "Mevsim Efekti ve Pet", labelEn: "Seasonal Effect & Pet", keywords: "season mevsim kar snow buz icicle yağmur rain sarmaşık ivy yaprak autumn sonbahar çiçek blossom celestial gece yıldızı starlight aurora kutup pet kedi köpek kurt maestro" },
+  { tab: "appearance", sectionId: "appearance-accent", labelTr: "Vurgu Rengi ve Ölçek", labelEn: "Accent Colour & Scale", keywords: "accent vurgu color renk scale ölçek corners köşe saturation brightness" },
   { tab: "store", labelTr: "Mağaza ve Lisans", labelEn: "Store & Licence", keywords: "store shop buy purchase license licence key polar theme pet premium lifetime noir atmosfer mağaza satın lisans anahtar tema" },
-  { tab: "notch", labelTr: "Çentik Modu, Medya ve Paneller", labelEn: "Notch Mode, Media & Panels", keywords: "notch çentik media müzik spotify lyrics sözler battery pil notes notlar timer pomodoro atmosfer soundscape kiro drop phone shelf raf pdf jarvis notifications bildirim widget" },
-  { tab: "notch", labelTr: "Takvim Senkronizasyonu", labelEn: "Calendar Sync", keywords: "calendar takvim event etkinlik google sync" },
-  { tab: "dock", labelTr: "Dock Davranışı ve Simgeler", labelEn: "Dock Behaviour & Icons", keywords: "dock taskbar simge icon shortcut kısayol hide gizle magnify büyütme monitor" },
-  { tab: "overlays", labelTr: "Ses ve Parlaklık Bindirmeleri", labelEn: "Volume & Brightness Overlays", keywords: "overlay bindirme volume ses brightness parlaklık hud edge" },
+  { tab: "notch", sectionId: "notch-display", labelTr: "Çentik Modu, Medya ve Paneller", labelEn: "Notch Mode, Media & Panels", keywords: "notch çentik media müzik spotify lyrics sözler battery pil notes notlar timer pomodoro atmosfer soundscape kiro drop phone shelf raf pdf jarvis notifications bildirim widget" },
+  { tab: "notch", sectionId: "notch-calendar", labelTr: "Takvim Senkronizasyonu", labelEn: "Calendar Sync", keywords: "calendar takvim event etkinlik google sync" },
+  { tab: "dock", sectionId: "dock-main", labelTr: "Dock Davranışı ve Simgeler", labelEn: "Dock Behaviour & Icons", keywords: "dock taskbar simge icon shortcut kısayol hide gizle magnify büyütme monitor" },
+  { tab: "overlays", sectionId: "overlays-main", labelTr: "Ses ve Parlaklık Bindirmeleri", labelEn: "Volume & Brightness Overlays", keywords: "overlay bindirme volume ses brightness parlaklık hud edge" },
   { tab: "about", labelTr: "Sürüm, Yedekleme ve Sıfırlama", labelEn: "Version, Backup & Reset", keywords: "about hakkında version sürüm update güncelleme export import yedek reset sıfırla uninstall" },
 ];
 
@@ -137,7 +137,11 @@ function SettingsApp() {
   }, [normalizedQuery, activeTab]);
 
   useEffect(() => {
-    const preventContext: EventListener = (e) => e.preventDefault();
+    const preventContext: EventListener = (e) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('input, textarea, [contenteditable="true"]')) return;
+      e.preventDefault();
+    };
     document.addEventListener("contextmenu", preventContext);
 
     return () => {
@@ -220,7 +224,10 @@ function SettingsApp() {
                     key={`${hit.tab}-${idx}`}
                     type="button"
                     className={`search-hit-btn ${activeTab === hit.tab ? "is-current" : ""}`}
-                    onClick={() => setActiveTab(hit.tab)}
+                    onClick={() => {
+                      setActiveTab(hit.tab);
+                      if (hit.sectionId) setScrollTarget(hit.sectionId);
+                    }}
                   >
                     <span className="search-hit-title">{isTurkish ? hit.labelTr : hit.labelEn}</span>
                     <span className="search-hit-tab">{t(`tabs.${hit.tab}`)}</span>

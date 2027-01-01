@@ -317,7 +317,7 @@ export function DockTab({
               </SettingRow>
             )}
 
-            {dockMode !== "fixed" && <HideDelay />}
+            {(dockMode !== "fixed" || (showPerMonitor && Object.values(dockModeByMonitor).some((m) => m !== "fixed"))) && <HideDelay />}
 
             <SettingRow icon={MonitorCheck} label={t("common.showOn")} desc={t("dock.showOn.desc")}>
               <Dropdown
@@ -616,7 +616,7 @@ export function DockTab({
               </label>
             </SettingRow>
 
-            {dockMode === "fixed" && (
+            {(dockMode === "fixed" || (showPerMonitor && Object.values(dockModeByMonitor).some((m) => m === "fixed"))) && (
               <SettingRow icon={Maximize2} label={t("dock.adaptive")} desc={t("dock.adaptive.desc")}>
                 <label className="toggle-switch">
                   <input type="checkbox" checked={dockAdaptive} onChange={toggleDockAdaptive} />

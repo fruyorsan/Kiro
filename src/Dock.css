@@ -938,6 +938,36 @@ body {
   font-weight: 500;
 }
 
+.popup-footer {
+  padding: 8px 10px 16px;
+  border-top: 1px solid var(--kiro-border, rgba(255, 255, 255, 0.08));
+  display: flex;
+}
+
+.popup-browse-btn {
+  flex: 1;
+  height: 32px;
+  border-radius: 10px;
+  border: 1px solid var(--kiro-border, rgba(255, 255, 255, 0.12));
+  background: var(--kiro-group-bg, rgba(255, 255, 255, 0.06));
+  color: var(--kiro-text, rgba(255, 255, 255, 0.9));
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.popup-browse-btn:hover:not(:disabled) {
+  background: var(--kiro-group-bg, rgba(255, 255, 255, 0.12));
+  border-color: var(--kiro-border, rgba(255, 255, 255, 0.2));
+}
+
+.popup-browse-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
 /* The Kiro mark is a full-colour tile, so it keeps its colours in light mode. */
 .light-mode .kiro-icon-img {
   filter: none;
@@ -1020,6 +1050,16 @@ body {
 
 .light-mode .popup-app-row.selected {
   background: var(--kiro-group-bg);
+}
+
+.light-mode .popup-footer {
+  border-top-color: var(--kiro-border);
+}
+
+.light-mode .popup-browse-btn {
+  background: var(--kiro-group-bg);
+  border-color: var(--kiro-border);
+  color: var(--kiro-text);
 }
 
 .dock-toast {

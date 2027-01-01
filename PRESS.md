@@ -1,11 +1,13 @@
 # Press kit
 
-Everything needed to write about, post or share Kiro. Short on purpose.
+Everything needed to write about, post or share **Kiro Taskbar**. Short on purpose.
+
+> Note: Kiro Taskbar is an independent open-source desktop taskbar replacement (not affiliated with Amazon Kiro IDE).
 
 ## One line
 
-Kiro is a free, open-source Windows shell: a dynamic-island notch, a dock,
-seasonal themes, AI in the notch, and a game layer that steps aside.
+Kiro Taskbar is a free, open-source Windows and Linux shell: a dynamic-island notch, a dock,
+desktop widgets with an Audio Mixer, seasonal themes, AI in the notch, and a game layer that steps aside.
 
 ## Three lines
 
@@ -37,7 +39,7 @@ exit. GPLv3, no telemetry, no account. Windows and Linux.
 | Built with | Rust, Tauri, React, TypeScript |
 | Install | `Kiro-Setup-<version>.exe`, AppImage or `.deb` from [releases](https://github.com/fruyorsan/Kiro/releases/latest) |
 | Package managers | `winget` (pending), everything else through GitHub releases |
-| Languages | English and Turkish (full); 14 more partially translated, falling back to English |
+| Languages | 10 full UI languages (English, Turkish, German, Spanish, French, Portuguese, Russian, Chinese, Japanese, Korean); 6 more partially translated |
 | Source | <https://github.com/fruyorsan/Kiro> |
 
 ## Screenshots

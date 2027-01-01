@@ -8,15 +8,20 @@ import {
   ArrowDown,
   ArrowUp,
   CalendarDays,
+  Check,
   Cpu,
+  Crown,
   Droplet,
   Flame,
+  Gamepad2,
   HardDrive,
+  Headphones,
   Landmark,
   Layers,
   ListChecks,
   Lock,
   MemoryStick,
+  Mic,
   Minus,
   Moon,
   Music,
@@ -26,15 +31,21 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Save,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
   StickyNote,
   Sun,
   Timer,
   Trash2,
   Unlock,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
+import { useEntitlements } from "./store/entitlements";
+import { openSettingsAt } from "./settingsNav";
 import { initTheme } from "./theme";
 import { initUiFont } from "./uiFont";
 import { currentLanguage, dateLocale, useT, weekHeader, weekStartsOn } from "./i18n";
@@ -1068,6 +1079,402 @@ function PrayerWidget() {
   );
 }
 
+interface AudioSessionInfo {
+  pid: number;
+  name: string;
+  process_path: string | null;
+  volume: number;
+  is_muted: boolean;
+}
+
+interface AudioDeviceInfo {
+  id: string;
+  name: string;
+  is_default: boolean;
+}
+
+type MixerSceneId = "game" | "focus" | "music" | "custom";
+
+const CUSTOM_SCENE_KEY = "kiro-mixer-custom-scene";
+const MIXER_BROWSER_MUSIC = [
+  "chrome",
+  "msedge",
+  "edge",
+  "brave",
+  "firefox",
+  "opera",
+  "vivaldi",
+  "spotify",
+  "music",
+  "vlc",
+  "tidal",
+  "itunes",
+];
+const MIXER_VOICE = ["discord", "teams", "zoom", "slack", "skype", "mumble", "ts3", "webex", "meet"];
+const MIXER_MEDIA = ["spotify", "music", "tidal", "deezer", "vlc", "foobar", "aimp", "itunes"];
+
+function shortenDeviceName(name: string): string {
+  const cleaned = name
+    .replace(/\s*\([^)]*\)\s*/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return name;
+  return cleaned.length > 18 ? `${cleaned.slice(0, 17).trimEnd()}…` : cleaned;
+}
+
+function readCustomScene(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(CUSTOM_SCENE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === "number" && Number.isFinite(v)) {
+        out[k.toLowerCase()] = Math.max(0, Math.min(1, v));
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function matchKeywords(name: string, keywords: string[]): boolean {
+  const lower = name.toLowerCase();
+  return keywords.some((kw) => lower.includes(kw));
+}
+
+function MixerWidget() {
+  const t = useT();
+  const entitlements = useEntitlements();
+  const hasLifetime = entitlements.allAccess;
+  const [sessions, setSessions] = useState<AudioSessionInfo[]>([]);
+  const [devices, setDevices] = useState<AudioDeviceInfo[]>([]);
+  const [activeScene, setActiveScene] = useState<MixerSceneId | null>(null);
+  const [savedNotice, setSavedNotice] = useState(false);
+  const [showUpsell, setShowUpsell] = useState(false);
+  const [allMuted, setAllMuted] = useState(false);
+  const draggingPidRef = useRef<number | null>(null);
+  const pendingVolRef = useRef<Map<number, number>>(new Map());
+  const volTimerRef = useRef<number | null>(null);
+  const prevMuteMapRef = useRef<Map<number, boolean>>(new Map());
+  const sceneTimerRef = useRef<number | null>(null);
+  const savedTimerRef = useRef<number | null>(null);
+
+  const flushPendingVolumes = useCallback(() => {
+    if (volTimerRef.current !== null) {
+      window.clearTimeout(volTimerRef.current);
+      volTimerRef.current = null;
+    }
+    if (pendingVolRef.current.size === 0) return;
+    const entries = Array.from(pendingVolRef.current.entries());
+    pendingVolRef.current.clear();
+    for (const [pid, volume] of entries) {
+      invoke("set_app_volume", { pid, volume }).catch(() => {});
+    }
+  }, []);
+
+  const loadSessions = useCallback(() => {
+    if (draggingPidRef.current !== null) return;
+    invoke<AudioSessionInfo[]>("get_audio_sessions")
+      .then((list) => {
+        if (draggingPidRef.current !== null || !Array.isArray(list)) return;
+        setSessions((prev) => {
+          const same =
+            prev.length === list.length &&
+            prev.every((p, i) => {
+              const n = list[i];
+              return (
+                p.pid === n.pid &&
+                p.name === n.name &&
+                p.is_muted === n.is_muted &&
+                Math.abs(p.volume - n.volume) < 0.005
+              );
+            });
+          return same ? prev : list;
+        });
+      })
+      .catch(() => {});
+  }, []);
+
+  const loadDevices = useCallback(() => {
+    invoke<AudioDeviceInfo[]>("get_audio_devices")
+      .then((list) => {
+        if (!Array.isArray(list)) return;
+        setDevices((prev) => {
+          const same =
+            prev.length === list.length &&
+            prev.every((p, i) => {
+              const n = list[i];
+              return p.id === n.id && p.name === n.name && p.is_default === n.is_default;
+            });
+          return same ? prev : list;
+        });
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    loadSessions();
+    loadDevices();
+    const sessTimer = setVisibleInterval(loadSessions, 2000);
+    const devTimer = setVisibleInterval(loadDevices, 6000);
+    return () => {
+      clearInterval(sessTimer);
+      clearInterval(devTimer);
+      flushPendingVolumes();
+      if (sceneTimerRef.current !== null) window.clearTimeout(sceneTimerRef.current);
+      if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
+    };
+  }, [loadSessions, loadDevices, flushPendingVolumes]);
+
+  const currentDevice = useMemo(
+    () => devices.find((d) => d.is_default) ?? devices[0] ?? null,
+    [devices]
+  );
+
+  const cycleOutputDevice = () => {
+    if (devices.length < 2) return;
+    const idx = devices.findIndex((d) => d.is_default);
+    const next = devices[(idx + 1) % devices.length];
+    if (!next) return;
+    setDevices((prev) => prev.map((d) => ({ ...d, is_default: d.id === next.id })));
+    invoke("set_default_audio_device", { id: next.id })
+      .then(() => {
+        loadDevices();
+        window.setTimeout(loadSessions, 250);
+      })
+      .catch(() => loadDevices());
+  };
+
+  const handleMuteAllToggle = () => {
+    if (sessions.length === 0) return;
+    if (!allMuted) {
+      const snap = new Map<number, boolean>();
+      for (const s of sessions) snap.set(s.pid, s.is_muted);
+      prevMuteMapRef.current = snap;
+      setAllMuted(true);
+      setSessions((prev) => prev.map((s) => ({ ...s, is_muted: true })));
+      void Promise.all(
+        sessions.map((s) => invoke("set_app_mute", { pid: s.pid, muted: true }).catch(() => {}))
+      );
+    } else {
+      const snap = prevMuteMapRef.current;
+      setAllMuted(false);
+      setSessions((prev) =>
+        prev.map((s) => ({ ...s, is_muted: snap.get(s.pid) ?? false }))
+      );
+      void Promise.all(
+        sessions.map((s) =>
+          invoke("set_app_mute", { pid: s.pid, muted: snap.get(s.pid) ?? false }).catch(() => {})
+        )
+      );
+    }
+  };
+
+  const handleAppVolume = (pid: number, nextVol: number) => {
+    const clamped = Math.max(0, Math.min(1, nextVol));
+    setSessions((prev) =>
+      prev.map((s) =>
+        s.pid === pid ? { ...s, volume: clamped, is_muted: clamped > 0 ? false : s.is_muted } : s
+      )
+    );
+    pendingVolRef.current.set(pid, clamped);
+    if (volTimerRef.current === null) {
+      volTimerRef.current = window.setTimeout(flushPendingVolumes, 50);
+    }
+  };
+
+  const handleAppMute = (pid: number, currentMuted: boolean) => {
+    const nextMuted = !currentMuted;
+    setSessions((prev) =>
+      prev.map((s) => (s.pid === pid ? { ...s, is_muted: nextMuted } : s))
+    );
+    if (!nextMuted) setAllMuted(false);
+    invoke("set_app_mute", { pid, muted: nextMuted }).catch(() => {});
+  };
+
+  const saveCustomScene = () => {
+    if (!hasLifetime) {
+      setShowUpsell(true);
+      return;
+    }
+    const map: Record<string, number> = {};
+    for (const s of sessions) {
+      map[s.name.toLowerCase()] = Number(s.volume.toFixed(2));
+    }
+    const json = JSON.stringify(map);
+    try {
+      localStorage.setItem(CUSTOM_SCENE_KEY, json);
+    } catch {}
+    invoke("save_setting", { key: CUSTOM_SCENE_KEY, value: json }).catch(() => {});
+    setSavedNotice(true);
+    if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
+    savedTimerRef.current = window.setTimeout(() => setSavedNotice(false), 1600);
+  };
+
+  const applyScene = (scene: MixerSceneId) => {
+    if (!hasLifetime) {
+      setShowUpsell((v) => !v);
+      return;
+    }
+    if (sessions.length === 0) return;
+    setShowUpsell(false);
+    const customMap = scene === "custom" ? readCustomScene() : {};
+    const updates = sessions.map((s) => {
+      let target = s.volume;
+      if (scene === "game") {
+        if (matchKeywords(s.name, MIXER_VOICE)) target = 0.9;
+        else if (matchKeywords(s.name, MIXER_BROWSER_MUSIC)) target = 0.2;
+        else target = 1.0;
+      } else if (scene === "focus") {
+        target = matchKeywords(s.name, MIXER_VOICE) ? 1.0 : 0.15;
+      } else if (scene === "music") {
+        target = matchKeywords(s.name, MIXER_MEDIA) ? 1.0 : 0.45;
+      } else if (scene === "custom") {
+        const saved = customMap[s.name.toLowerCase()];
+        if (saved !== undefined) target = saved;
+      }
+      return { pid: s.pid, volume: target };
+    });
+
+    const volByPid = new Map(updates.map((u) => [u.pid, u.volume]));
+    setSessions((prev) =>
+      prev.map((s) => {
+        const vol = volByPid.get(s.pid);
+        return vol === undefined ? s : { ...s, volume: vol, is_muted: vol <= 0 ? s.is_muted : false };
+      })
+    );
+    setAllMuted(false);
+    setActiveScene(scene);
+    if (sceneTimerRef.current !== null) window.clearTimeout(sceneTimerRef.current);
+    sceneTimerRef.current = window.setTimeout(() => setActiveScene(null), 2200);
+
+    void Promise.all(
+      updates.map((u) =>
+        invoke("set_app_volume", { pid: u.pid, volume: u.volume }).catch(() => {})
+      )
+    );
+  };
+
+  const sceneDefs: { id: MixerSceneId; labelKey: string; icon: typeof Gamepad2 }[] = [
+    { id: "game", labelKey: "widget.mixer.sceneGame", icon: Gamepad2 },
+    { id: "focus", labelKey: "widget.mixer.sceneFocus", icon: Mic },
+    { id: "music", labelKey: "widget.mixer.sceneMusic", icon: Music },
+    { id: "custom", labelKey: "widget.mixer.sceneCustom", icon: savedNotice ? Check : Save },
+  ];
+
+  return (
+    <div className="dw-content dw-mixer-root">
+      <div className="dw-kicker">
+        <SlidersHorizontal size={11} style={{ color: "var(--kiro-highlight, #60a5fa)" }} />
+        <span>{t("widget.mixer")}</span>
+      </div>
+
+      <div className="dw-mixer-toolbar" data-no-drag>
+        <button
+          type="button"
+          className="dw-mixer-device-btn"
+          title={t("widget.mixer.switchDevice")}
+          disabled={devices.length < 2}
+          onClick={cycleOutputDevice}
+        >
+          <Headphones size={10.5} />
+          <span>{currentDevice ? shortenDeviceName(currentDevice.name) : "—"}</span>
+        </button>
+        <button
+          type="button"
+          className={`dw-mixer-muteall-btn${allMuted ? " is-muted" : ""}`}
+          title={allMuted ? t("widget.mixer.unmuteAll") : t("widget.mixer.muteAll")}
+          disabled={sessions.length === 0}
+          onClick={handleMuteAllToggle}
+        >
+          {allMuted ? <VolumeX size={11} /> : <Volume2 size={11} />}
+        </button>
+      </div>
+
+      <div className="dw-mixer-list" data-no-drag>
+        {sessions.length === 0 ? (
+          <div className="dw-mixer-empty">{t("widget.mixer.empty")}</div>
+        ) : (
+          sessions.map((s) => {
+            const pct = s.is_muted ? 0 : Math.round(s.volume * 100);
+            return (
+              <div key={s.pid} className={`dw-mixer-row${s.is_muted ? " is-muted" : ""}`}>
+                <button
+                  type="button"
+                  className="dw-mixer-mute-btn"
+                  aria-label={s.name}
+                  onClick={() => handleAppMute(s.pid, s.is_muted)}
+                >
+                  {s.is_muted || s.volume <= 0 ? <VolumeX size={11} /> : <Volume2 size={11} />}
+                </button>
+                <span className="dw-mixer-name" title={s.name}>{s.name}</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={pct}
+                  className="dw-mixer-slider"
+                  onPointerDown={() => { draggingPidRef.current = s.pid; }}
+                  onPointerUp={() => { draggingPidRef.current = null; flushPendingVolumes(); }}
+                  onPointerCancel={() => { draggingPidRef.current = null; flushPendingVolumes(); }}
+                  onChange={(e) => handleAppVolume(s.pid, Number(e.target.value) / 100)}
+                />
+                <span className="dw-mixer-pct">{pct}%</span>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      <div className="dw-mixer-scenes-wrap" data-no-drag>
+        <div className="dw-mixer-scenes">
+          {!hasLifetime && (
+            <span className="dw-mixer-vip-badge" title={t("widget.mixer.lifetimeHint")}>
+              <Crown size={9.5} />
+            </span>
+          )}
+          {sceneDefs.map(({ id, labelKey, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              className={`dw-mixer-scene-btn${activeScene === id ? " is-active" : ""}${!hasLifetime ? " is-locked" : ""}`}
+              onClick={() => applyScene(id)}
+              title={id === "custom" && savedNotice ? t("widget.mixer.saved") : t(labelKey)}
+            >
+              <Icon size={10} />
+              <span>{id === "custom" && savedNotice ? t("widget.mixer.saved") : t(labelKey)}</span>
+            </button>
+          ))}
+          <button
+            type="button"
+            className="dw-mixer-save-btn"
+            title={t("widget.mixer.saveScene")}
+            onClick={saveCustomScene}
+            disabled={hasLifetime && sessions.length === 0}
+          >
+            <Plus size={10.5} />
+          </button>
+        </div>
+
+        {showUpsell && !hasLifetime && (
+          <div className="dw-mixer-upsell">
+            <span>{t("widget.mixer.lifetimeHint")}</span>
+            <button
+              type="button"
+              onClick={() => void openSettingsAt("store")}
+            >
+              {t("widget.mixer.openStore")}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function WidgetWindow() {
   const t = useT();
   const rawId = new URLSearchParams(window.location.search).get("id");
@@ -1201,6 +1608,7 @@ function WidgetWindow() {
         {widgetId === "calendar" && <CalendarWidget />}
         {widgetId === "pomodoro" && <PomodoroWidget />}
         {widgetId === "prayer" && <PrayerWidget />}
+        {widgetId === "mixer" && <MixerWidget />}
       </div>
     </div>
   );
