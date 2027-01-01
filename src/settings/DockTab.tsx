@@ -175,8 +175,6 @@ interface DockTabProps {
   dockModeByMonitor: Record<string, string>;
   setDockModeForMonitor: (monitorId: string, mode: string | null) => void;
   replaceDockModes: (next: Record<string, string>) => void;
-  fpsThrottled?: boolean;
-  toggleFpsThrottled?: () => void;
 }
 
 export function DockTab({
@@ -239,8 +237,6 @@ export function DockTab({
   dockModeByMonitor,
   setDockModeForMonitor,
   replaceDockModes,
-  fpsThrottled,
-  toggleFpsThrottled,
 }: DockTabProps) {
   const t = useT();
   // The "Kiro" tile previews whatever logo the user picked.
@@ -444,13 +440,6 @@ export function DockTab({
             <SettingRow icon={CalendarDays} label={t("dock.calendar")} desc={t("dock.calendar.desc")}>
               <label className="toggle-switch">
                 <input type="checkbox" checked={dockCalendarEnabled} onChange={toggleDockCalendar} />
-                <span className="slider"></span>
-              </label>
-            </SettingRow>
-
-            <SettingRow icon={Zap} label={t("dock.fpsBoost")} desc={t("dock.fpsBoost.desc")}>
-              <label className="toggle-switch">
-                <input type="checkbox" checked={fpsThrottled ?? false} onChange={toggleFpsThrottled} />
                 <span className="slider"></span>
               </label>
             </SettingRow>

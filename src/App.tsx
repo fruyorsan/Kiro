@@ -24,21 +24,21 @@ import { useCaldav } from "./hooks/useCaldav";
 import { NotchCalendar } from "./components/NotchCalendar";
 import { NotchClock, StopwatchReadout, requestClockTab } from "./components/NotchClock";
 import { MediaSourceButton, type MediaSession } from "./components/MediaSourceButton";
-import { ConnectionsView } from "./components/ConnectionsView";
-import { NotchTour } from "./components/NotchTour";
-import { NotchWhatsNew } from "./components/NotchWhatsNew";
+const ConnectionsView = lazy(() => import("./components/ConnectionsView").then((m) => ({ default: m.ConnectionsView })));
+const NotchTour = lazy(() => import("./components/NotchTour").then((m) => ({ default: m.NotchTour })));
+const NotchWhatsNew = lazy(() => import("./components/NotchWhatsNew").then((m) => ({ default: m.NotchWhatsNew })));
 import { useStopwatch } from "./hooks/useStopwatch";
 import { t as translate, useT, dateLocale, currentLanguage } from "./i18n";
 import { NotchShelf, useShelf } from "./components/NotchShelf";
-import { NotchPhoneDrop } from "./components/NotchPhoneDrop";
+const NotchPhoneDrop = lazy(() => import("./components/NotchPhoneDrop").then((m) => ({ default: m.NotchPhoneDrop })));
 const NotchJarvis = lazy(() => import("./components/NotchJarvis"));
 import { parseCcLayout, parsePanelOrder, resolveCcLayout, type CcKind } from "./panelOrder";
 import { NotchProgressBorder } from "./components/NotchProgressBorder";
 import { WellbeingHubIcon, WellbeingHubPanel, type WellbeingTab } from "./components/FocusPomodoroPanel";
-import { SoundscapePanel } from "./components/SoundscapePanel";
+const SoundscapePanel = lazy(() => import("./components/SoundscapePanel").then((m) => ({ default: m.SoundscapePanel })));
 import { ATMOSFER_AUTO_POMO_KEY, soundscapeEngine } from "./soundscapeEngine";
 import { entitlementHasLifetime, entitlementHasTheme, getEntitlements } from "./store/entitlements";
-import { BreathPanel } from "./components/BreathPanel";
+const BreathPanel = lazy(() => import("./components/BreathPanel").then((m) => ({ default: m.BreathPanel })));
 import { bumpWaterIntake } from "./components/WaterTracker";
 import { usePomodoro, type PomodoroPhase } from "./hooks/usePomodoro";
 import { PET_PLAY_EVENT } from "./petBehaviour";
@@ -50,7 +50,7 @@ import { SEASON_SETTING, setSeasonTheme, startLaunchPreview } from "./season";
 const SeasonLayer = lazy(() =>
   import("./components/SeasonLayer").then((m) => ({ default: m.SeasonLayer })),
 );
-import { AiMarkdown } from "./aiMarkdown";
+const AiMarkdown = lazy(() => import("./aiMarkdown").then((m) => ({ default: m.AiMarkdown })));
 import { AI_MAX_IMAGES, fileToAiImage, imageFilesFrom, imageFilesFromDataTransfer, type AiImage } from "./aiImage";
 import { playAgentSound } from "./agentSounds";
 import { AgentLeft, AgentPanel, type AgentActivity } from "./components/AgentStatus";
@@ -974,6 +974,17 @@ function App() {
   const lastAgentKey = useRef("");
   const windowLabelRef = useRef("");
   windowLabelRef.current = windowLabel;
+  const isHoveredRef = useRef(false);
+  isHoveredRef.current = isHovered;
+  const isHiddenRef = useRef(false);
+  const isNotchWindowRef = useRef(isNotchWindow);
+  isNotchWindowRef.current = isNotchWindow;
+  const notchBottomRightRef = useRef(false);
+  const scheduleRectRef = useRef<() => void>(() => {});
+  const forceResyncRef = useRef<() => void>(() => {});
+  const pointerOnSnowmanRef = useRef<(event: { clientX: number; clientY: number }) => boolean>(() => false);
+  const openNotchOnHoverRef = useRef<(event?: { clientX: number; clientY: number }) => void>(() => {});
+  const closeNotchOnLeaveRef = useRef<(event?: { clientX: number; clientY: number }) => void>(() => {});
 
   const [isEdgeHovered, setIsEdgeHovered] = useState(false);
   const [isOverlapped, setIsOverlapped] = useState(false);
@@ -988,6 +999,7 @@ function App() {
 
   const isAnyInteraction = isHovered || isNotchHovered || isEdgeHovered;
   const [notchBottomRight, setNotchBottomRight] = useState(() => localStorage.getItem("kiro-notch-position") === "bottom-right");
+  notchBottomRightRef.current = notchBottomRight;
   // True for the one frame between "the window was moved" and "the layout is
   // right for the new position": the notch is hidden then so it never paints
   // in the wrong corner of the old window rect.
@@ -1005,6 +1017,7 @@ function App() {
   // regardless of mode (Fixed, Smart, Peek or Bottom-Right) so it never blocks video or games.
   const isHidden = isFullscreen ||
     (!startupAnimating && kiroMode !== 'tour' && kiroMode !== 'whats-new' && !(agentActivity && isNotchWindow) && notchIdleHidden);
+  isHiddenRef.current = isHidden;
 
   useEffect(() => {
     if (isAnyInteraction) {
@@ -1439,7 +1452,7 @@ function App() {
     let rafId = 0;
     let resyncTimer: ReturnType<typeof setTimeout> | undefined;
     const updateRect = () => {
-      if (kiroRef.current && isNotchWindow) {
+      if (kiroRef.current && isNotchWindowRef.current) {
         const rect = kiroRef.current.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) return;
         // Use local offsetHeight/fixed headroom instead of live transformed `getBoundingClientRect().top`
@@ -1457,13 +1470,15 @@ function App() {
             liftTop = Math.max(liftTop, headroom);
           }
         }
-        const slidOffscreen = !notchBottomRight
+        const curBottomRight = notchBottomRightRef.current;
+        const curHidden = isHiddenRef.current;
+        const slidOffscreen = !curBottomRight
           ? rect.bottom <= 2
           : rect.top >= window.innerHeight - 2;
-        const top = isHidden || slidOffscreen
-          ? (notchBottomRight ? Math.max(0, window.innerHeight - rect.height - 10) - liftTop : -liftTop)
+        const top = curHidden || slidOffscreen
+          ? (curBottomRight ? Math.max(0, window.innerHeight - rect.height - 10) - liftTop : -liftTop)
           : rect.top - liftTop;
-        const bottom = isHidden || slidOffscreen
+        const bottom = curHidden || slidOffscreen
           ? top + rect.height + liftTop + liftBottom
           : rect.bottom + liftBottom;
         const next = {
@@ -1484,21 +1499,39 @@ function App() {
     // resize event can arrive before React flips the layout (for example the
     // top <-> bottom-right notch switch), and moving the notch does not change
     // its own box size, so ResizeObserver alone never sees that move.
+    // Coalesce ResizeObserver bursts during spring animations so we don't call
+    // getBoundingClientRect() + querySelectorAll() + IPC twice per frame.
+    let throttleTimer: ReturnType<typeof setTimeout> | undefined;
     const scheduleRect = () => {
+      if (throttleTimer !== undefined) return;
+      throttleTimer = setTimeout(() => {
+        throttleTimer = undefined;
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(() => {
+          rafId = 0;
+          updateRect();
+        });
+      }, 60);
+    };
+
+    const forceResync = () => {
+      lastSent = "";
+      if (throttleTimer !== undefined) {
+        clearTimeout(throttleTimer);
+        throttleTimer = undefined;
+      }
       updateRect();
       if (rafId) cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(() => {
         rafId = 0;
         updateRect();
       });
-    };
-
-    const forceResync = () => {
-      lastSent = "";
-      scheduleRect();
       if (resyncTimer !== undefined) clearTimeout(resyncTimer);
       resyncTimer = setTimeout(updateRect, 150);
     };
+
+    scheduleRectRef.current = scheduleRect;
+    forceResyncRef.current = forceResync;
 
     updateRect();
     window.addEventListener('resize', forceResync);
@@ -1519,7 +1552,10 @@ function App() {
     }, 150);
 
     return () => {
+      scheduleRectRef.current = () => {};
+      forceResyncRef.current = () => {};
       if (rafId) cancelAnimationFrame(rafId);
+      if (throttleTimer !== undefined) clearTimeout(throttleTimer);
       if (resyncTimer !== undefined) clearTimeout(resyncTimer);
       window.removeEventListener('resize', forceResync);
       window.removeEventListener('kiro-snowman-change', updateRect);
@@ -1527,7 +1563,15 @@ function App() {
       observer.disconnect();
       if (transitionTimer !== undefined) clearInterval(transitionTimer);
     };
-  }, [isExpanded, isHidden, isHovered, kiroMode, windowLabel, scale, notchBottomRight, settingsCornersEnabled, windowFullWidth]);
+  }, [isNotchWindow, windowLabel]);
+
+  useEffect(() => {
+    scheduleRectRef.current();
+  }, [isExpanded, isHidden, isHovered, kiroMode, scale, notchBottomRight, settingsCornersEnabled, windowFullWidth]);
+
+  useEffect(() => {
+    forceResyncRef.current();
+  }, [scale, notchBottomRight]);
 
   useEffect(() => {
     if (!windowLabel) return;
@@ -2049,11 +2093,33 @@ function App() {
       setIsEdgeHovered(event.payload);
     });
 
+    const unlistenNotchCursorCheck = thisWindow.listen<{ x: number; y: number }>("notch-cursor-check", (event) => {
+      if (!kiroRef.current || isHiddenRef.current) return;
+      const { x, y } = event.payload;
+      const r = kiroRef.current.getBoundingClientRect();
+      if (x >= r.left - 2 && x <= r.right + 2 && y >= r.top - 2 && y <= r.bottom + 2) {
+        if (!pointerOnSnowmanRef.current({ clientX: x, clientY: y })) {
+          setIsNotchHovered(true);
+          if (!isHoveredRef.current) {
+            openNotchOnHoverRef.current({ clientX: x, clientY: y });
+          }
+        }
+      }
+    });
+
+    const unlistenNotchCursorLeave = thisWindow.listen("notch-cursor-leave", () => {
+      setIsNotchHovered(false);
+      if (isHoveredRef.current) {
+        closeNotchOnLeaveRef.current();
+      }
+    });
+
     const unlistenNotchFullscreen = thisWindow.listen<boolean>("notch-fullscreen", (event) => {
       setIsFullscreen(event.payload);
       if (event.payload) {
         setIsEdgeHovered(false);
         setIsNotchHovered(false);
+        setIsHovered(false);
       }
     });
 
@@ -2066,6 +2132,8 @@ function App() {
       unlistenVisibility.then(f => f());
       unlistenNotchOverlap.then(f => f());
       unlistenNotchEdgeHover.then(f => f());
+      unlistenNotchCursorCheck.then(f => f());
+      unlistenNotchCursorLeave.then(f => f());
       unlistenNotchFullscreen.then(f => f());
       unlistenSettingsReset.then(f => f());
       document.removeEventListener('contextmenu', preventContext);
@@ -3871,7 +3939,7 @@ function App() {
     }
     if (pomoAlertVisible || waterReminderVisible) return 86;
     if (kiroMode === 'tour') return 210;
-    if (kiroMode === 'whats-new') return 272;
+    if (kiroMode === 'whats-new') return 296;
     if (kiroMode === 'agent') return agentActivity?.ask ? 184 : agentActivity?.detail ? 160 : 130;
     if (kiroMode === 'shelf') {
       const tileRows = Math.ceil(ccResolved.tiles.length / 2);
@@ -3965,8 +4033,185 @@ function App() {
     setKiroMode(mediaInfo.has_media && isPlaying && settingsMusicCompactNotch ? 'music' : 'status');
   }, [musicPinned, isMusicMode, mediaInfo.has_media, isPlaying, settingsMusicCompactNotch]);
 
+  const openNotchOnHover = (e?: { clientX: number; clientY: number }) => {
+    // Reaching for the snowman must not open the notch: that moved the
+    // snowman and made it impossible to click.
+    if (e && pointerOnSnowman(e)) return;
+    clearTimeout(shelfCollapseTimer.current);
+    expandedSinceRef.current = 0;
+    setIsHovered(true);
+    if (aiOpen || (breathActive && breathPinned) || (isMusicMode && musicPinned) || panelHeld || pomoAlert) return;
+    // An update card that has not been dismissed yet owns the first
+    // reveal: it is the reason the user is looking at the notch.
+    if (whatsNewOpen && kiroMode !== 'whats-new') {
+      setKiroMode('whats-new');
+      return;
+    }
+    if (kiroMode !== 'tour' && kiroMode !== 'shelf') {
+      const modes = availableNotchModes();
+      const remembered = settingsRememberMode ? rememberedModeRef.current : null;
+      if (wasShelfRef.current && shelf.items.length > 0 && modes.includes('shelf')) {
+        // The shelf still holds something and was the last thing on
+        // screen: show it again instead of the quick settings.
+        setKiroMode('shelf');
+      } else if (agentNeedsYou) setKiroMode('agent');
+      // The clock panel was asked for on purpose (a click on the clock,
+      // or a countdown the user started). Coming back to the notch has to
+      // show the stopwatch again instead of the quick settings.
+      else if (clockPanelOpen) {
+        setClockColumnPeek(true);
+        setKiroMode('calendar');
+      }
+      // Opening the notch shows the quick settings panel (Wi-Fi,
+      // Bluetooth, volume, brightness). A playing track wins, and
+      // scrolling still reaches every other panel.
+      else if (mediaInfo.has_media && isPlaying && settingsMusicModeEnabled && modes.includes('music')) setKiroMode('music');
+      else if (modes.includes('command-center')) setKiroMode('command-center');
+      else if (remembered && modes.includes(remembered)) setKiroMode(remembered);
+      else setKiroMode('status');
+    }
+  };
 
+  const closeNotchOnLeave = (e?: { clientX: number; clientY: number }) => {
+    // Leaving the pill *towards the snowman* is not leaving the notch:
+    // collapsing here yanked the snowman away right as it was clicked.
+    if (e && pointerOnSnowman(e)) return;
+    // Keep the notch open while the AI conversation is on screen so the
+    // user can type and read without the panel collapsing under them.
+    if (aiOpen || (breathActive && breathPinned) || (isMusicMode && musicPinned) || panelHeld) return;
+    if (pomoAlert) {
+      setIsHovered(false);
+      return;
+    }
+    // "Fixed" is a notch that does not hide itself. A stopwatch or timer
+    // the user is actually running is part of that promise: it stays on
+    // screen when the pointer leaves instead of collapsing mid-count.
+    // Merely having peeked at the seconds does not, or the panel would
+    // stick to the screen with no way back.
+    const clockRunning =
+      clockPanelOpen &&
+      (stopwatch.running || stopwatch.base > 0 || isTimerRunning || isTimerFinished);
+    if (notchMode === 'fixed' && clockRunning) return;
+    wasShelfRef.current = kiroMode === 'shelf';
+    if (kiroMode === 'shelf' && shelfHoldsOpen()) {
+      deferShelfCollapse();
+      return;
+    }
+    setIsHovered(false);
+    if (kiroMode === 'command-center' || kiroMode === 'calendar' || kiroMode === 'shelf') rememberedModeRef.current = kiroMode;
+    const targetMode = mediaInfo.has_media && isPlaying && settingsMusicCompactNotch ? 'music' : 'status';
+    if (kiroMode === 'music') {
+      setKiroMode(targetMode);
+    } else if (kiroMode === 'command-center' || kiroMode === 'calendar' || kiroMode === 'status' || kiroMode === 'shelf' || kiroMode === 'agent' || kiroMode === 'whats-new') {
+      setKiroMode(targetMode);
+    }
+  };
 
+  pointerOnSnowmanRef.current = pointerOnSnowman;
+  openNotchOnHoverRef.current = openNotchOnHover;
+  closeNotchOnLeaveRef.current = closeNotchOnLeave;
+
+  const targetNotchW = !isReady ? 34 : (isExpanded ? getDynamicWidth() : (isImpacted ? 39.1 : 30.6));
+  const targetNotchH = !isReady ? 34 : getDynamicHeight();
+
+  const notchTargetCorners = useMemo(() => {
+    const topR = isImpacted && !notchBottomRight ? 0 : 18;
+    const botR = isCalendarMode ? 28 : 18;
+    return { tl: topR, tr: topR, br: botR, bl: botR };
+  }, [isImpacted, notchBottomRight, isCalendarMode]);
+
+  const prewarmNotchBoxes = useMemo(() => {
+    const topR = isImpacted && !notchBottomRight ? 0 : 18;
+    const defaultCorners = { tl: topR, tr: topR, br: 18, bl: 18 };
+    const calCorners = { tl: topR, tr: topR, br: 28, bl: 28 };
+    const boxes: Array<{ w: number; h: number; corners: { tl: number; tr: number; br: number; bl: number } }> = [];
+    const seen = new Set<string>();
+    const addBox = (w: number, h: number, corners: { tl: number; tr: number; br: number; bl: number }) => {
+      const rw = Math.round(w);
+      const rh = Math.round(h);
+      if (rw < 36 || rh < 20) return;
+      const key = `${rw}x${rh}@${corners.tl},${corners.tr},${corners.br},${corners.bl}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      boxes.push({ w: rw, h: rh, corners });
+    };
+
+    const totalWidgets = statusWidgets.left.length + statusWidgets.right.length;
+    const ccW = Math.max(390, Math.min(200 + totalWidgets * 65, 480)) + dualClockExtra;
+    const tileRows = Math.ceil(ccResolved.tiles.length / 2);
+    const tilesH = tileRows ? tileRows * 42 + (tileRows - 1) * 10 + 14 : 0;
+    const buttonsH = ccResolved.buttons.length ? 44 : 0;
+    const slidersH = ccResolved.sliders.length ? ccResolved.sliders.length * 22 + (ccResolved.sliders.length - 1) * 12 + 14 : 0;
+    const ccH = Math.max(220, 46 + tilesH + buttonsH + slidersH);
+
+    let pillW = 140 + dualClockExtra;
+    if (clockSeconds) pillW += 34;
+    if (isPomoNotchBadge) pillW += 68;
+    addBox(pillW, 36, defaultCorners);
+
+    let activePillW = 140 + dualClockExtra + (agentWings ? (isMusicMode ? 24 : 34) : 0);
+    if (clockSeconds) activePillW += 34;
+    if (isPomoNotchBadge) activePillW += 68;
+    if (isMusicMode) {
+      if (settingsVisualizerEnabled && isPlaying) activePillW += 30;
+      if (settingsAlbumArtEnabled) activePillW += 30;
+    }
+    addBox(activePillW, 36, defaultCorners);
+
+    if (whatsNewOpen) {
+      addBox(420, 296, defaultCorners);
+    }
+
+    if (panelControlCenter) {
+      addBox(ccW, ccH, defaultCorners);
+    }
+
+    if (settingsMusicModeEnabled) {
+      const hasProgressBar = (mediaInfo.duration_ms ?? 0) > 0;
+      const mW = mediaLayout === 'compact' ? (lyricsOpen ? 364 : 300) : (lyricsOpen ? 372 : 340);
+      let mH = mediaLayout === 'compact' ? (hasProgressBar ? 132 : 116) : 120;
+      if (mediaLayout === 'compact' && compactVolumeExpanded) mH += 36;
+      if (lyricsOpen) mH += 104;
+      addBox(mW, mH, defaultCorners);
+    }
+
+    if (settingsCalendarEnabled || showClockColumn) {
+      const calW = Math.max(calendarColumn && showClockColumn ? 480 : calendarColumn ? 310 : 270, 140 + dualClockExtra);
+      const calH = calendarColumn ? (caldav.connected ? 372 : 330) : 262;
+      addBox(calW, calH, calCorners);
+    }
+
+    addBox(Math.min(200 + totalWidgets * 65, 460) + dualClockExtra, 36, defaultCorners);
+
+    return boxes;
+  }, [
+    isImpacted,
+    notchBottomRight,
+    statusWidgets.left.length,
+    statusWidgets.right.length,
+    dualClockExtra,
+    ccResolved.tiles.length,
+    ccResolved.buttons.length,
+    ccResolved.sliders.length,
+    clockSeconds,
+    isPomoNotchBadge,
+    panelControlCenter,
+    settingsMusicModeEnabled,
+    mediaInfo.duration_ms,
+    mediaLayout,
+    lyricsOpen,
+    compactVolumeExpanded,
+    settingsCalendarEnabled,
+    showClockColumn,
+    calendarColumn,
+    caldav.connected,
+    agentWings,
+    isMusicMode,
+    settingsVisualizerEnabled,
+    isPlaying,
+    settingsAlbumArtEnabled,
+    whatsNewOpen,
+  ]);
 
   return (
     <div className={`screen${notchBottomRight ? ' notch-bottom-right' : ''}`} style={{ overflow: 'hidden' }}>
@@ -3995,7 +4240,13 @@ function App() {
           ref={kiroRef}
           className={`kiro ${isHovered ? 'expanded' : ''} ${isImpacted && !notchBottomRight ? 'is-impacted' : ''} ${isPanelOpen ? 'panel-open' : ''} ${aiVisible ? 'ai-open' : ''} ${pomoAlertVisible || waterReminderVisible ? 'transition-open' : ''}`}
           onMouseEnter={() => setIsNotchHovered(true)}
-        onMouseLeave={() => setIsNotchHovered(false)}
+          onMouseLeave={() => setIsNotchHovered(false)}
+          onPointerMove={(e) => {
+            if (!isHovered && !isHidden && !pointerOnSnowman(e)) {
+              setIsNotchHovered(true);
+              openNotchOnHover(e);
+            }
+          }}
         onWheel={handleWheel}
         onPointerDown={handleKiroPointerDown}
         onPointerUp={handleKiroPointerUp}
@@ -4010,9 +4261,9 @@ function App() {
           // window, was shown again, grew back, overlapped again — an endless
           // show/hide loop that read as the notch flickering. Keeping its
           // resting size makes the overlap verdict stable in both states.
-          width: !isReady ? 34 : (isExpanded ? getDynamicWidth() : (isImpacted ? 39.1 : 30.6)),
-          height: !isReady ? 34 : getDynamicHeight(),
-          opacity: isReady && !notchRepositioning ? 1 : 0,
+          width: targetNotchW,
+          height: targetNotchH,
+          opacity: isReady && !notchRepositioning && !isFullscreen ? 1 : 0,
           scaleX: 1,
           scaleY: 1,
           borderTopLeftRadius: isImpacted && !notchBottomRight ? 0 : 18,
@@ -4031,76 +4282,13 @@ function App() {
           }
         }}
         onHoverStart={(e) => {
-          // Reaching for the snowman must not open the notch: that moved the
-          // snowman and made it impossible to click.
           if (pointerOnSnowman(e)) return;
-          clearTimeout(shelfCollapseTimer.current);
-          expandedSinceRef.current = 0;
-          setIsHovered(true);
-          if (aiOpen || (breathActive && breathPinned) || (isMusicMode && musicPinned) || panelHeld || pomoAlert) return;
-          // An update card that has not been dismissed yet owns the first
-          // reveal: it is the reason the user is looking at the notch.
-          if (whatsNewOpen && kiroMode !== 'whats-new') {
-            setKiroMode('whats-new');
-            return;
-          }
-          if (kiroMode !== 'tour' && kiroMode !== 'shelf') {
-            const modes = availableNotchModes();
-            const remembered = settingsRememberMode ? rememberedModeRef.current : null;
-            if (wasShelfRef.current && shelf.items.length > 0 && modes.includes('shelf')) {
-              // The shelf still holds something and was the last thing on
-              // screen: show it again instead of the quick settings.
-              setKiroMode('shelf');
-            } else if (agentNeedsYou) setKiroMode('agent');
-            // The clock panel was asked for on purpose (a click on the clock,
-            // or a countdown the user started). Coming back to the notch has to
-            // show the stopwatch again instead of the quick settings.
-            else if (clockPanelOpen) {
-              setClockColumnPeek(true);
-              setKiroMode('calendar');
-            }
-            // Opening the notch shows the quick settings panel (Wi-Fi,
-            // Bluetooth, volume, brightness). A playing track wins, and
-            // scrolling still reaches every other panel.
-            else if (mediaInfo.has_media && isPlaying && settingsMusicModeEnabled && modes.includes('music')) setKiroMode('music');
-            else if (modes.includes('command-center')) setKiroMode('command-center');
-            else if (remembered && modes.includes(remembered)) setKiroMode(remembered);
-            else setKiroMode('status');
-          }
+          setIsNotchHovered(true);
+          openNotchOnHover(e);
         }}
         onHoverEnd={(e) => {
-          // Leaving the pill *towards the snowman* is not leaving the notch:
-          // collapsing here yanked the snowman away right as it was clicked.
           if (e && pointerOnSnowman(e)) return;
-          // Keep the notch open while the AI conversation is on screen so the
-          // user can type and read without the panel collapsing under them.
-          if (aiOpen || (breathActive && breathPinned) || (isMusicMode && musicPinned) || panelHeld) return;
-          if (pomoAlert) {
-            setIsHovered(false);
-            return;
-          }
-          // "Fixed" is a notch that does not hide itself. A stopwatch or timer
-          // the user is actually running is part of that promise: it stays on
-          // screen when the pointer leaves instead of collapsing mid-count.
-          // Merely having peeked at the seconds does not, or the panel would
-          // stick to the screen with no way back.
-          const clockRunning =
-            clockPanelOpen &&
-            (stopwatch.running || stopwatch.base > 0 || isTimerRunning || isTimerFinished);
-          if (notchMode === 'fixed' && clockRunning) return;
-          wasShelfRef.current = kiroMode === 'shelf';
-          if (kiroMode === 'shelf' && shelfHoldsOpen()) {
-            deferShelfCollapse();
-            return;
-          }
-          setIsHovered(false);
-          if (kiroMode === 'command-center' || kiroMode === 'calendar' || kiroMode === 'shelf') rememberedModeRef.current = kiroMode;
-          const targetMode = mediaInfo.has_media && isPlaying && settingsMusicCompactNotch ? 'music' : 'status';
-          if (kiroMode === 'music') {
-            setKiroMode(targetMode);
-          } else if (kiroMode === 'command-center' || kiroMode === 'calendar' || kiroMode === 'status' || kiroMode === 'shelf' || kiroMode === 'agent' || kiroMode === 'whats-new') {
-            setKiroMode(targetMode);
-          }
+          closeNotchOnLeave(e);
         }}
         style={{ originY: 0, ...musicTint }}
         transition={{
@@ -4123,6 +4311,9 @@ function App() {
           paused={isHidden || lowFx}
           radius={isCalendarMode ? 28 : 18}
           edge={notchBottomRight ? "top" : "bottom"}
+          targetBox={{ w: Math.round(targetNotchW), h: Math.round(targetNotchH) }}
+          targetCorners={notchTargetCorners}
+          prewarmBoxes={prewarmNotchBoxes}
         />
         </Suspense>
 
@@ -5062,7 +5253,9 @@ function App() {
                               ) : aiAnswer ? (
                                 <>
                                   <div className="ai-answer">
-                                    <AiMarkdown text={aiAnswer} />
+                                    <Suspense fallback={null}>
+                                      <AiMarkdown text={aiAnswer} />
+                                    </Suspense>
                                   </div>
                                   {aiBusy && (
                                     <div className="ai-stream-status">
@@ -5175,27 +5368,33 @@ function App() {
                         }}
                         formatTime={formatTimerTime}
                         breathContent={
-                          <BreathPanel
-                            pinned={breathPinned}
-                            onTogglePin={() => setBreathPinned((v) => !v)}
-                            onClose={() => {
-                              setWellbeingOpen(false);
-                              setBreathPinned(false);
-                            }}
-                          />
+                          <Suspense fallback={null}>
+                            <BreathPanel
+                              pinned={breathPinned}
+                              onTogglePin={() => setBreathPinned((v) => !v)}
+                              onClose={() => {
+                                setWellbeingOpen(false);
+                                setBreathPinned(false);
+                              }}
+                            />
+                          </Suspense>
                         }
                         soundscapeContent={
-                          <SoundscapePanel onOpenStore={() => void openStoreWindow()} />
+                          <Suspense fallback={null}>
+                            <SoundscapePanel onOpenStore={() => void openStoreWindow()} />
+                          </Suspense>
                         }
                       />
                     )}
 
                     {showConnections && !aiVisible && !wellbeingVisible && (
-                      <ConnectionsView
-                        kind={ccView}
-                        onBack={() => setCcView('main')}
-                        onOpenWindowsSettings={() => { invoke(ccView === 'wifi' ? 'open_wifi_settings' : ccView === 'audio' ? 'open_sound_settings' : 'open_bluetooth_settings'); }}
-                      />
+                      <Suspense fallback={null}>
+                        <ConnectionsView
+                          kind={ccView}
+                          onBack={() => setCcView('main')}
+                          onOpenWindowsSettings={() => { invoke(ccView === 'wifi' ? 'open_wifi_settings' : ccView === 'audio' ? 'open_sound_settings' : 'open_bluetooth_settings'); }}
+                        />
+                      </Suspense>
                     )}
 
                     <div style={{ display: showConnections || aiVisible || wellbeingVisible ? 'none' : 'contents' }}>
@@ -5469,13 +5668,13 @@ function App() {
                             onVolumeChange: (val) => setVolume(val),
                             onBrightnessChange: (val) => setCurrentBrightness(val),
                             onSetTheme: (theme) => {
-                              if (entitlementHasTheme(getEntitlements(), theme)) {
-                                setSeasonTheme(theme);
-                                invoke("save_setting", { key: SEASON_SETTING, value: theme }).catch(() => {});
-                              }
+                              if (!entitlementHasTheme(getEntitlements(), theme)) return false;
+                              setSeasonTheme(theme);
+                              invoke("save_setting", { key: SEASON_SETTING, value: theme }).catch(() => {});
+                              return true;
                             },
                             onSetStyle: (style) => {
-                              if (style === "noir" && !entitlementHasLifetime(getEntitlements())) return;
+                              if (style === "noir" && !entitlementHasLifetime(getEntitlements())) return false;
                               localStorage.setItem("kiro-theme-style", style);
                               invoke("save_setting", { key: "kiro-theme-style", value: style }).catch(() => {});
                               const op = STYLE_OPACITY[style];
@@ -5483,6 +5682,7 @@ function App() {
                                 localStorage.setItem("kiro-theme-opacity", String(op));
                                 invoke("save_setting", { key: "kiro-theme-opacity", value: String(op) }).catch(() => {});
                               }
+                              return true;
                             },
                             onSoundscape: (channel, enabled) => {
                               if (!enabled || channel === "all") {
@@ -5502,6 +5702,14 @@ function App() {
                               setCcView('main');
                               setShelfPinned(true);
                               setCcPage(4);
+                            },
+                            onOpenPhoneDrop: () => {
+                              setJarvisPinned(false);
+                              setJarvisInputFocused(false);
+                              setCcView('main');
+                              setShelfPinned(false);
+                              setPhoneDropPinned(true);
+                              setCcPage(2);
                             },
                           }}
                           contextSnapshot={{
@@ -5572,21 +5780,23 @@ function App() {
                     </div>
                     ) : ccPage === 2 ? (
                     <div className="cc-page cc-page-pdrop">
-                      <NotchPhoneDrop
-                        pinned={phoneDropPinned}
-                        onTogglePin={() => setPhoneDropPinned((v) => !v)}
-                        onClose={() => {
-                          setPhoneDropPinned(false);
-                          setPhoneDropPickerOpen(false);
-                          setCcPage(0);
-                        }}
-                        onOpenStore={() => {
-                          setPhoneDropPinned(false);
-                          void openStoreWindow();
-                        }}
-                        onPickerOpenChange={setPhoneDropPickerOpen}
-                        onActiveChange={setPhoneDropActive}
-                      />
+                      <Suspense fallback={null}>
+                        <NotchPhoneDrop
+                          pinned={phoneDropPinned}
+                          onTogglePin={() => setPhoneDropPinned((v) => !v)}
+                          onClose={() => {
+                            setPhoneDropPinned(false);
+                            setPhoneDropPickerOpen(false);
+                            setCcPage(0);
+                          }}
+                          onOpenStore={() => {
+                            setPhoneDropPinned(false);
+                            void openStoreWindow();
+                          }}
+                          onPickerOpenChange={setPhoneDropPickerOpen}
+                          onActiveChange={setPhoneDropActive}
+                        />
+                      </Suspense>
                     </div>
                     ) : (
                     <div className="cc-page cc-page-system">
@@ -5875,16 +6085,18 @@ function App() {
                     exit={{ opacity: 0, transition: { duration: 0.1 } }}
                     transition={{ type: "spring", stiffness: 400, damping: 30 }}
                   >
-                    <NotchTour
-                      step={tourStep}
-                      onStep={setTourStep}
-                      onClose={closeTour}
-                      onAction={(id) => {
-                        closeTour();
-                        if (id === 'control-center') setKiroMode('command-center');
-                        else openSettingsWindow();
-                      }}
-                    />
+                    <Suspense fallback={null}>
+                      <NotchTour
+                        step={tourStep}
+                        onStep={setTourStep}
+                        onClose={closeTour}
+                        onAction={(id) => {
+                          closeTour();
+                          if (id === 'control-center') setKiroMode('command-center');
+                          else openSettingsWindow();
+                        }}
+                      />
+                    </Suspense>
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -5898,7 +6110,16 @@ function App() {
                     exit={{ opacity: 0, transition: { duration: 0.1 } }}
                     transition={{ type: "spring", stiffness: 400, damping: 30 }}
                   >
-                    <NotchWhatsNew version={whatsNewVersion} onClose={closeWhatsNew} />
+                    <Suspense fallback={null}>
+                      <NotchWhatsNew
+                        version={whatsNewVersion}
+                        onClose={closeWhatsNew}
+                        onOpenStore={() => {
+                          closeWhatsNew();
+                          void openStoreWindow();
+                        }}
+                      />
+                    </Suspense>
                   </motion.div>
                 )}
               </AnimatePresence>

@@ -185,6 +185,7 @@ function DropZone({
   const { setNodeRef, isOver } = useDroppable({ id });
   return (
     <div
+      id={id}
       ref={setNodeRef}
       className={`widget-config-zone ${isOver ? "widget-config-zone--over" : ""}`}
     >

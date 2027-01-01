@@ -5,7 +5,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { SettingRow } from "./SettingRow";
 import { SettingSection } from "./SettingSection";
 import { Dropdown } from "./Dropdown";
-import { useT } from "../i18n";
+import { currentLanguage, useT } from "../i18n";
 import { GlassWallpaper } from "./GlassWallpaper";
 import {
   FROST_SPREAD_SETTING,
@@ -791,7 +791,7 @@ export function AppearanceTab({
                       <div className="pet-control-group">
                         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                           <span className="pet-control-label">
-                            {t("appearance.pet.happiness")}: %{petHappiness}
+                            {t("appearance.pet.happiness")}: {currentLanguage().startsWith("tr") ? `%${petHappiness}` : `${petHappiness}%`}
                           </span>
                           <span style={{ fontSize: 11, fontWeight: 600, opacity: 0.85 }}>
                             {t(`appearance.pet.mood.${petMoodTier(petHappiness)}`)} · {t(`appearance.pet.bondTier.${petBondTier(petFriendship.loves)}`)}

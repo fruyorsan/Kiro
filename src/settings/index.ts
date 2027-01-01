@@ -7,6 +7,5 @@ export { NotchTab } from "./NotchTab";
 export { CalendarSyncPage } from "./CalendarSyncPage";
 export { DockTab } from "./DockTab";
 export { OverlaysTab } from "./OverlaysTab";
-export { ProcessesTab } from "./ProcessesTab";
 export { AboutTab } from "./AboutTab";
 export type { WidgetConfig, SettingsTab, SettingRowProps } from "./types";

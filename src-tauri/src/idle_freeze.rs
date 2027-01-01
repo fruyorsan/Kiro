@@ -165,7 +165,7 @@ const IDLE_JS: &str = r#"(function () {
 /// WebView2 memory target level (ICoreWebView2_19, Runtime >= 109): LOW lets
 /// the renderers release caches while the user is away; NORMAL restores them.
 #[cfg(target_os = "windows")]
-fn set_memory_level(win: &tauri::WebviewWindow, low: bool) {
+pub(crate) fn set_memory_level(win: &tauri::WebviewWindow, low: bool) {
     let _ = win.with_webview(move |webview| unsafe {
         use webview2_com::Microsoft::Web::WebView2::Win32::{
             ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
@@ -189,7 +189,7 @@ fn set_memory_level(win: &tauri::WebviewWindow, low: bool) {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn set_memory_level(_win: &tauri::WebviewWindow, _low: bool) {}
+pub(crate) fn set_memory_level(_win: &tauri::WebviewWindow, _low: bool) {}
 
 /// Ask V8 to collect its idle heap through the WebView2 DevTools protocol.
 /// The renderers keep a few dozen MB of dead objects around between GC cycles;
@@ -233,7 +233,7 @@ fn set_active(app: &AppHandle, on: bool) {
                 continue;
             }
             let _ = win.eval(&script);
-            if (!always_on && !is_widget) || label == "main" {
+            if (!always_on && !is_widget) || label == "main" || label == "dock" || label.starts_with("notch-") || label.starts_with("dock-") {
                 set_memory_level(win, true);
                 if should_gc {
                     collect_garbage(win);
@@ -251,7 +251,7 @@ fn set_active(app: &AppHandle, on: bool) {
                 continue;
             }
             let _ = win.eval(&script);
-            if (!always_on && !is_widget) || label == "main" {
+            if (!always_on && !is_widget) || label == "main" || label == "dock" || label.starts_with("notch-") || label.starts_with("dock-") {
                 set_memory_level(win, false);
             }
         }

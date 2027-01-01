@@ -80,6 +80,7 @@ function safeValue(v: string | number): string {
 interface CompiledTemplate {
   lits: string[];
   keys: string[];
+  isDynamic: boolean;
 }
 
 const TEMPLATE_CACHE = new Map<string, CompiledTemplate>();
@@ -102,20 +103,29 @@ function compileTemplate(tpl: string): CompiledTemplate {
     m = PLACEHOLDER.exec(tpl);
   }
   lits.push(tpl.slice(last));
-  return { lits, keys };
+  return { lits, keys, isDynamic: DYNAMIC_MARKUP_RE.test(tpl) };
 }
 
-function interpolate(tpl: string | undefined, vars: Record<string, string | number>): string {
-  if (!tpl) return "";
+function getCompiledTemplate(tpl: string): CompiledTemplate {
   let compiled = TEMPLATE_CACHE.get(tpl);
   if (compiled === undefined) {
-    if (TEMPLATE_CACHE.size > 160) {
+    if (TEMPLATE_CACHE.size > 512) {
       TEMPLATE_CACHE.clear();
     }
     compiled = compileTemplate(tpl);
     TEMPLATE_CACHE.set(tpl, compiled);
   }
-  const { lits, keys } = compiled;
+  return compiled;
+}
+
+function isTemplateDynamic(tpl: string | undefined): boolean {
+  if (!tpl) return false;
+  return getCompiledTemplate(tpl).isDynamic;
+}
+
+function interpolate(tpl: string | undefined, vars: Record<string, string | number>): string {
+  if (!tpl) return "";
+  const { lits, keys } = getCompiledTemplate(tpl);
   let out = lits[0];
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i];
@@ -254,8 +264,8 @@ function renderVineGarland(
   const { samplePerimeter, seededNoise, clamp } = helpers;
 
   const vineClosed = spanLen >= total - 0.5;
-  const step = motionLite ? 3.5 : 2.5;
-  const segCount = Math.max(motionLite ? 36 : 48, Math.round(spanLen / step));
+  const step = 2.5;
+  const segCount = Math.max(48, Math.round(spanLen / step));
   const aPts: { x: number; y: number; zone: string }[] = [];
   const bPts: { x: number; y: number }[] = [];
   const cPts: { x: number; y: number }[] = [];
@@ -348,18 +358,45 @@ function renderVineGarland(
     const chord = Math.hypot(B.x - A.x, B.y - A.y);
     if (o0 >= 0.995 && o1 >= 0.995) {
       stemChunks.push(`<g>${layers}</g>`);
-    } else if (chord < 0.6 || motionLite) {
-      stemChunks.push(`<g opacity="${(motionLite ? (o0 + o1) * 0.5 : Math.max(o0, o1)).toFixed(3)}">${layers}</g>`);
+    } else if (chord < 0.6) {
+      stemChunks.push(`<g opacity="${Math.max(o0, o1).toFixed(3)}">${layers}</g>`);
     } else {
       const k = stemDefs.length;
       const gid = `sv${uid}-${k}`;
       const mid = `sm${uid}-${k}`;
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (let idx = g.from; idx <= g.to; idx++) {
+        const qa = aPts[idx];
+        const qb = bPts[idx];
+        if (qa.x < minX) minX = qa.x;
+        if (qa.y < minY) minY = qa.y;
+        if (qa.x > maxX) maxX = qa.x;
+        if (qa.y > maxY) maxY = qa.y;
+        if (qb.x < minX) minX = qb.x;
+        if (qb.y < minY) minY = qb.y;
+        if (qb.x > maxX) maxX = qb.x;
+        if (qb.y > maxY) maxY = qb.y;
+        if (third) {
+          const qc = cPts[idx];
+          if (qc.x < minX) minX = qc.x;
+          if (qc.y < minY) minY = qc.y;
+          if (qc.x > maxX) maxX = qc.x;
+          if (qc.y > maxY) maxY = qc.y;
+        }
+      }
+      const mx = minX - 16;
+      const my = minY - 16;
+      const mw = Math.max(1, maxX - minX + 32);
+      const mh = Math.max(1, maxY - minY + 32);
       stemDefs.push(
         `<linearGradient id="${gid}" gradientUnits="userSpaceOnUse" x1="${fmt(A.x)}" y1="${fmt(A.y)}" x2="${fmt(B.x)}" y2="${fmt(B.y)}">` +
           `<stop offset="0" stop-color="#ffffff" stop-opacity="${o0.toFixed(3)}"/>` +
           `<stop offset="1" stop-color="#ffffff" stop-opacity="${o1.toFixed(3)}"/>` +
           `</linearGradient>` +
-          `<mask id="${mid}" maskUnits="userSpaceOnUse" x="-48" y="-48" width="${W + 96}" height="${H + 96}">` +
+          `<mask id="${mid}" maskUnits="userSpaceOnUse" x="${fmt(mx)}" y="${fmt(my)}" width="${fmt(mw)}" height="${fmt(mh)}">` +
           `<path d="${dA}" fill="none" stroke="url(#${gid})" stroke-width="18" stroke-linejoin="round"/>` +
           `</mask>`
       );
@@ -555,7 +592,7 @@ function renderVineGarland(
         });
       }
       const tipTpl = rule.tipTemplate ? bp.templates[rule.tipTemplate] : undefined;
-      if (tipTpl && isDynamicMarkup(tipTpl)) {
+      if (tipTpl && isTemplateDynamic(tipTpl)) {
         if (twigNeedsClose) out += `</g>`;
         if (twigHtml) pushOrn(out);
         const rad = (twigDeg * Math.PI) / 180;
@@ -566,7 +603,7 @@ function renderVineGarland(
         const tipX = ox + localX * cos - localY * sin;
         const tipY = oy + localX * sin + localY * cos;
         const tipR = 1.35 * sc;
-        (motionLite ? pushOrn : pushLight)(
+        pushLight(
           interpolate(tipTpl, {
             x: fmt(tipX),
             y: fmt(tipY),
@@ -648,9 +685,10 @@ function renderVineGarland(
       delay: (seededNoise(idxSeed, 69) * 3).toFixed(2),
       delay4: (seededNoise(idxSeed, 81) * 4).toFixed(2),
     };
-    const mainHtml = interpolate(bp.templates[tplName], vars);
+    const mainTpl = bp.templates[tplName];
+    const mainHtml = interpolate(mainTpl, vars);
     let staticHtml = "";
-    if (motionLite || !isDynamicMarkup(mainHtml)) {
+    if (!isTemplateDynamic(mainTpl)) {
       staticHtml += mainHtml;
     } else {
       pushLight(mainHtml);
@@ -684,7 +722,8 @@ function renderVineGarland(
             : ang;
         const chDelay = (seededNoise(idxSeed, ch.delaySeedOffset ?? 81) * (ch.delayMult ?? 4)).toFixed(2);
         const starR = 1.5 + sizeRand * 0.9;
-        const childHtml = interpolate(bp.templates[ch.template], {
+        const chTpl = bp.templates[ch.template];
+        const childHtml = interpolate(chTpl, {
           x: fmt(cx),
           y: fmt(cy),
           ang: fmt(chAng),
@@ -700,7 +739,7 @@ function renderVineGarland(
           rNeg17: fmt(-starR * 0.17),
           r24: fmt(starR * 0.24),
         });
-        if (!motionLite && isDynamicMarkup(childHtml)) {
+        if (isTemplateDynamic(chTpl)) {
           pushLight(childHtml);
         } else {
           staticHtml += childHtml;
@@ -837,19 +876,23 @@ function renderVineGarland(
           ornT = v;
         },
         pushOrn,
-        motionLite ? pushOrn : pushLight,
+        pushLight,
         helpers
       );
     }
   }
 
   const defsSvg = bp.defs ? `<defs>${interpolate(bp.defs, { uid, W, H })}</defs>` : "";
-  const staticSvg = `<g class="season-perim-vine">${defsSvg}${stemsSvg}${ornaments.join("")}</g>`;
   const safeLightsClass =
     bp.lightsClass && /^[a-zA-Z0-9 _-]+$/.test(bp.lightsClass)
       ? bp.lightsClass
       : "season-perim-dynamic";
-  const dynamicSvg = animatedOrnaments.length
+  const motionLights =
+    motionLite && animatedOrnaments.length
+      ? `<g class="${safeLightsClass}">${animatedOrnaments.join("")}</g>`
+      : "";
+  const staticSvg = `${defsSvg}<g class="season-perim-vine">${stemsSvg}${ornaments.join("")}</g>${motionLights}`;
+  const dynamicSvg = !motionLite && animatedOrnaments.length
     ? `${defsSvg}<g class="${safeLightsClass}">${animatedOrnaments.join("")}</g>`
     : "";
 
@@ -1325,7 +1368,7 @@ function renderAtelierFrame(
   const innerOff = rail.innerOffset || 2.8;
   const tickStep = Math.max(8, rail.tickStep || 12);
 
-  const step = motionLite ? 4.5 : 3.0;
+  const step = 3.0;
   const segCount = Math.max(28, Math.round(frameLen / step));
   const outerPts: string[] = [];
   const innerPts: string[] = [];
@@ -1369,7 +1412,7 @@ function renderAtelierFrame(
       cornerRunStart = -1;
     }
 
-    if (!motionLite && localD >= nextTick && localD < frameLen - 10) {
+    if (localD >= nextTick && localD < frameLen - 10) {
       const major = tickIdx % 4 === 0;
       const baseOriginX = holoOff > 0 ? hx : s.x;
       const baseOriginY = holoOff > 0 ? hy : s.y;
@@ -1389,7 +1432,7 @@ function renderAtelierFrame(
       nextTick += tickStep;
     }
 
-    if (!motionLite && holoOff > 0 && localD >= nextStrut && localD < frameLen - 20) {
+    if (holoOff > 0 && localD >= nextStrut && localD < frameLen - 20) {
       if (Math.abs(frac - 0.5) > 0.055) {
         struts.push(
           `<line x1="${fmt(s.x)}" y1="${fmt(s.y)}" x2="${fmt(hx)}" y2="${fmt(hy)}" stroke="${holoColor}" stroke-width="0.48" opacity="0.52"/>` +
@@ -1404,7 +1447,7 @@ function renderAtelierFrame(
   }
 
   // Stark corner target-lock wings flaring outward at each corner arc midpoint.
-  if (!motionLite) {
+  {
     for (const mf of cornerMidFracs) {
       const s = helpers.samplePerimeter(frameStart + mf * frameLen, W, H, c, m);
       const bx = s.x + s.nx * (holoOff + 2.2);
@@ -1484,7 +1527,7 @@ function renderAtelierFrame(
   const dynamicParts: string[] = [];
 
   // LIVE dual-direction streaming photon beams gliding along the floating hologram rail.
-  if (!motionLite) {
+  {
     dynamicParts.push(
       `<g class="atelier-beams">` +
         `<path class="maestro-beam-fwd" d="${dBeam}" fill="none" stroke="${beamColor}" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="38 180" opacity="0.62"/>` +
@@ -1496,7 +1539,7 @@ function renderAtelierFrame(
   }
 
   // LIVE symmetric JARVIS neural telemetry / equalizer bars flanking the center Arc reactor.
-  if (!isCompact && !motionLite && bp.telemetryBars) {
+  if (!isCompact && bp.telemetryBars) {
     const tb = bp.telemetryBars;
     const tbColor = safeValue(tb.color);
     const tbAccent = safeValue(tb.accent);
@@ -1637,9 +1680,13 @@ function renderAtelierFrame(
     }
   }
 
-  const staticSvg = `${defs}<g class="season-perim-vine atelier-frame">${railSvg}${staticAnchors.join("")}</g>`;
   const lightsCls = bp.lightsClass ? ` class="${safeValue(bp.lightsClass)}"` : "";
-  const dynamicSvg = dynamicParts.length > 0 ? `${defs}<g${lightsCls}>${dynamicParts.join("")}</g>` : "";
+  const motionLights =
+    motionLite && dynamicParts.length > 0
+      ? `<g${lightsCls}>${dynamicParts.join("")}</g>`
+      : "";
+  const staticSvg = `${defs}<g class="season-perim-vine atelier-frame">${railSvg}${staticAnchors.join("")}</g>${motionLights}`;
+  const dynamicSvg = !motionLite && dynamicParts.length > 0 ? `${defs}<g${lightsCls}>${dynamicParts.join("")}</g>` : "";
   return { defsSvg: defs, staticSvg, dynamicSvg };
 }
 

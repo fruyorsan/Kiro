@@ -298,7 +298,7 @@ function NotepadWindow() {
         <span className="np-status">
           {status}
         </span>
-        <WindowControls />
+        <WindowControls onBeforeClose={flush} />
       </div>
 
       <div className="np-body">
@@ -432,7 +432,7 @@ function NotepadWindow() {
             spellCheck={false}
             autoFocus
           />
-          <div className="np-footer">{words} words · {active?.text.length ?? 0} chars</div>
+          <div className="np-footer">{t("notepad.footer", { words, chars: active?.text.length ?? 0 })}</div>
         </main>
       </div>
       {previewImg && (

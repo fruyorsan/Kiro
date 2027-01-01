@@ -1,8 +1,9 @@
-import { X, Sparkles, Check } from "lucide-react";
+import { X, Sparkles, Check, ChevronRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { currentLanguage, useT } from "../i18n";
 import { RELEASE_NOTES } from "../releaseNotes";
+import { useEntitlements } from "../store/entitlements";
 
 /**
  * The card is written from the release notes of the build the user just got, so
@@ -46,11 +47,14 @@ function parseNotes(notes: string, max = 4): Note[] {
 interface Props {
   version: string;
   onClose: () => void;
+  onOpenStore?: () => void;
 }
 
-export function NotchWhatsNew({ version, onClose }: Props) {
+export function NotchWhatsNew({ version, onClose, onOpenStore }: Props) {
   const t = useT();
   const lang = currentLanguage();
+  const entitlements = useEntitlements();
+  const showLifetime = !entitlements.allAccess && !!onOpenStore;
   const [notes, setNotes] = useState<Note[] | null>(null);
 
   useEffect(() => {
@@ -118,6 +122,19 @@ export function NotchWhatsNew({ version, onClose }: Props) {
           </li>
         ))}
       </ul>
+
+      {showLifetime && (
+        <button type="button" className="whatsnew-perk" onClick={onOpenStore}>
+          <span className="whatsnew-perk-icon" aria-hidden>
+            <Sparkles size={13} />
+          </span>
+          <span className="whatsnew-perk-text">{t("whatsnew.lifetime")}</span>
+          <span className="whatsnew-perk-cta">
+            {t("whatsnew.lifetimeCta")}
+            <ChevronRight size={13} />
+          </span>
+        </button>
+      )}
 
       <div className="whatsnew-foot">
         <span className="whatsnew-hint">{t("whatsnew.hint")}</span>

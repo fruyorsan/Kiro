@@ -37,13 +37,14 @@ const TABS: { id: SettingsTab; labelKey: string; group: TabGroupId; icon: typeof
 const TAB_GROUPS: TabGroupId[] = ["core", "surfaces", "system"];
 
 const SEARCH_INDEX: { tab: SettingsTab; labelTr: string; labelEn: string; keywords: string }[] = [
-  { tab: "general", labelTr: "Başlangıç ve Dil", labelEn: "Startup & Language", keywords: "startup language dil türkçe english autostart performance perf fps oyun game" },
-  { tab: "general", labelTr: "Performans ve FPS", labelEn: "Performance & FPS", keywords: "fps gpu hardware acceleration perf lite cpu güç power" },
-  { tab: "appearance", labelTr: "Tema ve Cam Stili", labelEn: "Theme & Surface Style", keywords: "theme dark light frosted liquid material solid color renk saydamlık opacity göz eye mascot çentik" },
-  { tab: "appearance", labelTr: "Mevsim Efekti (Kar / Sarmaşık / Yaprak / Çiçek)", labelEn: "Seasonal Effect (Snow / Ivy / Autumn / Blossom)", keywords: "season mevsim kar snow buz icicle yağmur rain sarmaşık ivy yaprak autumn sonbahar çiçek blossom" },
+  { tab: "general", labelTr: "Başlangıç ve Dil", labelEn: "Startup & Language", keywords: "startup language dil türkçe english autostart font yazı tipi plus jakarta inter" },
+  { tab: "general", labelTr: "Performans, FPS ve Boost+", labelEn: "Performance, FPS & Boost+", keywords: "fps gpu hardware acceleration perf lite cpu güç power ram bellek tasarruf boost+ game oyun" },
+  { tab: "general", labelTr: "Yapay Zekâ Sağlayıcıları (AI)", labelEn: "AI Providers", keywords: "ai yapay zeka claude chatgpt openai gemini grok xai perplexity deepseek openrouter groq mistral jarvis api key" },
+  { tab: "appearance", labelTr: "Tema ve Cam Stili", labelEn: "Theme & Surface Style", keywords: "theme dark light frosted liquid material solid obsidian noir vip color renk saydamlık opacity göz eye mascot çentik" },
+  { tab: "appearance", labelTr: "Mevsim Efekti ve Pet", labelEn: "Seasonal Effect & Pet", keywords: "season mevsim kar snow buz icicle yağmur rain sarmaşık ivy yaprak autumn sonbahar çiçek blossom celestial gece yıldızı starlight aurora kutup pet kedi köpek kurt maestro" },
   { tab: "appearance", labelTr: "Vurgu Rengi ve Ölçek", labelEn: "Accent Colour & Scale", keywords: "accent vurgu color renk scale ölçek corners köşe saturation brightness" },
-  { tab: "store", labelTr: "Mağaza ve Lisans", labelEn: "Store & Licence", keywords: "store shop buy purchase license licence key polar theme pet premium mağaza satın lisans anahtar tema" },
-  { tab: "notch", labelTr: "Çentik Modu ve Medya", labelEn: "Notch Mode & Media", keywords: "notch çentik media müzik spotify battery pil notes notlar timer" },
+  { tab: "store", labelTr: "Mağaza ve Lisans", labelEn: "Store & Licence", keywords: "store shop buy purchase license licence key polar theme pet premium lifetime noir atmosfer mağaza satın lisans anahtar tema" },
+  { tab: "notch", labelTr: "Çentik Modu, Medya ve Paneller", labelEn: "Notch Mode, Media & Panels", keywords: "notch çentik media müzik spotify lyrics sözler battery pil notes notlar timer pomodoro atmosfer soundscape kiro drop phone shelf raf pdf jarvis notifications bildirim widget" },
   { tab: "notch", labelTr: "Takvim Senkronizasyonu", labelEn: "Calendar Sync", keywords: "calendar takvim event etkinlik google sync" },
   { tab: "dock", labelTr: "Dock Davranışı ve Simgeler", labelEn: "Dock Behaviour & Icons", keywords: "dock taskbar simge icon shortcut kısayol hide gizle magnify büyütme monitor" },
   { tab: "overlays", labelTr: "Ses ve Parlaklık Bindirmeleri", labelEn: "Volume & Brightness Overlays", keywords: "overlay bindirme volume ses brightness parlaklık hud edge" },
@@ -494,8 +495,6 @@ function SettingsApp() {
               dockModeByMonitor={settings.dockModeByMonitor}
               setDockModeForMonitor={settings.setDockModeForMonitor}
               replaceDockModes={settings.replaceDockModesByMonitor}
-              fpsThrottled={settings.fpsThrottled}
-              toggleFpsThrottled={settings.toggleFpsThrottled}
             />
           )}
           {activeTab === "overlays" && (

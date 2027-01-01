@@ -5,12 +5,12 @@
   z-index: 6;
   border-radius: var(--season-radius, 18px);
   clip-path: inset(-80px -64px -80px -64px);
-  transition: opacity 0.15s ease-out;
+  transition: opacity 0.08s ease-out;
 }
 
 .season-layer.is-paused {
   opacity: 0;
-  transition: opacity 0.18s ease-out;
+  transition: opacity 0.12s ease-out;
 }
 
 /* The collapsed dock keeps its season layer mounted at opacity 0 while its
@@ -37,6 +37,7 @@ html.perf-lite .season-layer {
 .season-perimeter-canvas {
   position: absolute;
   pointer-events: none;
+  transform-origin: 36px 56px;
 }
 
 .season-perimeter-motion {
@@ -45,15 +46,15 @@ html.perf-lite .season-layer {
   overflow: visible;
   transform-origin: 18px 18px;
   will-change: transform;
+  contain: layout style;
 }
 
 /* Disable ornament CSS animations during the ~250ms open/close resize so live
    contour updates don't spawn Web Animations on rebuilt frames, while keeping
    full resting opacity and the theme's drop-shadow filter so the settle handoff
    to the cached canvas is visually seamless. */
-.season-layer.is-resizing *,
-.season-layer.is-resizing *::before,
-.season-layer.is-resizing *::after {
+.season-perimeter-motion,
+.season-perimeter-motion * {
   animation-play-state: paused !important;
 }
 

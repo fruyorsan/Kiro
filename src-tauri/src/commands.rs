@@ -635,6 +635,7 @@ pub async fn init_notch_window(app: &AppHandle, main_win: tauri::WebviewWindow, 
                 );
             }
             let _ = app.emit_to(label.as_str(), "notch-geometry-changed", ());
+            crate::services::invalidate_notch_hit_state(&label);
         }
     }
 
@@ -3545,6 +3546,7 @@ fn hide_pet_window(win: &tauri::WebviewWindow) {
     let _ = win.set_size(tauri::PhysicalSize::new(1, 1));
     let _ = win.set_ignore_cursor_events(true);
     update_pet_win_rect(-10000, -10000, 0, 0);
+    crate::on_demand_windows::suspend_now(win);
 }
 
 #[cfg(kiro_windows)]
@@ -7109,7 +7111,12 @@ fn perch_watcher(app: AppHandle) {
         let cooled = cooldown_until.map(|t| Instant::now() >= t).unwrap_or(true);
         if cooled && stable_since.elapsed() >= SETTLE {
             let (px, py) = perch_position(&app, &rect);
-            if let Some(win) = pet_window(&app) {
+            let created = pet_window(&app).is_none();
+            let win_opt = pet_window(&app).or_else(|| crate::on_demand_windows::ensure_pet(&app));
+            if let Some(win) = win_opt {
+                if created {
+                    std::thread::sleep(Duration::from_millis(180));
+                }
                 let p_scale = win.scale_factor().unwrap_or(1.0);
                 let pw = (150.0 * p_scale).round() as u32;
                 let ph = (170.0 * p_scale).round() as u32;

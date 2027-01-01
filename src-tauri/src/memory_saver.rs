@@ -63,15 +63,12 @@ static STARTED_AT_MS: AtomicI64 = AtomicI64::new(0);
 static LOW_PRIORITY: AtomicBool = AtomicBool::new(false);
 
 pub fn init() {
-    STARTED_AT_MS.store(crate::utils::get_now_ms(), Ordering::Relaxed);
+    let now = crate::utils::get_now_ms();
+    STARTED_AT_MS.store(now, Ordering::Relaxed);
 }
 
 pub fn mark_interaction() {
     TRIM_SOON.store(false, Ordering::Relaxed);
-    // Back from idle: raise the tree before the user can notice. Without this
-    // the first hover after a trim would be served from pages that Windows
-    // already dropped, which is the stutter the old code avoided by trimming
-    // rarely.
     if LOW_PRIORITY.swap(false, Ordering::Relaxed) {
         std::thread::spawn(|| set_tree_priority(false));
     }
@@ -363,6 +360,7 @@ fn prune_caches() {
                     guard.remove(&old_k);
                 }
             }
+            guard.shrink_to_fit();
         }
     }
     if let Some(map) = crate::state::FOCUS_TIMESTAMPS.get() {
@@ -370,6 +368,7 @@ fn prune_caches() {
             guard.retain(|&hwnd_raw, _| {
                 unsafe { IsWindow(Some(HWND(hwnd_raw as *mut _))).as_bool() }
             });
+            guard.shrink_to_fit();
         }
     }
     crate::attention::prune_dead_windows();
@@ -453,7 +452,9 @@ pub fn start_reclaim_worker(app: tauri::AppHandle) {
                         let pids = tree_pids();
                         set_tree_priority_pids_level(&pids, MEMORY_PRIORITY_LOW);
                         LOW_PRIORITY.store(true, Ordering::Relaxed);
-                        crate::diagnostics::log("idle reclaim (soft): lowered priority & pruned caches");
+                        crate::diagnostics::log(
+                            "idle reclaim (soft): lowered priority & pruned caches",
+                        );
                     }
                     continue;
                 }

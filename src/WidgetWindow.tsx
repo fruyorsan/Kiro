@@ -37,7 +37,7 @@ import {
 } from "lucide-react";
 import { initTheme } from "./theme";
 import { initUiFont } from "./uiFont";
-import { dateLocale, useT, weekHeader, weekStartsOn } from "./i18n";
+import { currentLanguage, dateLocale, useT, weekHeader, weekStartsOn } from "./i18n";
 import { useWeather } from "./hooks/useWeather";
 import { usePrayerTimes } from "./hooks/usePrayerTimes";
 import { PRAYER_KEYS } from "./prayerTimes";
@@ -111,7 +111,9 @@ function formatUptime(secs: number): string {
   if (!Number.isFinite(secs) || secs <= 0) return "—";
   const h = Math.floor(secs / 3600);
   const m = Math.floor((secs % 3600) / 60);
-  return h > 0 ? `${h}s ${m}d` : `${m}d`;
+  const tr = currentLanguage().startsWith("tr");
+  if (tr) return h > 0 ? `${h}s ${m}dk` : `${m}dk`;
+  return h > 0 ? `${h}h ${m}m` : `${m}m`;
 }
 
 function playPomoChime() {
@@ -619,21 +621,24 @@ function NoteWidget() {
       {checklistMode ? (
         <div className="dw-checklist" data-no-drag>
           <div className="dw-checklist-items">
-            {lines.filter((l) => l.trim().length > 0).map((line, idx) => {
-              const checked = /^\[x\]\s*/i.test(line);
-              const label = line.replace(/^\[[ xX]?\]\s*/, "");
-              return (
-                <button
-                  key={`${idx}-${label}`}
-                  type="button"
-                  className={`dw-checklist-row${checked ? " is-done" : ""}`}
-                  onClick={() => toggleLine(lines.indexOf(line))}
-                >
-                  <span className="dw-check-box">{checked ? "✓" : ""}</span>
-                  <span className="dw-check-label">{label}</span>
-                </button>
-              );
-            })}
+            {lines
+              .map((line, origIdx) => ({ line, origIdx }))
+              .filter(({ line }) => line.trim().length > 0)
+              .map(({ line, origIdx }) => {
+                const checked = /^\[x\]\s*/i.test(line);
+                const label = line.replace(/^\[[ xX]?\]\s*/, "");
+                return (
+                  <button
+                    key={`${origIdx}-${label}`}
+                    type="button"
+                    className={`dw-checklist-row${checked ? " is-done" : ""}`}
+                    onClick={() => toggleLine(origIdx)}
+                  >
+                    <span className="dw-check-box">{checked ? "✓" : ""}</span>
+                    <span className="dw-check-label">{label}</span>
+                  </button>
+                );
+              })}
           </div>
           <div className="dw-checklist-add">
             <input
@@ -1027,7 +1032,9 @@ function PrayerWidget() {
     const diffMin = Math.max(0, Math.round((prayer.next.at.getTime() - nowMs) / 60_000));
     const h = Math.floor(diffMin / 60);
     const m = diffMin % 60;
-    return h > 0 ? `${h}s ${m}d` : `${m}d`;
+    const tr = currentLanguage().startsWith("tr");
+    if (tr) return h > 0 ? `${h}s ${m}dk` : `${m}dk`;
+    return h > 0 ? `${h}h ${m}m` : `${m}m`;
   }, [prayer.next, nowMs]);
 
   return (
@@ -1150,7 +1157,11 @@ function WidgetWindow() {
           <button
             type="button"
             className="dw-icon-btn"
-            title={look}
+            title={
+              currentLanguage().startsWith("tr")
+                ? { card: "Kart görünümü", clear: "Şeffaf görünüm", minimal: "Minimal görünüm" }[look]
+                : { card: "Card style", clear: "Clear style", minimal: "Minimal style" }[look]
+            }
             onClick={cycleLook}
           >
             <Layers size={10.5} />

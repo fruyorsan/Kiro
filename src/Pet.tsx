@@ -68,6 +68,8 @@ const PROVIDER_LIST: Array<{ id: string; label: string }> = [
   { id: "deepseek", label: "DeepSeek" },
   { id: "groq", label: "Groq" },
   { id: "mistral", label: "Mistral" },
+  { id: "xai", label: "Grok (xAI)" },
+  { id: "perplexity", label: "Perplexity" },
   { id: "freebuff", label: "Freebuff" },
 ];
 

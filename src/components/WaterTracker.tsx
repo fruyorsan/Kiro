@@ -191,6 +191,9 @@ export function WaterTracker() {
     setGoal(next);
     try {
       localStorage.setItem(GOAL_KEY, String(next));
+      const syncPayload = { day: dayKey(), ml, goal: next, cupMl, streak };
+      localStorage.setItem(WATER_SYNC_KEY, JSON.stringify(syncPayload));
+      invoke("save_setting", { key: WATER_SYNC_KEY, value: JSON.stringify(syncPayload) }).catch(() => {});
     } catch {
       /* ignore */
     }
@@ -200,6 +203,9 @@ export function WaterTracker() {
     setCupMl(size);
     try {
       localStorage.setItem(CUP_ML_KEY, String(size));
+      const syncPayload = { day: dayKey(), ml, goal, cupMl: size, streak };
+      localStorage.setItem(WATER_SYNC_KEY, JSON.stringify(syncPayload));
+      invoke("save_setting", { key: WATER_SYNC_KEY, value: JSON.stringify(syncPayload) }).catch(() => {});
     } catch {
       /* ignore */
     }

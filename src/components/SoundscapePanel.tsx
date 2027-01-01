@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { CloudRain, Crown, Flame, Pause, Play, Radio, Sparkles, Waves } from "lucide-react";
+import { currentLanguage, useT } from "../i18n";
 import {
   ATMOSFER_AUTO_POMO_KEY,
   SOUNDSCAPE_PRESETS,
@@ -23,9 +24,8 @@ function ChannelIcon({ id }: { id: SoundscapeChannel }) {
 }
 
 export function SoundscapePanel({ onOpenStore }: { onOpenStore: () => void }) {
-  const isTr = (localStorage.getItem("kiro-lang") || navigator.language || "tr")
-    .toLowerCase()
-    .startsWith("tr");
+  useT();
+  const isTr = currentLanguage().startsWith("tr");
   const entitlements = useEntitlements();
   const hasLifetime = entitlementHasLifetime(entitlements);
   const [snap, setSnap] = useState(() => soundscapeEngine.getState());
@@ -154,11 +154,11 @@ export function SoundscapePanel({ onOpenStore }: { onOpenStore: () => void }) {
             title={isTr ? "Pomodoro başlarken otomatik çal" : "Auto-play during Pomodoro focus"}
           >
             {autoPomo ? "✓ " : ""}
-            {isTr ? "Pomodoro" : "Pomodoro"}
+            Pomodoro
           </button>
         ) : (
           <button type="button" className="atmos-upgrade-link" onClick={onOpenStore}>
-            {isTr ? "Lifetime →" : "Lifetime →"}
+            Lifetime →
           </button>
         )}
       </div>

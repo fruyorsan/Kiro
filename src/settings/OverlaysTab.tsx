@@ -1,9 +1,18 @@
+import { useEffect, useState } from "react";
 import { Volume2, Sun, ArrowLeftToLine, ArrowRightToLine } from "lucide-react";
+import { listen } from "@tauri-apps/api/event";
 import { SettingRow } from "./SettingRow";
 import { SettingSection } from "./SettingSection";
 import { EdgeDelay } from "./EdgeDelay";
 import { EdgeSides } from "./EdgeSides";
 import { useT } from "../i18n";
+
+type Side = "left" | "right";
+
+const readSide = (key: string, fallback: Side): Side => {
+  const saved = localStorage.getItem(key);
+  return saved === "left" || saved === "right" ? saved : fallback;
+};
 
 interface OverlaysTabProps {
   volumeOverlayEnabled: boolean;
@@ -27,6 +36,35 @@ export function OverlaysTab({
   toggleBrightnessEdge,
 }: OverlaysTabProps) {
   const t = useT();
+  const [volumeSide, setVolumeSide] = useState<Side>(() => readSide("kiro-volume-side", "left"));
+  const [brightnessSide, setBrightnessSide] = useState<Side>(() => readSide("kiro-brightness-side", "right"));
+
+  useEffect(() => {
+    const syncSides = () => {
+      setVolumeSide(readSide("kiro-volume-side", "left"));
+      setBrightnessSide(readSide("kiro-brightness-side", "right"));
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === "kiro-volume-side" || e.key === "kiro-brightness-side" || e.key === null) {
+        syncSides();
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    const unlisten = listen<{ key: string; value: unknown }>("settings-changed", (e) => {
+      if (e.payload.key === "kiro-volume-side") {
+        const v = String(e.payload.value);
+        if (v === "left" || v === "right") setVolumeSide(v);
+      } else if (e.payload.key === "kiro-brightness-side") {
+        const v = String(e.payload.value);
+        if (v === "left" || v === "right") setBrightnessSide(v);
+      }
+    });
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      unlisten.then((fn) => fn()).catch(() => {});
+    };
+  }, []);
+
   return (
     <>
       <SettingSection id="overlays-main" title={t("overlays.group")} defaultOpen>
@@ -38,7 +76,11 @@ export function OverlaysTab({
         </SettingRow>
 
         {volumeOverlayEnabled && (
-          <SettingRow icon={ArrowLeftToLine} label={t("overlays.edgeHover")} desc={t("overlays.edgeHover.left")}>
+          <SettingRow
+            icon={volumeSide === "left" ? ArrowLeftToLine : ArrowRightToLine}
+            label={t("overlays.edgeHover")}
+            desc={t(volumeSide === "left" ? "overlays.edgeHover.left" : "overlays.edgeHover.right")}
+          >
             <label className="toggle-switch">
               <input type="checkbox" checked={volumeEdgeEnabled} onChange={toggleVolumeEdge} />
               <span className="slider"></span>
@@ -54,7 +96,11 @@ export function OverlaysTab({
         </SettingRow>
 
         {brightnessOverlayEnabled && (
-          <SettingRow icon={ArrowRightToLine} label={t("overlays.edgeHover")} desc={t("overlays.edgeHover.right")}>
+          <SettingRow
+            icon={brightnessSide === "left" ? ArrowLeftToLine : ArrowRightToLine}
+            label={t("overlays.edgeHover")}
+            desc={t(brightnessSide === "left" ? "overlays.edgeHover.left" : "overlays.edgeHover.right")}
+          >
             <label className="toggle-switch">
               <input type="checkbox" checked={brightnessEdgeEnabled} onChange={toggleBrightnessEdge} />
               <span className="slider"></span>
@@ -64,7 +110,7 @@ export function OverlaysTab({
 
         <EdgeSides />
 
-        {(volumeEdgeEnabled || brightnessEdgeEnabled) && <EdgeDelay />}
+        {((volumeOverlayEnabled && volumeEdgeEnabled) || (brightnessOverlayEnabled && brightnessEdgeEnabled)) && <EdgeDelay />}
       </SettingSection>
     </>
   );

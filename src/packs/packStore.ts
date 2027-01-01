@@ -42,6 +42,11 @@ export function getPackVineFilter(id: string | null | undefined): string {
   return extracted;
 }
 
+export function getPackCss(id: string | null | undefined): string {
+  if (!id) return "";
+  return packs.get(id)?.css ?? "";
+}
+
 function notify() {
   snapshotVersion += 1;
   for (const fn of listeners) {
@@ -85,6 +90,15 @@ function removeInactiveStyles(keepId: string | null) {
 
 const activePackRefCounts = new Map<string, number>();
 
+export function evictInactivePacks(keepId: string | null): void {
+  for (const existingId of Array.from(packs.keys())) {
+    if (existingId === keepId || existingId === "pets") continue;
+    if ((activePackRefCounts.get(existingId) ?? 0) > 0) continue;
+    packs.delete(existingId);
+    vineFilterCache.delete(existingId);
+  }
+}
+
 /**
  * Mounts the active/previewed pack stylesheet into `<head>`, ref-counted per
  * packId so unmounting one SeasonLayer does not strip styles from another.
@@ -99,6 +113,7 @@ export function activatePackStyle(packId: string | null | undefined, prevPackId?
     activePackRefCounts.set(packId, (activePackRefCounts.get(packId) ?? 0) + 1);
   }
   activeStylePackId = packId ?? null;
+  evictInactivePacks(activeStylePackId);
   if (packId) {
     if (installedIds.has(packId) && !packs.has(packId)) {
       void ensurePackLoaded(packId);

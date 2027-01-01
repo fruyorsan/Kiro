@@ -141,7 +141,7 @@ fn build(app: &AppHandle, spec: &Spec) -> Option<WebviewWindow> {
                 // WebView2 renderer release its heap instead of keeping a
                 // hidden tab resident for the rest of the session. Reopening
                 // builds a fresh window through `open()`.
-                if win.label() == SETTINGS || win.label() == CALENDAR {
+                if win.label() == SETTINGS || win.label() == CALENDAR || win.label() == NOTEPAD {
                     // Do not run a forced DevTools GC on the notch/dock renderers
                     // here. This handler used to fire HeapProfiler.collectGarbage
                     // into `main` and `dock` 700 ms after Settings closed (and queue

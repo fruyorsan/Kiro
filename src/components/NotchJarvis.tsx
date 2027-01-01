@@ -17,7 +17,7 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { useT } from "../i18n";
+import { currentLanguage, useT } from "../i18n";
 import {
   executeJarvisActions,
   type JarvisAction,
@@ -89,6 +89,23 @@ function base64ToArrayBuffer(b64: string): ArrayBuffer {
     bytes[i] = bin.charCodeAt(i);
   }
   return bytes.buffer;
+}
+
+function splitFirstSentenceForTts(text: string): [string, string] {
+  const trimmed = text.trim();
+  if (trimmed.length <= 82) return [trimmed, ""];
+  const head = trimmed.slice(0, 140);
+  const re = /[.!?…]+(?:\s+|$)/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(head)) !== null) {
+    const cut = match.index + match[0].length;
+    const first = trimmed.slice(0, cut).trim();
+    const rest = trimmed.slice(cut).trim();
+    if (first.length >= 16 && rest.length >= 12) {
+      return [first, rest];
+    }
+  }
+  return [trimmed, ""];
 }
 
 export interface NotchJarvisProps {
@@ -165,9 +182,7 @@ export function NotchJarvis({
   contextSnapshot,
 }: NotchJarvisProps) {
   const t = useT();
-  const isTr = (localStorage.getItem("kiro-lang") || navigator.language || "tr")
-    .toLowerCase()
-    .startsWith("tr");
+  const isTr = currentLanguage().startsWith("tr");
   const langCode = isTr ? "tr" : "en";
 
   const [phase, setPhase] = useState<JarvisPhase>("connecting");
@@ -197,6 +212,8 @@ export function NotchJarvis({
   const voiceRef = useRef<JarvisVoicePersona>(voice);
   const hooksRef = useRef(actionHooks);
   const ctxRef = useRef(contextSnapshot);
+  const metricsCacheRef = useRef<{ cpu?: number; ram?: number; at: number }>({ at: 0 });
+  const metricsInFlightRef = useRef<Promise<void> | null>(null);
   phaseRef.current = phase;
   voiceRef.current = voice;
   hooksRef.current = actionHooks;
@@ -261,6 +278,74 @@ export function NotchJarvis({
     if (el) el.scrollTop = el.scrollHeight;
   }, [turns, errorText, chips, pendingPower]);
 
+  const playDecodedAudio = useCallback(
+    async (
+      res: { mime: string; dataB64: string } | null | undefined,
+      seq: number,
+      onComplete?: () => void,
+    ): Promise<boolean> => {
+      if (!aliveRef.current || seq !== ttsSeqRef.current || !res?.dataB64 || !res?.mime) {
+        return false;
+      }
+      stopCurrentSource();
+      const arrayBuf = base64ToArrayBuffer(res.dataB64);
+      const ctx = ensureAudioCtx();
+      if (!ctx) return false;
+      if (ctx.state === "suspended") {
+        await ctx.resume().catch(() => {});
+      }
+      const decoded = await ctx.decodeAudioData(arrayBuf);
+      if (!aliveRef.current || seq !== ttsSeqRef.current) return false;
+
+      // Clean transparent signal path: no DynamicsCompressorNode (eliminates MP3 pumping/vocoder sheen)
+      const gainNode = ctx.createGain();
+      gainNode.gain.value = 0.96;
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 64;
+      analyser.smoothingTimeConstant = 0.72;
+      const data = new Uint8Array(analyser.frequencyBinCount);
+
+      const src = ctx.createBufferSource();
+      src.buffer = decoded;
+      src.connect(gainNode);
+      gainNode.connect(ctx.destination);
+      // Side-branch analyser so audio output stays untouched
+      src.connect(analyser);
+
+      audioSrcRef.current = src;
+      setPhase("speaking");
+      let lastFrameMs = 0;
+      const tick = (nowMs: number) => {
+        if (!aliveRef.current || !audioSrcRef.current) return;
+        if (nowMs - lastFrameMs >= 32) {
+          lastFrameMs = nowMs;
+          analyser.getByteFrequencyData(data);
+          let sum = 0;
+          for (let i = 0; i < data.length; i++) sum += data[i];
+          setOrbScaleDirect(Math.min(1, sum / (data.length * 145)));
+        }
+        rafRef.current = requestAnimationFrame(tick);
+      };
+      rafRef.current = requestAnimationFrame(tick);
+      src.onended = () => {
+        stopCurrentSource();
+        try {
+          gainNode.disconnect();
+          analyser.disconnect();
+        } catch {
+          /* ignore */
+        }
+        if (aliveRef.current && seq === ttsSeqRef.current) {
+          if (onComplete) onComplete();
+          else setPhase("idle");
+        }
+      };
+      src.start(0);
+      return true;
+    },
+    [ensureAudioCtx, setOrbScaleDirect, stopCurrentSource],
+  );
+
   const playCloudTts = useCallback(
     async (text: string, overrideLang?: "tr" | "en", forcePlay = false) => {
       if ((!forcePlay && muted) || !text.trim()) {
@@ -270,95 +355,91 @@ export function NotchJarvis({
       const seq = ++ttsSeqRef.current;
       try {
         const ttsLang = overrideLang ?? detectMessageLang(text, langCode);
-        const res = await invoke<{ mime: string; dataB64: string }>("jarvis_tts", {
-          text,
+        const [firstPart, restPart] = splitFirstSentenceForTts(text);
+        const firstReq = invoke<{ mime: string; dataB64: string }>("jarvis_tts", {
+          text: firstPart,
           lang: ttsLang,
           voice: voiceRef.current,
         });
-        if (!aliveRef.current || seq !== ttsSeqRef.current || !res?.dataB64 || !res?.mime) {
-          if (aliveRef.current && seq === ttsSeqRef.current) setPhase("idle");
-          return;
-        }
-        stopCurrentSource();
-        const arrayBuf = base64ToArrayBuffer(res.dataB64);
-        const ctx = ensureAudioCtx();
-        if (!ctx) {
-          if (aliveRef.current && seq === ttsSeqRef.current) setPhase("idle");
-          return;
-        }
-        if (ctx.state === "suspended") {
-          await ctx.resume().catch(() => {});
-        }
-        const decoded = await ctx.decodeAudioData(arrayBuf);
-        if (!aliveRef.current || seq !== ttsSeqRef.current) return;
+        const restReq = restPart
+          ? invoke<{ mime: string; dataB64: string }>("jarvis_tts", {
+              text: restPart,
+              lang: ttsLang,
+              voice: voiceRef.current,
+            }).catch(() => null)
+          : null;
 
-        // Clean transparent signal path: no DynamicsCompressorNode (eliminates MP3 pumping/vocoder sheen)
-        const gainNode = ctx.createGain();
-        gainNode.gain.value = 0.96;
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 64;
-        analyser.smoothingTimeConstant = 0.72;
-        const data = new Uint8Array(analyser.frequencyBinCount);
-
-        const src = ctx.createBufferSource();
-        src.buffer = decoded;
-        src.connect(gainNode);
-        gainNode.connect(ctx.destination);
-        // Side-branch analyser so audio output stays untouched
-        src.connect(analyser);
-
-        audioSrcRef.current = src;
-        setPhase("speaking");
-        let lastFrameMs = 0;
-        const tick = (nowMs: number) => {
-          if (!aliveRef.current || !audioSrcRef.current) return;
-          if (nowMs - lastFrameMs >= 32) {
-            lastFrameMs = nowMs;
-            analyser.getByteFrequencyData(data);
-            let sum = 0;
-            for (let i = 0; i < data.length; i++) sum += data[i];
-            setOrbScaleDirect(Math.min(1, sum / (data.length * 145)));
-          }
-          rafRef.current = requestAnimationFrame(tick);
-        };
-        rafRef.current = requestAnimationFrame(tick);
-        src.onended = () => {
-          stopCurrentSource();
-          try {
-            gainNode.disconnect();
-            analyser.disconnect();
-          } catch {
-            /* ignore */
-          }
-          if (aliveRef.current && seq === ttsSeqRef.current) setPhase("idle");
-        };
-        src.start(0);
+        const firstRes = await firstReq;
+        const played = await playDecodedAudio(
+          firstRes,
+          seq,
+          restReq
+            ? () => {
+                void restReq.then(async (restRes) => {
+                  if (!aliveRef.current || seq !== ttsSeqRef.current) return;
+                  try {
+                    const ok = await playDecodedAudio(restRes, seq);
+                    if (!ok && aliveRef.current && seq === ttsSeqRef.current) setPhase("idle");
+                  } catch {
+                    stopCurrentSource();
+                    if (aliveRef.current && seq === ttsSeqRef.current) setPhase("idle");
+                  }
+                });
+              }
+            : undefined,
+        );
+        if (!played && aliveRef.current && seq === ttsSeqRef.current) {
+          setPhase("idle");
+        }
       } catch (err) {
         console.warn("[jarvis] tts playback failed:", err);
         stopCurrentSource();
         if (aliveRef.current && seq === ttsSeqRef.current) setPhase("idle");
       }
     },
-    [ensureAudioCtx, langCode, muted, setOrbScaleDirect, stopCurrentSource],
+    [langCode, muted, playDecodedAudio, stopCurrentSource],
   );
+
+  const refreshMetrics = useCallback((): Promise<void> => {
+    if (metricsInFlightRef.current) return metricsInFlightRef.current;
+    const p = Promise.all([
+      invoke<number>("get_cpu_usage").catch(() => undefined),
+      invoke<number>("get_ram_usage").catch(() => undefined),
+    ])
+      .then(([cpu, ram]) => {
+        const next = { ...metricsCacheRef.current, at: Date.now() };
+        if (typeof cpu === "number" && Number.isFinite(cpu)) next.cpu = Math.round(cpu);
+        if (typeof ram === "number" && Number.isFinite(ram)) next.ram = Math.round(ram);
+        metricsCacheRef.current = next;
+      })
+      .catch(() => {})
+      .finally(() => {
+        metricsInFlightRef.current = null;
+      });
+    metricsInFlightRef.current = p;
+    return p;
+  }, []);
 
   const collectContext = useCallback(async (): Promise<JarvisContextSnapshot> => {
     const snap: JarvisContextSnapshot = {
       time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
       ...ctxRef.current,
     };
-    try {
-      const [cpu, ram] = await Promise.all([
-        invoke<number>("get_cpu_usage").catch(() => undefined),
-        invoke<number>("get_ram_usage").catch(() => undefined),
-      ]);
-      if (typeof cpu === "number" && Number.isFinite(cpu)) snap.cpu = Math.round(cpu);
-      if (typeof ram === "number" && Number.isFinite(ram)) snap.ram = Math.round(ram);
-    } catch {
-      /* ignore */
+    const age = Date.now() - metricsCacheRef.current.at;
+    if (metricsCacheRef.current.at > 0 && age < 15_000) {
+      if (metricsCacheRef.current.cpu !== undefined) snap.cpu = metricsCacheRef.current.cpu;
+      if (metricsCacheRef.current.ram !== undefined) snap.ram = metricsCacheRef.current.ram;
+      if (age > 4_000) void refreshMetrics();
+      return snap;
     }
+    await Promise.race([
+      refreshMetrics(),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 120)),
+    ]);
+    if (metricsCacheRef.current.cpu !== undefined) snap.cpu = metricsCacheRef.current.cpu;
+    if (metricsCacheRef.current.ram !== undefined) snap.ram = metricsCacheRef.current.ram;
     return snap;
-  }, []);
+  }, [refreshMetrics]);
 
   const submitMessage = useCallback(
     async (raw: string, overrideLang?: "tr" | "en") => {
@@ -404,15 +485,16 @@ export function NotchJarvis({
           assistantItem,
         ];
         lastSpeakRef.current = { text: res.speak || res.reply, lang: turnLang };
+        if (!muted && res.speak) {
+          void playCloudTts(res.speak, turnLang);
+        }
         if (Array.isArray(res.actions) && res.actions.length > 0) {
           const outcome = await executeJarvisActions(res.actions, hooksRef.current, turnLang === "tr");
           if (!aliveRef.current) return;
           setChips(outcome.executedChips);
           if (outcome.pendingPower) setPendingPower(outcome.pendingPower);
         }
-        if (!muted && res.speak) {
-          void playCloudTts(res.speak, turnLang);
-        } else {
+        if (muted || !res.speak) {
           setPhase("idle");
         }
       } catch (err) {
@@ -540,6 +622,7 @@ export function NotchJarvis({
   // Initialize session once when Jarvis mounts (zero network calls while closed!)
   useEffect(() => {
     aliveRef.current = true;
+    void refreshMetrics();
     invoke<JarvisSessionInfo>("jarvis_init_session", { lang: langCode })
       .then((info) => {
         if (!aliveRef.current) return;

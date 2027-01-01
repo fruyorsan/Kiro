@@ -15,7 +15,14 @@ import { useT } from './i18n';
 import { PlayIcon, PauseIcon, SkipBackIcon, SkipForwardIcon } from './icons';
 import { setVisibleInterval, setRegionInterval } from "./hooks/visibleInterval";
 import { appAttention } from "./attention";
-import { DockSearch, normalizeSearchText } from "./components/DockSearch";
+const DockSearch = lazy(() => import("./components/DockSearch").then((m) => ({ default: m.DockSearch })));
+function normalizeSearchText(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/ı/g, "i")
+    .toLowerCase();
+}
 import { useKiroLogo } from "./kiroLogo";
 // Deferred like the notch copy: the season layer does not delay the dock's
 // first frame, and the local chunk is evaluated right after mount.
@@ -660,6 +667,8 @@ const Dock = memo(function Dock() {
 
   useEffect(() => {
     let lastSent = "";
+    let rafId = 0;
+    let throttleTimer: ReturnType<typeof setTimeout> | undefined;
     const updateRect = () => {
       if (dockRef.current) {
         const rect = dockRef.current.getBoundingClientRect();
@@ -683,10 +692,22 @@ const Dock = memo(function Dock() {
       }
     };
 
+    const scheduleRect = () => {
+      if (throttleTimer !== undefined) return;
+      throttleTimer = setTimeout(() => {
+        throttleTimer = undefined;
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(() => {
+          rafId = 0;
+          updateRect();
+        });
+      }, 60);
+    };
+
     updateRect();
     window.addEventListener('resize', updateRect);
     window.addEventListener('kiro-snowman-change', updateRect);
-    const observer = new ResizeObserver(updateRect);
+    const observer = new ResizeObserver(scheduleRect);
     if (dockRef.current) observer.observe(dockRef.current);
 
     // Track slide animations with a bounded 600ms window on transition instead
@@ -706,6 +727,8 @@ const Dock = memo(function Dock() {
       window.removeEventListener('resize', updateRect);
       window.removeEventListener('kiro-snowman-change', updateRect);
       observer.disconnect();
+      if (rafId) cancelAnimationFrame(rafId);
+      if (throttleTimer !== undefined) clearTimeout(throttleTimer);
       if (transitionTimer !== undefined) clearInterval(transitionTimer);
     };
   }, [isHidden, previewData, scale, isAdaptive, pinnedApps.length, activeApps.length]);
@@ -1427,6 +1450,150 @@ const Dock = memo(function Dock() {
 
   const startItem = useMemo(() => dockItems.find(i => i.path === 'start') as AppInfo, [dockItems]);
 
+  const dockBoxSig = useMemo(
+    () =>
+      [
+        isAdaptive ? 1 : 0,
+        Math.round(adaptiveWidth),
+        dockItems.length,
+        dockIconOnly ? 1 : 0,
+        dockSearchEnabled ? 1 : 0,
+        dockCalendarEnabled ? 1 : 0,
+        dockTray ? 1 : 0,
+        dockNotepad ? 1 : 0,
+        dockTaskView ? 1 : 0,
+        dockRecycle ? 1 : 0,
+        dockShowDesktop ? 1 : 0,
+        dockDrives.length,
+        Math.round(scale * 100),
+      ].join("|"),
+    [
+      isAdaptive,
+      adaptiveWidth,
+      dockItems.length,
+      dockIconOnly,
+      dockSearchEnabled,
+      dockCalendarEnabled,
+      dockTray,
+      dockNotepad,
+      dockTaskView,
+      dockRecycle,
+      dockShowDesktop,
+      dockDrives.length,
+      scale,
+    ]
+  );
+
+  const [measuredDockBox, setMeasuredDockBox] = useState<{ sig: string; w: number; h: number } | undefined>(undefined);
+  const dockExpandedBox = useMemo<{ w: number; h: number }>(() => {
+    if (measuredDockBox && measuredDockBox.sig === dockBoxSig && measuredDockBox.w >= 60 && measuredDockBox.h >= 36) {
+      return { w: measuredDockBox.w, h: measuredDockBox.h };
+    }
+    try {
+      const raw = localStorage.getItem("kiro-dock-box-v1");
+      if (raw) {
+        const parsed = JSON.parse(raw) as { sig?: string; w?: number; h?: number };
+        if (
+          parsed &&
+          parsed.sig === dockBoxSig &&
+          typeof parsed.w === "number" &&
+          typeof parsed.h === "number" &&
+          parsed.w >= 60 &&
+          parsed.h >= 36
+        ) {
+          return { w: Math.round(parsed.w), h: Math.round(parsed.h) };
+        }
+      }
+    } catch {
+      /* ignore corrupt storage */
+    }
+    const estW = isAdaptive
+      ? Math.round(adaptiveWidth)
+      : Math.max(
+          180,
+          dockItems.length * (dockIconOnly ? 44 : 46) +
+            (dockSearchEnabled ? 46 : 0) +
+            (dockTray ? 44 : 0) +
+            36
+        );
+    return { w: estW, h: 62 };
+  }, [measuredDockBox, dockBoxSig, isAdaptive, adaptiveWidth, dockItems.length, dockIconOnly, dockSearchEnabled, dockTray]);
+
+  const hasStartItem = Boolean(startItem);
+  useLayoutEffect(() => {
+    const dock = dockRef.current;
+    if (!dock || !isExpanded || isHidden) return;
+
+    const persistExact = (w: number, h: number) => {
+      setMeasuredDockBox((prev) =>
+        prev && prev.sig === dockBoxSig && prev.w === w && prev.h === h
+          ? prev
+          : { sig: dockBoxSig, w, h }
+      );
+      try {
+        localStorage.setItem("kiro-dock-box-v1", JSON.stringify({ sig: dockBoxSig, w, h }));
+      } catch {
+        /* ignore quota errors */
+      }
+    };
+
+    const commitExact = () => {
+      const w = Math.round(dock.clientWidth);
+      const h = Math.round(dock.clientHeight);
+      if (w >= 60 && h >= 36) {
+        persistExact(w, h);
+      }
+    };
+
+    const row = dock.querySelector<HTMLElement>('.dock-reorder-container');
+    if (row && row.offsetWidth > 0 && row.offsetHeight > 0 && measuredDockBox?.sig !== dockBoxSig) {
+      const cs = getComputedStyle(dock);
+      const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+      const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+      const borderBox = cs.boxSizing === 'border-box';
+      const w = Math.round(isAdaptive ? (borderBox ? adaptiveWidth : adaptiveWidth + padX) : row.offsetWidth + padX);
+      const h = Math.round(row.offsetHeight + padY);
+      if (w >= 60 && h >= 36) {
+        persistExact(w, h);
+      }
+    }
+
+    let settleTimer: number | undefined;
+    const scheduleSettle = () => {
+      if (settleTimer !== undefined) window.clearTimeout(settleTimer);
+      settleTimer = window.setTimeout(() => {
+        settleTimer = undefined;
+        commitExact();
+      }, 120);
+    };
+
+    scheduleSettle();
+    const ro = new ResizeObserver(scheduleSettle);
+    ro.observe(dock);
+    return () => {
+      ro.disconnect();
+      if (settleTimer !== undefined) window.clearTimeout(settleTimer);
+    };
+  }, [isExpanded, isHidden, dockBoxSig, isAdaptive, adaptiveWidth, hasStartItem, measuredDockBox?.sig]);
+
+  const dockTargetBox = useMemo(
+    () => (isExpanded && !isHidden ? dockExpandedBox : { w: 34, h: 34 }),
+    [isExpanded, isHidden, dockExpandedBox]
+  );
+  const dockTargetCorners = useMemo(
+    () => ({
+      tl: (isImpacted || isExpanded) && !isHidden ? 18 : 17,
+      tr: (isImpacted || isExpanded) && !isHidden ? 18 : 17,
+      bl: (isImpacted || isExpanded) && !isHidden ? 0 : 17,
+      br: (isImpacted || isExpanded) && !isHidden ? 0 : 17,
+    }),
+    [isImpacted, isExpanded, isHidden]
+  );
+  const dockPrewarmBoxes = useMemo(
+    () => [{ w: dockExpandedBox.w, h: dockExpandedBox.h, corners: { tl: 18, tr: 18, bl: 0, br: 0 } }],
+    [dockExpandedBox]
+  );
+
   const attentionBadge = (app: AppInfo) => {
     if (!dockAttentionEnabled || legacyMode || !app.is_running) return null;
     const { flashing, count } = appAttention(app, attentionWindows);
@@ -1824,6 +1991,9 @@ const Dock = memo(function Dock() {
           openBottom
           revision={dockItems.length}
           radius={(isImpacted || isExpanded) && !isHidden ? 18 : 17}
+          targetBox={dockTargetBox}
+          targetCorners={dockTargetCorners}
+          prewarmBoxes={dockPrewarmBoxes}
         />
         </Suspense>
         <AnimatePresence>
@@ -2512,15 +2682,17 @@ const Dock = memo(function Dock() {
 
       <AnimatePresence>
         {showSearch && (
-          <DockSearch
-            containerRef={searchRef}
-            scale={scale}
-            bottom={popupBottom}
-            pinned={pinnedApps}
-            running={activeApps}
-            onClose={() => setShowSearch(false)}
-            onLaunch={handleAppClick}
-          />
+          <Suspense fallback={null}>
+            <DockSearch
+              containerRef={searchRef}
+              scale={scale}
+              bottom={popupBottom}
+              pinned={pinnedApps}
+              running={activeApps}
+              onClose={() => setShowSearch(false)}
+              onLaunch={handleAppClick}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
 

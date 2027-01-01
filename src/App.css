@@ -3834,6 +3834,11 @@ img {
 .whatsnew-hint { flex: 1; font-size: 10px; opacity: 0.45; white-space: normal; line-height: 1.25; }
 .whatsnew-btn { height: 25px; border: 0; border-radius: 8px; padding: 0 13px; font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; background: var(--kiro-text, rgba(255, 255, 255, 0.92)); color: var(--kiro-bg-expanded, #000); flex-shrink: 0; }
 .whatsnew-btn:hover { filter: brightness(0.9); }
+.whatsnew-perk { display: flex; align-items: center; gap: 7px; width: 100%; padding: 6px 9px; border-radius: 9px; border: 1px solid color-mix(in srgb, var(--kiro-accent, #0a84ff) 28%, rgba(255, 255, 255, 0.1)); background: color-mix(in srgb, var(--kiro-accent, #0a84ff) 12%, rgba(255, 255, 255, 0.04)); color: inherit; font: inherit; text-align: left; cursor: pointer; flex-shrink: 0; transition: background 0.15s ease, border-color 0.15s ease; }
+.whatsnew-perk:hover { background: color-mix(in srgb, var(--kiro-accent, #0a84ff) 20%, rgba(255, 255, 255, 0.07)); border-color: color-mix(in srgb, var(--kiro-accent, #0a84ff) 44%, rgba(255, 255, 255, 0.16)); }
+.whatsnew-perk-icon { display: flex; align-items: center; justify-content: center; color: var(--kiro-accent, #0a84ff); flex-shrink: 0; }
+.whatsnew-perk-text { flex: 1; min-width: 0; font-size: 10.5px; line-height: 1.25; opacity: 0.88; white-space: normal; }
+.whatsnew-perk-cta { display: inline-flex; align-items: center; gap: 1px; font-size: 10.5px; font-weight: 600; color: var(--kiro-accent, #0a84ff); flex-shrink: 0; }
 .cc-classic-slider-label.clickable { cursor: pointer; border-radius: 6px; }
 .cc-classic-slider-label.clickable:hover { background: rgba(255, 255, 255, 0.08); }
 .cc-label-more { opacity: 0.55; margin-left: 2px; font-size: 12px; line-height: 1; }

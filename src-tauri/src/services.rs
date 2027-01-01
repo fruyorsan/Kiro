@@ -66,11 +66,41 @@ pub(crate) fn note_overlay_brightness_visible() {
 }
 
 fn is_maximized_desktop_window(is_maximized: bool, style: u32) -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
-    };
-    is_maximized
-        && (style & (WS_CAPTION.0 | WS_THICKFRAME.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0)) != 0
+    use windows::Win32::UI::WindowsAndMessaging::{WS_CAPTION, WS_THICKFRAME};
+    is_maximized && (style & (WS_CAPTION.0 | WS_THICKFRAME.0)) != 0
+}
+
+fn is_window_fullscreen_on_monitor(
+    screen_rect: windows::Win32::Foundation::RECT,
+    work_rect: windows::Win32::Foundation::RECT,
+    frame_rect: windows::Win32::Foundation::RECT,
+    is_client_fullscreen: bool,
+    is_maximized: bool,
+    style: u32,
+) -> bool {
+    let covers_screen = is_client_fullscreen
+        || (frame_rect.left <= screen_rect.left
+            && frame_rect.top <= screen_rect.top
+            && frame_rect.right >= screen_rect.right
+            && frame_rect.bottom >= screen_rect.bottom);
+    if !covers_screen {
+        return false;
+    }
+    // When a visible taskbar / appbar reserves space (`rcWork != rcMonitor`),
+    // Windows clamps every maximized window (frameless or standard) to `rcWork`.
+    // Any window covering the full `rcMonitor` across that reserved band is
+    // genuinely fullscreen, regardless of lingering WS_MAXIMIZE / style bits.
+    let work_has_reserved_bar = (work_rect.left - screen_rect.left) > 4
+        || (work_rect.top - screen_rect.top) > 4
+        || (screen_rect.right - work_rect.right) > 4
+        || (screen_rect.bottom - work_rect.bottom) > 4;
+    if work_has_reserved_bar {
+        return true;
+    }
+    // Auto-hide taskbar (`rcWork ≈ rcMonitor`): maximized desktop windows
+    // (including frameless Chrome/Electron) retain WS_THICKFRAME/WS_CAPTION,
+    // whereas HTML5/F11 fullscreen strips both.
+    !is_maximized_desktop_window(is_maximized, style)
 }
 
 fn overlay_card_contains(
@@ -749,11 +779,19 @@ fn thumb_worker_tx() -> &'static std::sync::mpsc::SyncSender<(isize, bool)> {
                         if let Some(cache) = crate::state::THUMBNAIL_CACHE.get() {
                             if let Ok(mut guard) = cache.lock() {
                                 guard.insert(hwnd_raw, (img, crate::utils::get_now_ms()));
-                                if guard.len() > 15 {
+                                if guard.len() > 8 {
                                     use windows::Win32::UI::WindowsAndMessaging::IsWindow;
                                     guard.retain(|&k, _| {
                                         unsafe { IsWindow(Some(HWND(k as *mut _))).as_bool() }
                                     });
+                                    if guard.len() > 8 {
+                                        let mut entries: Vec<(isize, i64)> =
+                                            guard.iter().map(|(&k, (_, ts))| (k, *ts)).collect();
+                                        entries.sort_by_key(|&(_, ts)| ts);
+                                        for (old_k, _) in entries.into_iter().take(guard.len() - 8) {
+                                            guard.remove(&old_k);
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1762,9 +1800,9 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                                 
                                 if GetMonitorInfoA(h_monitor, &mut mi).as_bool() {
                                     let screen_rect = mi.rcMonitor;
+                                    let work_rect = mi.rcWork;
                                     let is_maximized = IsZoomed(hwnd).as_bool() || (style & WS_MAXIMIZE.0) != 0;
-                                    let is_maximized_standard = is_maximized_desktop_window(is_maximized, style);
-                                    
+
                                     let mut is_client_fullscreen = false;
                                     let mut client_rect = RECT::default();
                                     if GetClientRect(hwnd, &mut client_rect).is_ok() {
@@ -1772,15 +1810,19 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                                         let mut bottom_right = POINT { x: client_rect.right, y: client_rect.bottom };
                                         let _ = ClientToScreen(hwnd, &mut top_left);
                                         let _ = ClientToScreen(hwnd, &mut bottom_right);
-                                        
+
                                         is_client_fullscreen = top_left.x <= screen_rect.left && top_left.y <= screen_rect.top &&
                                                                bottom_right.x >= screen_rect.right && bottom_right.y >= screen_rect.bottom;
                                     }
 
-                                    let is_matches_screen = rect.left <= screen_rect.left && rect.top <= screen_rect.top && 
-                                                            rect.right >= screen_rect.right && rect.bottom >= screen_rect.bottom;
-                                    
-                                    current_is_fs = (is_client_fullscreen || is_matches_screen) && !is_maximized_standard;
+                                    current_is_fs = is_window_fullscreen_on_monitor(
+                                        screen_rect,
+                                        work_rect,
+                                        rect,
+                                        is_client_fullscreen,
+                                        is_maximized,
+                                        style,
+                                    );
                                     // Screenshot/recording tools and Alt-Tab task switchers briefly cover
                                     // the screen; treating them as fullscreen games hides or freezes the UI.
                                     if current_is_fs && (is_capture_tool_window(hwnd) || is_alt_tab_or_task_switcher(hwnd)) {
@@ -2914,6 +2956,23 @@ pub fn notch_corners_enabled(app: &AppHandle) -> bool {
     crate::utils::get_setting_str(app, "kiro-corners-enabled").as_deref() == Some("true")
 }
 
+static MH_LAST_MAIN_CURSOR_CHECK_MS: AtomicI64 = AtomicI64::new(0);
+
+/// Invalidate cached notch bounds and click-through state after the window
+/// moves or resizes (e.g. top <-> bottom-right reposition).
+pub fn invalidate_notch_hit_state(label: &str) {
+    if let Ok(mut m) = crate::state::notch_rects().lock() {
+        m.remove(label);
+    }
+    if label == "main" {
+        MH_LAST_MAIN_IGNORE.store(-1, Ordering::Relaxed);
+        MH_LAST_MAIN_CURSOR_CHECK_MS.store(0, Ordering::Relaxed);
+    } else if let Ok(mut m) = crate::state::notch_extra_last_ignore().lock() {
+        m.insert(label.to_string(), -1);
+    }
+    wake_mouse_worker();
+}
+
 /// Keeps the mouse-hook flag in step with the stored position, so the notch is
 /// clickable in its new corner right after it moves instead of after the next
 /// cache refresh.
@@ -3029,7 +3088,8 @@ fn start_mouse_worker(app_handle: AppHandle) {
                 || MH_LAST_EDGE_HOVER.load(Ordering::Relaxed) == 1
                 || MH_LAST_TOP_EDGE_HOVER.load(Ordering::Relaxed) == 1
                 || now_ms() < OVERLAY_VOL_VISIBLE_UNTIL_MS.load(Ordering::Relaxed)
-                || now_ms() < OVERLAY_BRIGHT_VISIBLE_UNTIL_MS.load(Ordering::Relaxed);
+                || now_ms() < OVERLAY_BRIGHT_VISIBLE_UNTIL_MS.load(Ordering::Relaxed)
+                || now_ms() < MH_TOPBAR_OPEN_GRACE_MS.load(Ordering::Relaxed);
             if dwell_pending || osd_holding {
                 std::thread::park_timeout(Duration::from_millis(if osd_holding {
                     120
@@ -3555,7 +3615,7 @@ fn compute_notch_hit_box(
     let scale = if scale > 0.0 { scale } else { 1.0 };
     if let Some(r) = r.filter(|r| r.width > 0 && r.height > 0) {
         let pad_x = (20.0 * scale) as i32;
-        let pad_y_bottom = (5.0 * scale) as i32;
+        let pad_y_bottom = (10.0 * scale) as i32;
         // Winter pile sits on the visible ridge. On the floating bottom-right
         // pill that ridge is the element's top border, so the snow lives *above*
         // the documented rect.
@@ -3780,7 +3840,7 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                                          cursor.y >= win_pos.y && cursor.y <= (win_pos.y + win_size.height as i32);
 
                         if in_window {
-                            if let Ok(region) = crate::state::dock_rects().try_lock() {
+                            if let Ok(region) = crate::state::dock_rects().lock() {
                                 if let Some(r) = region.get("dock").copied() {
                                     let scale = dock_win.scale_factor().unwrap_or(1.0);
                                     let pad_x = (5.0 * scale) as i32;
@@ -3961,7 +4021,7 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                         let main_rect_val = crate::state::main_window_rects().lock().ok().and_then(|m| m.get("main").copied());
 
                         if let Some((win_pos, win_size)) = main_rect_val {
-                            let r_opt = crate::state::notch_rects().try_lock().ok().and_then(|region| region.get("main").copied());
+                            let r_opt = crate::state::notch_rects().lock().ok().and_then(|region| region.get("main").copied());
                             let scale = main_win.scale_factor().unwrap_or(1.0);
                             // Hysteresis keeps the notch interactive a little past
                             // its bounds once grabbed, so removing the edge-forced
@@ -4027,7 +4087,12 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                         // Once the pointer leaves the notch box and is not at the trigger edge,
                         // drop the hover expiry immediately so the 1920x420 window goes
                         // click-through on the very first frame instead of swallowing clicks.
-                        if !is_notch_hovered && !is_click_interactive {
+                        // Keep it alive during the brief open grace so a sliding-in smart/peek
+                        // notch isn't cancelled before the cursor reaches it.
+                        if !is_notch_hovered
+                            && !is_click_interactive
+                            && now >= MH_TOPBAR_OPEN_GRACE_MS.load(Ordering::Relaxed)
+                        {
                             MH_TOPBAR_EXPIRY_MS.store(0, Ordering::Relaxed);
                             MH_TOPBAR_OPEN_GRACE_MS.store(0, Ordering::Relaxed);
                         }
@@ -4063,6 +4128,36 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                             if let Ok(hwnd) = main_win.hwnd() { re_assert_topmost(hwnd); }
                             set_window_click_through(&main_win, final_ignore);
                             MH_LAST_MAIN_IGNORE.store(new_ignore, Ordering::Relaxed);
+                            if !final_ignore {
+                                if let Some((win_pos, _)) = main_rect_val {
+                                    let local_x = (cursor.x - win_pos.x) as f32 / scale as f32;
+                                    let local_y = (cursor.y - win_pos.y) as f32 / scale as f32;
+                                    let _ = app_handle.emit_to(
+                                        "main",
+                                        "notch-cursor-check",
+                                        serde_json::json!({ "x": local_x, "y": local_y }),
+                                    );
+                                    MH_LAST_MAIN_CURSOR_CHECK_MS.store(now, Ordering::Relaxed);
+                                }
+                            } else if in_notch_hover && !in_top_band {
+                                let _ = app_handle.emit_to("main", "notch-cursor-leave", ());
+                            }
+                        } else if !final_ignore
+                            && !in_notch_hover
+                            && is_click_interactive
+                            && !notch_fs
+                            && now.saturating_sub(MH_LAST_MAIN_CURSOR_CHECK_MS.load(Ordering::Relaxed)) >= 80
+                        {
+                            if let Some((win_pos, _)) = main_rect_val {
+                                let local_x = (cursor.x - win_pos.x) as f32 / scale as f32;
+                                let local_y = (cursor.y - win_pos.y) as f32 / scale as f32;
+                                let _ = app_handle.emit_to(
+                                    "main",
+                                    "notch-cursor-check",
+                                    serde_json::json!({ "x": local_x, "y": local_y }),
+                                );
+                                MH_LAST_MAIN_CURSOR_CHECK_MS.store(now, Ordering::Relaxed);
+                            }
                         }
                     } else {
                         let prev = MH_LAST_TOP_EDGE_HOVER.load(Ordering::Relaxed);
@@ -4495,7 +4590,8 @@ fn hit_test_extra_notch_windows(app_handle: &AppHandle, cursor: windows::Win32::
             }
         }
 
-        if !is_notch_hovered && !is_click_interactive {
+        let extra_open_grace = crate::state::get_i64(crate::state::notch_extra_open_grace_ms(), &label, 0);
+        if !is_notch_hovered && !is_click_interactive && now >= extra_open_grace {
             crate::state::set_i64(crate::state::notch_extra_expiry_ms(), &label, 0);
             crate::state::set_i64(crate::state::notch_extra_open_grace_ms(), &label, 0);
         }
@@ -4520,6 +4616,19 @@ fn hit_test_extra_notch_windows(app_handle: &AppHandle, cursor: windows::Win32::
             re_assert_topmost(hwnd);
             set_window_click_through(&main_win, final_ignore);
             crate::state::set_i32(crate::state::notch_extra_last_ignore(), &label, new_ignore);
+            if !final_ignore {
+                if let Some((win_pos, _)) = main_rect_val {
+                    let local_x = (cursor.x - win_pos.x) as f32 / scale as f32;
+                    let local_y = (cursor.y - win_pos.y) as f32 / scale as f32;
+                    let _ = app_handle.emit_to(
+                        label.as_str(),
+                        "notch-cursor-check",
+                        serde_json::json!({ "x": local_x, "y": local_y }),
+                    );
+                }
+            } else if in_notch_hover && !in_top_band {
+                let _ = app_handle.emit_to(label.as_str(), "notch-cursor-leave", ());
+            }
         }
     }
 }
@@ -4988,6 +5097,7 @@ pub fn register_appbar(window: tauri::WebviewWindow) {
                     );
                 }
                 let _ = window.app_handle().emit_to(label.as_str(), "notch-geometry-changed", ());
+                invalidate_notch_hit_state(&label);
             }
 
             // Re-assert topmost after repositioning — use re_assert_topmost instead of
@@ -5980,7 +6090,7 @@ mod tests {
         assert_eq!(rx, 840);
         assert_eq!(rw, 240);
         assert_eq!(rx + rw / 2, 960);
-        assert_eq!(ry_bottom, 41);
+        assert_eq!(ry_bottom, 46);
     }
 
     #[test]
@@ -5988,7 +6098,7 @@ mod tests {
         let r = crate::types::IntRect { x: 860, y: -100, width: 200, height: 36 };
         let (_rx, _ry_top, _rw, ry_bottom) = super::compute_notch_hit_box((0, 0), (1920, 420), Some(r), 1.0, 0, false);
         assert!(ry_bottom > 0, "ry_bottom must stay on screen when rect.y is negative, got {ry_bottom}");
-        assert_eq!(ry_bottom, 41);
+        assert_eq!(ry_bottom, 46);
     }
 
     #[test]
@@ -6042,13 +6152,37 @@ mod tests {
 
     #[test]
     fn maximized_desktop_window_recognizes_frameless_chrome() {
+        use windows::Win32::Foundation::RECT;
         use windows::Win32::UI::WindowsAndMessaging::{
-            WS_CAPTION, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+            WS_CAPTION, WS_MAXIMIZE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
+            WS_THICKFRAME,
         };
         assert!(super::is_maximized_desktop_window(true, WS_CAPTION.0));
         assert!(super::is_maximized_desktop_window(true, WS_THICKFRAME.0));
-        assert!(super::is_maximized_desktop_window(true, WS_SYSMENU.0));
+        assert!(!super::is_maximized_desktop_window(true, WS_SYSMENU.0));
         assert!(!super::is_maximized_desktop_window(false, WS_CAPTION.0));
         assert!(!super::is_maximized_desktop_window(true, WS_POPUP.0));
+
+        let monitor = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let work_with_taskbar = RECT { left: 0, top: 0, right: 1920, bottom: 1032 };
+        let chrome_fs_style = WS_MAXIMIZE.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0;
+        let chrome_max_style = WS_MAXIMIZE.0 | WS_THICKFRAME.0 | WS_SYSMENU.0;
+
+        // Maximized Chrome entering YouTube HTML5 fullscreen must be detected
+        // on both a normal taskbar and an auto-hide taskbar.
+        assert!(super::is_window_fullscreen_on_monitor(
+            monitor, work_with_taskbar, monitor, true, true, chrome_fs_style
+        ));
+        assert!(super::is_window_fullscreen_on_monitor(
+            monitor, monitor, monitor, true, true, chrome_fs_style
+        ));
+
+        // Normal maximized frameless Chrome/Electron must NOT be treated as fullscreen.
+        assert!(!super::is_window_fullscreen_on_monitor(
+            monitor, work_with_taskbar, work_with_taskbar, false, true, chrome_max_style
+        ));
+        assert!(!super::is_window_fullscreen_on_monitor(
+            monitor, monitor, monitor, true, true, chrome_max_style
+        ));
     }
 }

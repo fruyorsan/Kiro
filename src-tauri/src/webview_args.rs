@@ -27,15 +27,16 @@ const BASE_ARGS: &str = concat!(
     "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,",
     "InterestFeedContentSuggestions,MediaRouter,OptimizationHints,Translate,",
     "AutofillServerCommunication,CertificateTransparencyComponentUpdater,",
-    "SegmentationPlatform,BackgroundFetch ",
+    "SegmentationPlatform,BackgroundFetch,BackForwardCache,Prerender2,",
+    "PaintHolding,SpareRendererForSitePerProcess,MetricsReporting,SpellCheck,",
+    "SkiaGraphite ",
     "--autoplay-policy=no-user-gesture-required ",
     "--no-first-run --no-default-browser-check --disable-sync ",
     "--disable-background-networking --disable-component-update ",
     "--disable-domain-reliability --disable-breakpad ",
     "--disable-gpu-shader-disk-cache --disable-speech-api ",
-    "--js-flags=--max-old-space-size=144 ",
+    "--js-flags=--max-old-space-size=160 ",
     "--disk-cache-size=2097152 --media-cache-size=1048576 --gpu-program-cache-size-kb=2048 ",
-    "--num-raster-threads=2 ",
     "--process-per-site"
 );
 
@@ -108,11 +109,15 @@ mod tests {
 
     #[test]
     fn renderer_heap_and_caches_are_capped() {
-        assert!(BASE_ARGS.contains("--js-flags=--max-old-space-size=144"));
-        assert!(BASE_ARGS.contains("--num-raster-threads=2"));
+        assert!(BASE_ARGS.contains("--js-flags=--max-old-space-size=160"));
+        assert!(!BASE_ARGS.contains("--num-raster-threads=1"));
+        assert!(!BASE_ARGS.contains("--force-gpu-mem-available-mb"));
         assert!(BASE_ARGS.contains("--disk-cache-size=2097152"));
         assert!(BASE_ARGS.contains("--media-cache-size=1048576"));
         assert!(BASE_ARGS.contains("--gpu-program-cache-size-kb=2048"));
         assert!(BASE_ARGS.contains("--disable-gpu-shader-disk-cache"));
+        assert!(BASE_ARGS.contains("BackForwardCache"));
+        assert!(BASE_ARGS.contains("SpareRendererForSitePerProcess"));
+        assert!(BASE_ARGS.contains("SkiaGraphite"));
     }
 }

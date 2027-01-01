@@ -27,7 +27,8 @@ const TARGET_SAMPLE_RATE: u32 = 16_000;
 const MAX_RECORD_SECS: u64 = 20;
 const MIN_WAV_BYTES: usize = 3_200;
 const VAD_THRESHOLD: f32 = 0.011;
-const VAD_SILENCE_STOP: Duration = Duration::from_millis(1400);
+const VAD_SILENCE_STOP: Duration = Duration::from_millis(780);
+const VAD_SILENCE_STOP_BRIEF: Duration = Duration::from_millis(1100);
 const TOKEN_REFRESH_MARGIN_SECS: u64 = 60;
 
 const WHISPER_BIN_URL: &str =
@@ -600,6 +601,7 @@ fn run_wasapi_mic_capture(app: AppHandle, stop: Arc<AtomicBool>) -> Result<Vec<u
         let mut last_emit = Instant::now() - Duration::from_millis(120);
         let mut last_level = -1.0f32;
         let mut heard_speech = false;
+        let mut voiced_samples: usize = 0;
         let mut silence_since: Option<Instant> = None;
         let mut mono_f32: Vec<f32> = Vec::with_capacity(sample_rate as usize * 6);
         let frame_bytes = channels * bytes_per_sample;
@@ -697,10 +699,16 @@ fn run_wasapi_mic_capture(app: AppHandle, stop: Arc<AtomicBool>) -> Result<Vec<u
                 }
                 if rms >= vad_threshold {
                     heard_speech = true;
+                    voiced_samples = voiced_samples.saturating_add(chunk_count);
                     silence_since = None;
                 } else if heard_speech {
                     let s = silence_since.get_or_insert_with(Instant::now);
-                    if s.elapsed() >= VAD_SILENCE_STOP {
+                    let wait = if voiced_samples >= (sample_rate as usize * 180) / 1000 {
+                        VAD_SILENCE_STOP
+                    } else {
+                        VAD_SILENCE_STOP_BRIEF
+                    };
+                    if s.elapsed() >= wait {
                         stop.store(true, Ordering::Relaxed);
                         emit_to_notch(&app, "jarvis-mic-autostop", ());
                         break;
@@ -1074,18 +1082,154 @@ fn select_edge_voices(persona: &str, eff_lang: &str) -> [&'static str; 2] {
     }
 }
 
+struct EdgeTtsJob {
+    ssml: String,
+    config: msedge_tts::tts::SpeechConfig,
+    reply: tokio::sync::oneshot::Sender<Result<Vec<u8>, String>>,
+}
+
+static EDGE_TTS_ACTOR: OnceLock<Mutex<Option<tokio::sync::mpsc::Sender<EdgeTtsJob>>>> =
+    OnceLock::new();
+
+fn init_edge_rustls() {
+    static RUSTLS_INIT: std::sync::Once = std::sync::Once::new();
+    RUSTLS_INIT.call_once(|| {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+}
+
+fn ensure_edge_tts_actor() -> tokio::sync::mpsc::Sender<EdgeTtsJob> {
+    init_edge_rustls();
+    let slot = EDGE_TTS_ACTOR.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = slot.lock() {
+        if let Some(tx) = guard.as_ref() {
+            if !tx.is_closed() {
+                return tx.clone();
+            }
+        }
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<EdgeTtsJob>(8);
+        *guard = Some(tx.clone());
+        drop(guard);
+
+        tauri::async_runtime::spawn(async move {
+            use msedge_tts::tts::client::tokio_runtime::connect_async;
+
+            // Warm TCP+TLS+WebSocket handshake immediately so the first reply
+            // speaks without paying a cold connect round-trip.
+            let mut conn = match tokio::time::timeout(Duration::from_millis(3200), connect_async()).await {
+                Ok(Ok(c)) => Some((c, Instant::now())),
+                _ => None,
+            };
+
+            loop {
+                let job = match tokio::time::timeout(Duration::from_secs(24), rx.recv()).await {
+                    Ok(Some(j)) => j,
+                    // 24s idle timeout or channel dropped on Jarvis close:
+                    // close socket cleanly so idle cost stays strictly zero.
+                    _ => break,
+                };
+
+                let mut result: Option<Result<Vec<u8>, String>> = None;
+
+                // Try warm socket first if younger than 24s.
+                if let Some((mut client, last_used)) = conn.take() {
+                    if last_used.elapsed() < Duration::from_secs(24) {
+                        match tokio::time::timeout(
+                            Duration::from_millis(4200),
+                            client.synthesize(&job.ssml, &job.config),
+                        )
+                        .await
+                        {
+                            Ok(Ok(output)) if output.audio_bytes.len() >= 100 => {
+                                conn = Some((client, Instant::now()));
+                                result = Some(Ok(output.audio_bytes));
+                            }
+                            Ok(Ok(_)) => {
+                                conn = Some((client, Instant::now()));
+                                result = Some(Err("edge_tts_empty".to_string()));
+                            }
+                            Ok(Err(e)) => {
+                                let msg = format!("edge_tts_synth: {e}");
+                                if msg.contains("format") || msg.contains("Invalid") {
+                                    result = Some(Err(msg));
+                                }
+                                // Otherwise fall through and reconnect once below.
+                            }
+                            Err(_) => {
+                                // Stale socket timeout; drop it and reconnect below.
+                            }
+                        }
+                    }
+                }
+
+                if result.is_none() {
+                    let fresh = match tokio::time::timeout(
+                        Duration::from_millis(3200),
+                        connect_async(),
+                    )
+                    .await
+                    {
+                        Ok(Ok(c)) => Ok(c),
+                        Ok(Err(e)) => Err(format!("edge_tts_connect: {e}")),
+                        Err(_) => Err("edge_tts_connect_timeout".to_string()),
+                    };
+                    match fresh {
+                        Ok(mut client) => {
+                            match tokio::time::timeout(
+                                Duration::from_millis(4500),
+                                client.synthesize(&job.ssml, &job.config),
+                            )
+                            .await
+                            {
+                                Ok(Ok(output)) if output.audio_bytes.len() >= 100 => {
+                                    conn = Some((client, Instant::now()));
+                                    result = Some(Ok(output.audio_bytes));
+                                }
+                                Ok(Ok(_)) => {
+                                    conn = Some((client, Instant::now()));
+                                    result = Some(Err("edge_tts_empty".to_string()));
+                                }
+                                Ok(Err(e)) => {
+                                    result = Some(Err(format!("edge_tts_synth: {e}")));
+                                }
+                                Err(_) => {
+                                    result = Some(Err("edge_tts_synth_timeout".to_string()));
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            result = Some(Err(e));
+                        }
+                    }
+                }
+
+                let _ = job
+                    .reply
+                    .send(result.unwrap_or_else(|| Err("edge_tts_failed".to_string())));
+            }
+        });
+
+        return tx;
+    }
+
+    let (tx, _rx) = tokio::sync::mpsc::channel::<EdgeTtsJob>(1);
+    tx
+}
+
+fn shutdown_edge_tts_actor() {
+    if let Some(slot) = EDGE_TTS_ACTOR.get() {
+        if let Ok(mut guard) = slot.lock() {
+            let _ = guard.take();
+        }
+    }
+}
+
 async fn synthesize_edge_neural_mp3(
     text: &str,
     lang: &str,
     persona: &str,
 ) -> Result<Vec<u8>, String> {
-    use msedge_tts::tts::client::tokio_runtime::connect_async;
     use msedge_tts::tts::SpeechConfig;
-
-    static RUSTLS_INIT: std::sync::Once = std::sync::Once::new();
-    RUSTLS_INIT.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    });
 
     let eff_lang = detect_text_lang(text, lang);
     let spoken = prepare_text_for_tts(text, eff_lang);
@@ -1095,46 +1239,55 @@ async fn synthesize_edge_neural_mp3(
     let safe_ssml = escape_ssml_xml(&spoken);
     let voices = select_edge_voices(persona, eff_lang);
     let audio_format = "audio-24khz-48kbitrate-mono-mp3";
+    let tx = ensure_edge_tts_actor();
 
     let mut last_err = String::from("edge_tts_failed");
     for voice_name in voices {
-        for attempt in 0..2 {
-            if attempt > 0 {
-                tokio::time::sleep(Duration::from_millis(150)).await;
-            }
-            let config = SpeechConfig {
-                voice_name: voice_name.to_string(),
-                audio_format: audio_format.to_string(),
-                pitch: 0,
-                rate: 0,
-                volume: 0,
+        let config = SpeechConfig {
+            voice_name: voice_name.to_string(),
+            audio_format: audio_format.to_string(),
+            pitch: 0,
+            rate: 0,
+            volume: 0,
+        };
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        let job = EdgeTtsJob {
+            ssml: safe_ssml.clone(),
+            config,
+            reply: reply_tx,
+        };
+        if tx.send(job).await.is_err() {
+            // Actor exited after idle timeout; respawn once.
+            let retry_tx = ensure_edge_tts_actor();
+            let (r_tx, r_rx) = tokio::sync::oneshot::channel();
+            let retry_job = EdgeTtsJob {
+                ssml: safe_ssml.clone(),
+                config: SpeechConfig {
+                    voice_name: voice_name.to_string(),
+                    audio_format: audio_format.to_string(),
+                    pitch: 0,
+                    rate: 0,
+                    volume: 0,
+                },
+                reply: r_tx,
             };
-            let mut client = match tokio::time::timeout(Duration::from_secs(6), connect_async()).await {
-                Ok(Ok(c)) => c,
-                Ok(Err(e)) => {
-                    last_err = format!("edge_tts_connect: {e}");
-                    continue;
-                }
-                Err(_) => {
-                    last_err = "edge_tts_connect_timeout".to_string();
-                    continue;
-                }
-            };
-            match tokio::time::timeout(
-                Duration::from_secs(10),
-                client.synthesize(&safe_ssml, &config),
-            )
-            .await
-            {
-                Ok(Ok(output)) if output.audio_bytes.len() >= 100 => return Ok(output.audio_bytes),
-                Ok(Ok(_)) => last_err = "edge_tts_empty".to_string(),
-                Ok(Err(e)) => last_err = format!("edge_tts_synth({audio_format}): {e}"),
-                Err(_) => last_err = "edge_tts_synth_timeout".to_string(),
+            if retry_tx.send(retry_job).await.is_err() {
+                last_err = "edge_tts_actor_closed".to_string();
+                continue;
             }
-            // Format unsupported errors don't benefit from retry with same format.
-            if last_err.contains("format") || last_err.contains("Invalid") {
-                break;
+            match tokio::time::timeout(Duration::from_secs(9), r_rx).await {
+                Ok(Ok(Ok(bytes))) => return Ok(bytes),
+                Ok(Ok(Err(e))) => last_err = e,
+                Ok(Err(_)) => last_err = "edge_tts_reply_dropped".to_string(),
+                Err(_) => last_err = "edge_tts_job_timeout".to_string(),
             }
+            continue;
+        }
+        match tokio::time::timeout(Duration::from_secs(9), reply_rx).await {
+            Ok(Ok(Ok(bytes))) => return Ok(bytes),
+            Ok(Ok(Err(e))) => last_err = e,
+            Ok(Err(_)) => last_err = "edge_tts_reply_dropped".to_string(),
+            Err(_) => last_err = "edge_tts_job_timeout".to_string(),
         }
     }
     crate::diagnostics::log(&format!("jarvis edge_tts failed: {last_err}"));
@@ -1356,9 +1509,14 @@ fn transcribe_with_whisper_cpp(
     let _guard = TmpGuard(tmp.clone());
     std::fs::write(&tmp, wav).map_err(|e| format!("wav_tmp: {e}"))?;
 
+    let pcm_bytes = wav.len().saturating_sub(44);
+    let audio_secs = pcm_bytes as f64 / (TARGET_SAMPLE_RATE as f64 * 2.0);
+    let raw_ctx = ((audio_secs + 1.5) * 50.0).ceil() as usize;
+    let audio_ctx = raw_ctx.div_ceil(64).saturating_mul(64).clamp(384, 1500).to_string();
+
     let threads = std::thread::available_parallelism()
-        .map(|n| (n.get() / 2).clamp(2, 4))
-        .unwrap_or(2)
+        .map(|n| (n.get() / 2).clamp(2, 8).min(n.get()))
+        .unwrap_or(4)
         .to_string();
 
     let mut cmd = std::process::Command::new(exe);
@@ -1369,6 +1527,8 @@ fn transcribe_with_whisper_cpp(
         .args([
             "-l",
             "auto",
+            "--audio-ctx",
+            &audio_ctx,
             "--prompt",
             WHISPER_BILINGUAL_PROMPT,
             "--suppress-nst",
@@ -1384,7 +1544,7 @@ fn transcribe_with_whisper_cpp(
     #[cfg(kiro_windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000 | 0x0000_4000); // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
     let out = cmd.output().map_err(|e| format!("whisper_spawn: {e}"))?;
     if !out.status.success() {
@@ -1727,12 +1887,9 @@ fn spawn_shell_target(target: &str) -> Result<(), String> {
     let mut cmd = std::process::Command::new("cmd.exe");
     cmd.args(["/C", "start", "", target])
         .creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    let status = cmd.status().map_err(|e| format!("launch_spawn: {e}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("launch_exit_{}", status.code().unwrap_or(-1)))
-    }
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| format!("launch_spawn: {e}"))
 }
 
 #[tauri::command]
@@ -2453,7 +2610,11 @@ pub async fn jarvis_init_session(
     app: AppHandle,
     lang: Option<String>,
 ) -> Result<JarvisSessionInfo, String> {
-    request_session(&app, lang.as_deref()).await
+    let info = request_session(&app, lang.as_deref()).await?;
+    if !info.expired {
+        let _ = ensure_edge_tts_actor();
+    }
+    Ok(info)
 }
 
 #[tauri::command]
@@ -2539,11 +2700,18 @@ pub async fn jarvis_mic_stop_and_transcribe(
         return Err("audio_too_short".to_string());
     }
 
-    let token = ensure_session_token(&app, lang.as_deref()).await?;
     let lang_q = lang.as_deref().unwrap_or("tr").to_string();
+    let app_tok = app.clone();
+    let lang_tok = lang.clone();
+    let token_task = tauri::async_runtime::spawn(async move {
+        ensure_session_token(&app_tok, lang_tok.as_deref()).await
+    });
 
     // 0. Fast-path: Groq whisper-large-v3-turbo (3.5s timeout) when user has a Groq key
     if let Some(text) = try_groq_fast_transcribe(&app, &wav).await {
+        let _ = token_task
+            .await
+            .map_err(|_| "session_task_failed".to_string())??;
         let detected = detect_text_lang(&text, &lang_q).to_string();
         return Ok(JarvisTranscribeReply {
             text,
@@ -2562,6 +2730,9 @@ pub async fn jarvis_mic_stop_and_transcribe(
         })
         .await
         {
+            let _ = token_task
+                .await
+                .map_err(|_| "session_task_failed".to_string())??;
             return Ok(JarvisTranscribeReply {
                 text,
                 language: detected_lang,
@@ -2569,6 +2740,10 @@ pub async fn jarvis_mic_stop_and_transcribe(
             });
         }
     }
+
+    let token = token_task
+        .await
+        .map_err(|_| "session_task_failed".to_string())??;
 
     // 2. Fallback: server Worker STT -> local provider API keys
     let client = http_client()?;
@@ -2793,9 +2968,13 @@ fn try_local_jarvis_command(
         let r = if is_tr { "Tam ekran sözler açılıyor, efendim." } else { "Opening fullscreen lyrics, sir." };
         return Some((r.to_string(), r.to_string(), vec![serde_json::json!({ "type": "open_lyrics" })]));
     }
-    if matches!(q.as_str(), "pdf" | "pdf donustur" | "pdf cevir" | "kiro drop" | "open drop") {
+    if matches!(q.as_str(), "pdf" | "pdf donustur" | "pdf cevir") {
         let r = if is_tr { "Dosya ve PDF rafı açılıyor, efendim." } else { "Opening files and PDF converter, sir." };
         return Some((r.to_string(), r.to_string(), vec![serde_json::json!({ "type": "open_drop" })]));
+    }
+    if matches!(q.as_str(), "kiro drop" | "open drop" | "phone drop" | "telefona aktar") {
+        let r = if is_tr { "Kiro Drop açılıyor, efendim." } else { "Opening Kiro Drop, sir." };
+        return Some((r.to_string(), r.to_string(), vec![serde_json::json!({ "type": "open_phone_drop" })]));
     }
 
     // Open built-in apps
@@ -3032,6 +3211,8 @@ pub fn jarvis_reset_session() -> Result<(), String> {
     rt.token = None;
     rt.token_obtained_at = None;
     rt.tts_cache.clear();
+    drop(rt);
+    shutdown_edge_tts_actor();
     Ok(())
 }
 

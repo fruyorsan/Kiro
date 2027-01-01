@@ -27,10 +27,11 @@ export interface JarvisActionHooks {
   onDndChange?: (enabled: boolean) => void;
   onVolumeChange?: (value01: number) => void;
   onBrightnessChange?: (valuePct: number) => void;
-  onSetTheme?: (theme: string) => void;
-  onSetStyle?: (style: string) => void;
+  onSetTheme?: (theme: string) => boolean | void;
+  onSetStyle?: (style: string) => boolean | void;
   onSoundscape?: (channel: "rain" | "brown" | "fire" | "ocean" | "all", enabled: boolean) => void;
   onOpenDrop?: () => void;
+  onOpenPhoneDrop?: () => void;
 }
 
 export interface JarvisActionResult {
@@ -282,16 +283,24 @@ export async function executeJarvisActions(
         case "set_theme": {
           const theme = String(act.theme ?? "").trim();
           if (theme) {
-            hooks.onSetTheme?.(theme);
-            executedChips.push(isTr ? `Tema: ${theme}` : `Theme: ${theme}`);
+            const ok = hooks.onSetTheme?.(theme);
+            if (ok === false) {
+              executedChips.push(isTr ? `Kilitli: ${theme}` : `Locked: ${theme}`);
+            } else {
+              executedChips.push(isTr ? `Tema: ${theme}` : `Theme: ${theme}`);
+            }
           }
           break;
         }
         case "set_style": {
           const style = String(act.style ?? "").trim();
           if (style) {
-            hooks.onSetStyle?.(style);
-            executedChips.push(isTr ? `Stil: ${style}` : `Style: ${style}`);
+            const ok = hooks.onSetStyle?.(style);
+            if (ok === false) {
+              executedChips.push(isTr ? `VIP kilitli: ${style}` : `VIP locked: ${style}`);
+            } else {
+              executedChips.push(isTr ? `Stil: ${style}` : `Style: ${style}`);
+            }
           }
           break;
         }
@@ -305,6 +314,11 @@ export async function executeJarvisActions(
         case "open_drop": {
           hooks.onOpenDrop?.();
           executedChips.push(isTr ? "PDF & Raf" : "PDF & Shelf");
+          break;
+        }
+        case "open_phone_drop": {
+          hooks.onOpenPhoneDrop?.();
+          executedChips.push("Kiro Drop");
           break;
         }
       }

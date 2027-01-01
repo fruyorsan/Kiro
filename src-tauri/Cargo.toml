@@ -1,6 +1,6 @@
 [package]
 name = "kiro"
-version = "1.20.49"
+version = "1.20.50"
 description = ""
 authors = ["fruyorsan"]
 edition = "2021"
@@ -158,6 +158,12 @@ strip = true
 # was most of the deploy time).
 lto = "thin"
 codegen-units = 16
-opt-level = 3
+opt-level = "s"
 panic = "abort"
+
+[profile.release.package.rustfft]
+opt-level = 3
+
+[profile.release.package.image]
+opt-level = 3
 
