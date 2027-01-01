@@ -165,15 +165,17 @@ fn main() {
     };
 
     setup_brightness_worker();
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_drag::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![]),
-        ))
+        ));
+    #[cfg(not(feature = "ms-store"))]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    let app = builder
         .invoke_handler(tauri::generate_handler![
             hide_native_osd,
             setup_shelf_drop,
@@ -454,12 +456,12 @@ fn main() {
                 });
             }
 
-            #[cfg(not(debug_assertions))]
+            #[cfg(all(not(debug_assertions), not(feature = "ms-store")))]
             std::thread::spawn(crate::uninstall_registry::heal_uninstall_registration);
 
-            // Update check on startup (non-blocking). Always runs so the UI can
-            // show an update badge; auto-install only happens when the user
-            // enabled it and the release has aged past the rollout gate.
+            // Update check on startup (non-blocking). Disabled in Microsoft Store
+            // builds where the Store owns all updates.
+            #[cfg(not(feature = "ms-store"))]
             {
                 let app_handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {

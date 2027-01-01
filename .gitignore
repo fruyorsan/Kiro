@@ -55,3 +55,6 @@ DEGISIKLIKLER.html
 /src/pets-preview.tsx
 /src/store-preview.tsx
 
+# Local MSIX build artifacts
+/packaging/msix/dist/
+

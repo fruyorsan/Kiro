@@ -19,6 +19,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 # Without this the release binary loads the dev server instead of the bundled
 # frontend in ../dist, so the installed app shows nothing when no dev server runs.
 custom-protocol = ["tauri/custom-protocol"]
+# Microsoft Store MSIX build: disables the in-app self-updater and Windows
+# uninstall registry healing so all updates go through the Microsoft Store.
+ms-store = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

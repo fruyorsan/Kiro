@@ -332,6 +332,13 @@ async fn install_inner(app: &AppHandle) -> Result<(), String> {
 /// or not auto-update is on, since leaving people on it is worse than a surprise
 /// restart.
 pub async fn run_startup_check(app: AppHandle) {
+    #[cfg(feature = "ms-store")]
+    {
+        let _ = app;
+        return;
+    }
+    #[cfg(not(feature = "ms-store"))]
+    {
     let forced = running_build_is_broken(&app);
     let auto_update = forced || crate::utils::get_setting_str(&app, "kiro-auto-update").as_deref() == Some("true");
 
@@ -375,18 +382,35 @@ pub async fn run_startup_check(app: AppHandle) {
     } else if auto_update {
         let _ = app.emit("auto-update-status", serde_json::json!({ "status": "done" }));
     }
+    }
 }
 
 #[tauri::command]
 pub async fn check_for_updates(app: AppHandle, force: bool) -> Result<UpdateCheckResult, String> {
-    let result = check(&app, force).await?;
-    let _ = app.emit("update-available", &result);
-    Ok(result)
+    #[cfg(feature = "ms-store")]
+    {
+        let _ = (app, force);
+        return Ok(UpdateCheckResult::default());
+    }
+    #[cfg(not(feature = "ms-store"))]
+    {
+        let result = check(&app, force).await?;
+        let _ = app.emit("update-available", &result);
+        Ok(result)
+    }
 }
 
 #[tauri::command]
 pub async fn install_update(app: AppHandle) -> Result<(), String> {
-    install(&app).await
+    #[cfg(feature = "ms-store")]
+    {
+        let _ = app;
+        return Err("Updates are managed by the Microsoft Store.".to_string());
+    }
+    #[cfg(not(feature = "ms-store"))]
+    {
+        install(&app).await
+    }
 }
 
 /// Notes of the newest published release, for the notch "What's new" card.
@@ -417,6 +441,13 @@ pub async fn release_notes() -> Result<String, String> {
 
 #[tauri::command]
 pub fn get_update_state(app: AppHandle) -> UpdateCheckResult {
+    #[cfg(feature = "ms-store")]
+    {
+        let _ = app;
+        return UpdateCheckResult::default();
+    }
+    #[cfg(not(feature = "ms-store"))]
+    {
     let channel = channel_name(&app);
     if let Ok(cached) = LAST_CHECK.lock() {
         if let Some((cached_channel, result)) = cached.as_ref() {
@@ -434,6 +465,7 @@ pub fn get_update_state(app: AppHandle) -> UpdateCheckResult {
         return UpdateCheckResult::default();
     }
     result_from_state(&state)
+    }
 }
 
 fn parse_rfc3339_utc(value: &str) -> Option<i64> {
