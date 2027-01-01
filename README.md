@@ -1,6 +1,6 @@
 <div align="center">
 
-https://github.com/user-attachments/assets/9f99e878-9ef0-432c-8373-16ee577e0b70
+https://github.com/user-attachments/assets/33bca18d-d59e-4cd1-8f95-5a6c89c0c21f
 
 <sub>70 seconds: the notch, live panels, seasonal effects, desktop widgets, AI in the notch and the dock.</sub>
 
