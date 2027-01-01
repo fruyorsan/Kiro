@@ -32,9 +32,10 @@ what came back lives in [outreach-log.md](outreach-log.md).
   - Open: `fosslife/awesome-ricing`: <https://github.com/fosslife/awesome-ricing/pull/109> (4.6k+ stars, Bars/Panels/Widgets)
   - Open: `chrysler-stone/awesome-tauri-apps`: <https://github.com/chrysler-stone/awesome-tauri-apps/pull/183>
   - Open: `shrink-glitch/Awesome-Rust-Apps-for-Windows`: <https://github.com/shrink-glitch/Awesome-Rust-Apps-for-Windows/pull/45>
-- Not eligible yet (checked 2026-12-31, Kiro at 40 stars):
-  - `rust-unofficial/awesome-rust` (62k+ stars) requires 50+ GitHub stars (+10 to go).
-  - `0PandaDEV/awesome-windows` (3.3k+ stars) requires 50+ GitHub stars (+10 to go).
+  - Open: `TaKO8Ki/awesome-alternatives-in-rust`: <https://github.com/TaKO8Ki/awesome-alternatives-in-rust/pull/207> (4.2k+ stars, Utilities → Windows Taskbar)
+- Not eligible yet (checked 2027-01-01, Kiro at 42 stars):
+  - `rust-unofficial/awesome-rust` (62k+ stars) requires 50+ GitHub stars (+8 to go).
+  - `0PandaDEV/awesome-windows` (3.3k+ stars) requires 50+ GitHub stars (+8 to go).
   - `tauri-apps/awesome-tauri` no longer accepts application submissions.
   - `luong-komorebi/Awesome-Linux-Software` and `inputsh/awesome-linux` are archived.
 
