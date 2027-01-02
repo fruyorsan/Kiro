@@ -36,6 +36,10 @@ use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 // PC: hovering the notch or dock after a break stays instant with zero page-fault freeze.
 const SETTLE_MS: i64 = 90_000;
 
+const KIRO_SOFT_IDLE_MS: i64 = 35_000;
+
+const KIRO_SOFT_GC_COOLDOWN_MS: i64 = 180_000;
+
 const DEEP_IDLE_MS: i64 = 300_000;
 
 const RETRIM_MS: i64 = 120_000;
@@ -57,7 +61,9 @@ static TRIM_SOON: AtomicBool = AtomicBool::new(false);
 
 static STARTED_AT_MS: AtomicI64 = AtomicI64::new(0);
 
-/// True while the whole process tree is at MEMORY_PRIORITY_VERY_LOW. The flag
+static LAST_KIRO_INTERACTION_MS: AtomicI64 = AtomicI64::new(0);
+
+/// True while the whole process tree is at MEMORY_PRIORITY_VERY_LOW or LOW. The flag
 /// keeps the restore sweep out of the hot path: `mark_interaction` runs on every
 /// hover/poll tick, but only the first call after an idle trim touches handles.
 static LOW_PRIORITY: AtomicBool = AtomicBool::new(false);
@@ -65,12 +71,27 @@ static LOW_PRIORITY: AtomicBool = AtomicBool::new(false);
 pub fn init() {
     let now = crate::utils::get_now_ms();
     STARTED_AT_MS.store(now, Ordering::Relaxed);
+    LAST_KIRO_INTERACTION_MS.store(now, Ordering::Relaxed);
+}
+
+pub fn kiro_idle_ms() -> i64 {
+    let now = crate::utils::get_now_ms();
+    let last = LAST_KIRO_INTERACTION_MS.load(Ordering::Relaxed);
+    if last <= 0 {
+        0
+    } else {
+        now.saturating_sub(last)
+    }
 }
 
 pub fn mark_interaction() {
+    LAST_KIRO_INTERACTION_MS.store(crate::utils::get_now_ms(), Ordering::Relaxed);
     TRIM_SOON.store(false, Ordering::Relaxed);
     if LOW_PRIORITY.swap(false, Ordering::Relaxed) {
-        std::thread::spawn(|| set_tree_priority(false));
+        std::thread::spawn(|| {
+            set_tree_priority(false);
+            crate::idle_freeze::restore_memory_level_global();
+        });
     }
 }
 
@@ -389,6 +410,7 @@ pub fn start_reclaim_worker(app: tauri::AppHandle) {
         .spawn(move || {
             let mut last_trim = 0i64;
             let mut soft_done = false;
+            let mut last_soft_gc = 0i64;
             let mut last_forced_trim = 0i64;
             let mut backoff_ms = RETRIM_MS;
 
@@ -430,6 +452,33 @@ pub fn start_reclaim_worker(app: tauri::AppHandle) {
                 let forced = TRIM_SOON.swap(false, Ordering::Relaxed);
                 let uptime = now.saturating_sub(STARTED_AT_MS.load(Ordering::Relaxed));
                 let idle = system_idle_ms().min(uptime);
+                let kiro_idle = kiro_idle_ms().min(uptime);
+                let modal_visible = crate::idle_freeze::has_visible_modal_window(&app);
+
+                // Kiro-specific soft reclaim: even while the user is busy in a
+                // browser or game, reclaim dead WebView2 caches and lower memory
+                // priority once Kiro itself hasn't been touched for 35 seconds.
+                // Never evicts working set pages so the next hover stays instant.
+                if !forced && kiro_idle >= KIRO_SOFT_IDLE_MS && idle < DEEP_IDLE_MS && !modal_visible {
+                    let should_gc = now.saturating_sub(last_soft_gc) >= KIRO_SOFT_GC_COOLDOWN_MS;
+                    if !soft_done || should_gc {
+                        soft_done = true;
+                        if should_gc {
+                            last_soft_gc = now;
+                        }
+                        prune_caches();
+                        let pids = tree_pids();
+                        set_tree_priority_pids_level(&pids, MEMORY_PRIORITY_LOW);
+                        LOW_PRIORITY.store(true, Ordering::Relaxed);
+                        crate::idle_freeze::apply_low_memory_all(&app, should_gc);
+                        crate::diagnostics::log(if should_gc {
+                            "kiro-idle reclaim (soft+gc): lowered priority, low memory level & GC"
+                        } else {
+                            "kiro-idle reclaim (soft): lowered priority & pruned caches"
+                        });
+                    }
+                    continue;
+                }
 
                 if !forced && idle < SETTLE_MS {
                     soft_done = false;
@@ -452,6 +501,11 @@ pub fn start_reclaim_worker(app: tauri::AppHandle) {
                         let pids = tree_pids();
                         set_tree_priority_pids_level(&pids, MEMORY_PRIORITY_LOW);
                         LOW_PRIORITY.store(true, Ordering::Relaxed);
+                        let should_gc = now.saturating_sub(last_soft_gc) >= KIRO_SOFT_GC_COOLDOWN_MS;
+                        if should_gc {
+                            last_soft_gc = now;
+                        }
+                        crate::idle_freeze::apply_low_memory_all(&app, should_gc);
                         crate::diagnostics::log(
                             "idle reclaim (soft): lowered priority & pruned caches",
                         );

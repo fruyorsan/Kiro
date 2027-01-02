@@ -442,32 +442,43 @@ function GreenDownArrowIcon() {
 }
 
 export const Visualizer = memo(function Visualizer({ isPlaying, bars = 5, height = 20 }: { isPlaying: boolean; bars?: number; height?: number }) {
-  const [audioData, setAudioData] = useState<number[]>(() => Array.from({ length: bars }, () => 0.18));
+  const barRefs = useRef<(HTMLDivElement | null)[]>([]);
 
   useEffect(() => {
+    const applyBars = (values: number[]) => {
+      for (let i = 0; i < bars; i++) {
+        const el = barRefs.current[i];
+        if (!el) continue;
+        const val = values[i] ?? 0.18;
+        el.style.transform = `scaleY(${isPlaying ? Math.max(0.2, val) : 0.1})`;
+        el.style.opacity = isPlaying ? "0.95" : "0.5";
+      }
+    };
+
     if (!isPlaying) {
-      setAudioData(Array.from({ length: bars }, () => 0.18));
+      applyBars(Array.from({ length: bars }, () => 0.18));
       return;
     }
 
-    // Frames arrive in bursts faster than the screen refreshes; keep the newest and render it
-    // once per frame instead of re-rendering (and restarting the bar springs) for every event.
+    // Frames arrive in bursts faster than the screen refreshes; keep the newest and paint
+    // directly via refs once per frame to avoid React reconciliation per audio frame.
     let latest: number[] | null = null;
     let frame = 0;
     const unlisten = listen<{ frequencies: number[] }>("audio-visualization", (event) => {
       // The renderer is hidden during a game; repainting bars nobody can see
       // only costs frames.
       if (document.documentElement.classList.contains("perf-lite")) return;
-      // If we receive fewer frequencies than bars, repeat or interpolate
-      // If more, slice
       let data = event.payload.frequencies;
       if (data.length > bars) data = data.slice(0, bars);
-      while (data.length < bars) data.push(0.18);
+      if (data.length < bars) {
+        data = data.slice();
+        while (data.length < bars) data.push(0.18);
+      }
       latest = data;
       if (!frame) {
         frame = requestAnimationFrame(() => {
           frame = 0;
-          if (latest) setAudioData(latest);
+          if (latest) applyBars(latest);
         });
       }
     });
@@ -480,12 +491,13 @@ export const Visualizer = memo(function Visualizer({ isPlaying, bars = 5, height
 
   return (
     <div className="visualizer-horizontal" style={{ height: `${height}px`, width: `${bars * 6}px` }}>
-      {audioData.map((value, i) => (
+      {Array.from({ length: bars }, (_, i) => (
         <div
           key={i}
+          ref={(el) => { barRefs.current[i] = el; }}
           className="bar-horizontal"
           style={{
-            transform: `scaleY(${isPlaying ? Math.max(0.2, value) : 0.1})`,
+            transform: `scaleY(${isPlaying ? 0.2 : 0.1})`,
             opacity: isPlaying ? 0.95 : 0.5,
           }}
         />
@@ -4133,7 +4145,6 @@ function App() {
   const prewarmNotchBoxes = useMemo(() => {
     const topR = isImpacted && !notchBottomRight ? 0 : 18;
     const defaultCorners = { tl: topR, tr: topR, br: 18, bl: 18 };
-    const calCorners = { tl: topR, tr: topR, br: 28, bl: 28 };
     const boxes: Array<{ w: number; h: number; corners: { tl: number; tr: number; br: number; bl: number } }> = [];
     const seen = new Set<string>();
     const addBox = (w: number, h: number, corners: { tl: number; tr: number; br: number; bl: number }) => {
@@ -4146,52 +4157,30 @@ function App() {
       boxes.push({ w: rw, h: rh, corners });
     };
 
-    const totalWidgets = statusWidgets.left.length + statusWidgets.right.length;
-    const ccW = Math.max(390, Math.min(200 + totalWidgets * 65, 480)) + dualClockExtra;
-    const tileRows = Math.ceil(ccResolved.tiles.length / 2);
-    const tilesH = tileRows ? tileRows * 42 + (tileRows - 1) * 10 + 14 : 0;
-    const buttonsH = ccResolved.buttons.length ? 44 : 0;
-    const slidersH = ccResolved.sliders.length ? ccResolved.sliders.length * 22 + (ccResolved.sliders.length - 1) * 12 + 14 : 0;
-    const ccH = Math.max(220, 46 + tilesH + buttonsH + slidersH);
-
+    // Keep prewarm strictly to the 2 hottest states (resting pill + active/primary panel)
+    // to avoid upfront rasterization and GPU canvas texture bloat at launch.
     let pillW = 140 + dualClockExtra;
     if (clockSeconds) pillW += 34;
     if (isPomoNotchBadge) pillW += 68;
     addBox(pillW, 36, defaultCorners);
 
-    let activePillW = 140 + dualClockExtra + (agentWings ? (isMusicMode ? 24 : 34) : 0);
-    if (clockSeconds) activePillW += 34;
-    if (isPomoNotchBadge) activePillW += 68;
-    if (isMusicMode) {
-      if (settingsVisualizerEnabled && isPlaying) activePillW += 30;
-      if (settingsAlbumArtEnabled) activePillW += 30;
-    }
-    addBox(activePillW, 36, defaultCorners);
-
-    if (whatsNewOpen) {
-      addBox(420, 296, defaultCorners);
-    }
-
     if (panelControlCenter) {
+      const totalWidgets = statusWidgets.left.length + statusWidgets.right.length;
+      const ccW = Math.max(390, Math.min(200 + totalWidgets * 65, 480)) + dualClockExtra;
+      const tileRows = Math.ceil(ccResolved.tiles.length / 2);
+      const tilesH = tileRows ? tileRows * 42 + (tileRows - 1) * 10 + 14 : 0;
+      const buttonsH = ccResolved.buttons.length ? 44 : 0;
+      const slidersH = ccResolved.sliders.length ? ccResolved.sliders.length * 22 + (ccResolved.sliders.length - 1) * 12 + 14 : 0;
+      const ccH = Math.max(220, 46 + tilesH + buttonsH + slidersH);
       addBox(ccW, ccH, defaultCorners);
+    } else {
+      let activePillW = pillW + (agentWings ? (isMusicMode ? 24 : 34) : 0);
+      if (isMusicMode) {
+        if (settingsVisualizerEnabled && isPlaying) activePillW += 30;
+        if (settingsAlbumArtEnabled) activePillW += 30;
+      }
+      addBox(activePillW, 36, defaultCorners);
     }
-
-    if (settingsMusicModeEnabled) {
-      const hasProgressBar = (mediaInfo.duration_ms ?? 0) > 0;
-      const mW = mediaLayout === 'compact' ? (lyricsOpen ? 364 : 300) : (lyricsOpen ? 372 : 340);
-      let mH = mediaLayout === 'compact' ? (hasProgressBar ? 132 : 116) : 120;
-      if (mediaLayout === 'compact' && compactVolumeExpanded) mH += 36;
-      if (lyricsOpen) mH += 104;
-      addBox(mW, mH, defaultCorners);
-    }
-
-    if (settingsCalendarEnabled || showClockColumn) {
-      const calW = Math.max(calendarColumn && showClockColumn ? 480 : calendarColumn ? 310 : 270, 140 + dualClockExtra);
-      const calH = calendarColumn ? (caldav.connected ? 372 : 330) : 262;
-      addBox(calW, calH, calCorners);
-    }
-
-    addBox(Math.min(200 + totalWidgets * 65, 460) + dualClockExtra, 36, defaultCorners);
 
     return boxes;
   }, [
@@ -4206,21 +4195,11 @@ function App() {
     clockSeconds,
     isPomoNotchBadge,
     panelControlCenter,
-    settingsMusicModeEnabled,
-    mediaInfo.duration_ms,
-    mediaLayout,
-    lyricsOpen,
-    compactVolumeExpanded,
-    settingsCalendarEnabled,
-    showClockColumn,
-    calendarColumn,
-    caldav.connected,
     agentWings,
     isMusicMode,
     settingsVisualizerEnabled,
     isPlaying,
     settingsAlbumArtEnabled,
-    whatsNewOpen,
   ]);
 
   return (
@@ -4314,6 +4293,12 @@ function App() {
         }}
       >
         {widgetTip && isHovered && <div className="widget-tip">{widgetTip}</div>}
+        <SurfaceShape
+          edge={notchBottomRight ? "bottom" : "top"}
+          flare={notchBottomRight ? 0 : (isImpacted ? 13 : 0)}
+          radius={isCalendarMode ? 28 : 18}
+          edgeRadius={18}
+        />
         <Suspense fallback={null}>
         <SeasonLayer
           density={14}
@@ -6208,13 +6193,6 @@ function App() {
             </motion.div>
           )}
         </AnimatePresence>
-
-        <SurfaceShape
-          edge={notchBottomRight ? "bottom" : "top"}
-          flare={notchBottomRight ? 0 : (isImpacted ? 13 : 0)}
-          radius={isCalendarMode ? 28 : 18}
-          edgeRadius={18}
-        />
 
         {showTimerProgressBar && (
           <NotchProgressBorder

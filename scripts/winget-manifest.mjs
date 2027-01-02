@@ -79,7 +79,6 @@ Installers:
     DefaultInstallLocation: '%LocalAppData%\\Kiro'
   AppsAndFeaturesEntries:
   - DisplayName: Kiro
-    DisplayVersion: ${version}
 ManifestType: installer
 ManifestVersion: ${SCHEMA}
 `
@@ -99,6 +98,7 @@ PackageName: Kiro
 PackageUrl: https://github.com/fruyorsan/Kiro
 License: GPL-3.0-only
 LicenseUrl: https://github.com/fruyorsan/Kiro/blob/main/LICENSE
+PrivacyUrl: https://github.com/fruyorsan/Kiro/blob/main/PRIVACY.md
 Copyright: Copyright (c) Furkan Taha Akkose
 ShortDescription: Taskbar replacement for Windows 10 and 11 with a dynamic-island notch, a dock and a game-boost layer.
 Description: |-

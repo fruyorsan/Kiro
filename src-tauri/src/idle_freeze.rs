@@ -23,9 +23,13 @@
 //! Setting `kiro-idle-freeze` to `false` turns the whole thing off.
 
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager};
+
+static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
+static LOW_MEM_APPLIED: AtomicBool = AtomicBool::new(false);
 
 /// Setting key that allows the user to turn the behaviour off.
 pub const SETTING: &str = "kiro-idle-freeze";
@@ -213,6 +217,58 @@ pub(crate) fn collect_garbage(win: &tauri::WebviewWindow) {
 #[cfg(not(target_os = "windows"))]
 pub(crate) fn collect_garbage(_win: &tauri::WebviewWindow) {}
 
+/// True when an interactive Kiro panel (settings, calendar, notepad, lyrics)
+/// is currently visible on screen.
+pub fn has_visible_modal_window(app: &AppHandle) -> bool {
+    for label in ["settings", "calendar", "notepad", "lyrics"] {
+        if let Some(w) = app.get_webview_window(label) {
+            if w.is_visible().unwrap_or(false) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Hint WebView2 to release idle renderer caches (and optionally run V8 GC)
+/// across always-on surfaces without paging out working sets.
+pub fn apply_low_memory_all(app: &AppHandle, run_gc: bool) {
+    LOW_MEM_APPLIED.store(true, Ordering::Relaxed);
+    for win in app.webview_windows().values() {
+        let label = win.label();
+        let is_surface = label == "main"
+            || label == "dock"
+            || label.starts_with("notch-")
+            || label.starts_with("dock-");
+        if !is_surface {
+            continue;
+        }
+        set_memory_level(win, true);
+        if run_gc {
+            collect_garbage(win);
+        }
+    }
+}
+
+/// Restore normal WebView2 memory target level immediately on interaction.
+pub fn restore_memory_level_global() {
+    if !LOW_MEM_APPLIED.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    if let Some(app) = APP_HANDLE.get() {
+        for win in app.webview_windows().values() {
+            let label = win.label();
+            let is_surface = label == "main"
+                || label == "dock"
+                || label.starts_with("notch-")
+                || label.starts_with("dock-");
+            if is_surface {
+                set_memory_level(win, false);
+            }
+        }
+    }
+}
+
 fn set_active(app: &AppHandle, on: bool) {
     if ACTIVE.swap(on, Ordering::Relaxed) == on {
         return;
@@ -269,6 +325,7 @@ pub fn wake_now(app: &AppHandle) {
 }
 
 pub fn init(app: &AppHandle) {
+    let _ = APP_HANDLE.set(app.clone());
     let app = app.clone();
     std::thread::Builder::new()
         .name("kiro-idle".into())

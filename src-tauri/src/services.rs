@@ -1289,8 +1289,8 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
             let mut active_until = std::time::Instant::now();
 
             loop {
-                // Check for device change
-                if last_device_check.elapsed().as_secs() >= 2 {
+                // Check for device change every 5s
+                if last_device_check.elapsed().as_secs() >= 5 {
                     last_device_check = std::time::Instant::now();
                     if let Some(ref enum_ref) = enumerator {
                         if let Ok(new_device) = enum_ref.GetDefaultAudioEndpoint(eRender, eConsole) {
@@ -1422,7 +1422,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 } else if ANY_MEDIA_PLAYING.load(Ordering::Relaxed) {
                     1_000
                 } else {
-                    2_000
+                    3_500
                 };
                 if last_processed_media.elapsed().as_millis() >= media_poll_ms || MEDIA_REFRESH.swap(false, Ordering::Relaxed) {
                     last_processed_media = std::time::Instant::now();
@@ -1653,6 +1653,7 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
         let mut cached_dock_mon: Option<(i32, i32, i32, i32)> = None;
         let mut last_raw_fg_hwnd = HWND(std::ptr::null_mut());
         let mut last_raw_fg_shell = false;
+        let mut last_taskbar_check = Instant::now() - Duration::from_secs(10);
         
         loop {
             if SHUTTING_DOWN.load(Ordering::Relaxed) {
@@ -2114,8 +2115,11 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                     last_visible = true;
                 }
 
-                // Enforce native taskbar hiding (periodic check)
-                if NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed) {
+                // Enforce native taskbar hiding (throttled to every 2s)
+                if NATIVE_TASKBAR_HIDDEN.load(Ordering::Relaxed)
+                    && last_taskbar_check.elapsed() >= Duration::from_secs(2)
+                {
+                    last_taskbar_check = Instant::now();
                     use windows::Win32::UI::WindowsAndMessaging::{FindWindowA, IsWindowVisible};
                     let tray_class = windows::core::PCSTR(c"Shell_TrayWnd".as_ptr() as *const u8);
 
@@ -2156,9 +2160,9 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
             } else if crate::idle_freeze::active() {
                 900
             } else if crate::power_mode::battery_lite() {
-                400
+                450
             } else {
-                200
+                300
             };
             std::thread::sleep(std::time::Duration::from_millis(tick_ms));
         }
@@ -5795,17 +5799,22 @@ static DOCK_HIDDEN_SINCE: AtomicI64 = AtomicI64::new(0);
 static TASKBAR_REHIDE_AT: AtomicI64 = AtomicI64::new(0);
 
 pub fn start_window_style_guard(app: AppHandle) {
-    std::thread::spawn(move || loop {
-        std::thread::sleep(std::time::Duration::from_millis(1000));
+    std::thread::spawn(move || {
+        let mut tick: u64 = 0;
+        loop {
+        std::thread::sleep(std::time::Duration::from_millis(2000));
         if SHUTTING_DOWN.load(Ordering::Relaxed) {
             break;
         }
+        tick = tick.wrapping_add(1);
+        let periodic_check = tick % 3 == 0;
         let mut drifted = false;
         for (label, win) in app.webview_windows() {
             let is_notch = is_notch_label(&label);
             let is_dock = is_dock_label(&label);
             if !(is_notch || is_dock || label == "overlay") { continue; }
             let Ok(hwnd) = win.hwnd() else { continue };
+            let mut win_drifted = false;
             unsafe {
                 use windows::Win32::UI::WindowsAndMessaging::{
                     GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
@@ -5815,6 +5824,7 @@ pub fn start_window_style_guard(app: AppHandle) {
                 let want = if keyboard { WS_EX_TOOLWINDOW.0 as usize } else { (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) as usize };
                 if ex & want != want {
                     SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (ex | want) as isize);
+                    win_drifted = true;
                 }
 
                 let actual_ignore = (ex & WS_EX_TRANSPARENT.0 as usize) != 0;
@@ -5831,6 +5841,7 @@ pub fn start_window_style_guard(app: AppHandle) {
                     crate::state::get_i32(crate::state::dock_extra_last_ignore(), &label, -1)
                 };
                 if last != -1 && (last == 1) != actual_ignore {
+                    win_drifted = true;
                     drifted = true;
                     if label == "overlay" {
                         MH_LAST_OV_IGNORE.store(-1, Ordering::Relaxed);
@@ -5847,28 +5858,23 @@ pub fn start_window_style_guard(app: AppHandle) {
             }
 
             // Windows 11 demotes always-on-top windows more eagerly than
-            // Windows 10: the shell, a notification or another topmost app can
-            // end up above the dock and notch. A surface that is painted but no
-            // longer topmost receives no clicks at all - WindowFromPoint
-            // resolves to the window above and the click never reaches the
-            // webview, which reads as "I click the dock and nothing happens".
-            // Re-stamping is activation-free and a no-op when already on top.
-            if win.is_visible().unwrap_or(false)
+            // Windows 10. Re-stamp every ~6s (or immediately on style drift)
+            // instead of poking DWM on every window every second.
+            if (periodic_check || win_drifted)
+                && win.is_visible().unwrap_or(false)
                 && !crate::game_boost::active()
                 && !CURRENT_FOREGROUND_FULLSCREEN.load(Ordering::Relaxed)
             {
                 crate::utils::re_assert_topmost(hwnd);
             }
         }
-        // Belt and braces: re-derive the whole click-through state once a second
-        // even when the cursor is still. The hit test is what grants a surface
-        // the right to see clicks; if it ever stopped running while a window was
-        // marked interactive, that window would keep swallowing every click over
-        // its (mostly transparent) rectangle - for the dock that includes the
-        // taskbar it replaces, which reads as "nothing on screen is clickable".
-        // A once-a-second re-evaluation makes that state impossible to pin.
-        let _ = drifted;
-        wake_mouse_worker();
+        if drifted
+            || periodic_check
+            || crate::state::MENU_IS_OPEN.load(Ordering::Relaxed)
+            || crate::state::DOCK_IS_DRAGGING.load(Ordering::Relaxed)
+        {
+            wake_mouse_worker();
+        }
 
         // A drag whose button-up was delivered to another window (or swallowed
         // by an app that captured the mouse) would leave DOCK_IS_DRAGGING=true
@@ -5945,6 +5951,7 @@ pub fn start_window_style_guard(app: AppHandle) {
             }
         } else {
             DOCK_HIDDEN_SINCE.store(0, Ordering::Relaxed);
+        }
         }
     });
 }

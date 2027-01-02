@@ -11,6 +11,10 @@
 
 pub fn init() {}
 
+pub fn kiro_idle_ms() -> i64 {
+    0
+}
+
 pub fn mark_interaction() {}
 
 pub fn set_busy(_busy: bool) {}

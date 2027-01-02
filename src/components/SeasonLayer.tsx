@@ -317,7 +317,7 @@ const DRIFT_BIN_PX = 2;
 const PERIM_PAD = 18;
 const STATIC_PAD_X = 36;
 const STATIC_PAD_Y = 56;
-const RASTER_CACHE_MAX = 12;
+const RASTER_CACHE_MAX = 4;
 const MOTION_PAINT_MS = 26;
 
 const BUILTIN_VINE_FILTERS: Partial<Record<SeasonEffect, string>> = {
@@ -394,6 +394,36 @@ async function rasterizeSvgToCanvas(
     const ctx = offCanvas.getContext("2d");
     if (!ctx) return null;
     ctx.drawImage(img, 0, 0, physW, physH);
+    // WebView2 can occasionally resolve an SVG <img> containing <mask>/<filter>
+    // as an all-transparent bitmap on unfocused topmost windows. Probe alpha on
+    // a tiny 16x16 downsample so callers keep liveStaticSvg visible instead of
+    // replacing it with a blank canvas.
+    try {
+      const probe = document.createElement("canvas");
+      probe.width = 16;
+      probe.height = 16;
+      const pctx = probe.getContext("2d", { willReadFrequently: true });
+      if (pctx) {
+        pctx.drawImage(offCanvas, 0, 0, 16, 16);
+        const data = pctx.getImageData(0, 0, 16, 16).data;
+        let hasOpaque = false;
+        for (let i = 3; i < data.length; i += 4) {
+          if (data[i] !== 0) {
+            hasOpaque = true;
+            break;
+          }
+        }
+        probe.width = 0;
+        probe.height = 0;
+        if (!hasOpaque) {
+          offCanvas.width = 0;
+          offCanvas.height = 0;
+          return null;
+        }
+      }
+    } catch {
+      /* ignore probe errors */
+    }
     return offCanvas;
   } catch {
     return null;
@@ -412,18 +442,19 @@ async function rasterizeSvgToCanvas(
  * this rate paints them a dozen times a second instead of a hundred and twenty;
  * at these speeds nothing about the motion changes to the eye.
  */
-const AMBIENT_STEP_MS = 1000 / 12;
-const AMBIENT_STEP_IDLE_MS = 250;
+const AMBIENT_STEP_MS = 1000 / 10;
+const AMBIENT_STEP_BATTERY_MS = 1000 / 6;
+const AMBIENT_STEP_IDLE_MS = 1000 / 3;
 
 /**
  * Simulation rate cap for the falling particles, separate from the display
- * refresh rate. On a 144/165 Hz panel the original rAF loop ran the whole
- * physics + DOM write pass on every display frame, which cost ~2 cores of
- * renderer + GPU time for snow drifting at a few pixels per frame. Sampling at
- * ~70 Hz (every second frame on a 144 Hz screen) still looks continuous while
- * halving the work, both when the user is active and while idle.
+ * refresh rate. Uses timer-backed scheduling so 120-165 Hz panels are never
+ * woken unnecessarily between ticks.
  */
-const AMBIENT_FRAME_MS = 1000 / 60;
+const AMBIENT_FRAME_MS = 1000 / 30;
+const AMBIENT_REST_MS = 1000 / 20;
+const AMBIENT_BATTERY_MS = 1000 / 12;
+const AMBIENT_IDLE_MS = 1000 / 6;
 
 /**
  * How long the box has to be still before the ambient animations are taken over.
@@ -436,17 +467,16 @@ const AMBIENT_SETTLE_MS = 180;
  * How often the live garland animations are re-checked against the captured
  * list. A pack stylesheet can land after the markup was drawn (first open of a
  * window), and the CSS animations it defines are created later, outside the
- * one-shot capture. Without this check they kept running at display rate on the
- * dock for the rest of the session.
+ * one-shot capture.
  */
-const AMBIENT_RESYNC_MS = 1000;
+const AMBIENT_RESYNC_MS = 15_000;
 
 /**
  * How often the pet's CSS animations are re-collected. They are paused by the
  * stylesheet and advanced by hand in `stepPetAnim`, so newly created ones (a
  * mood class, a re-rendered pet SVG) never run at display rate in between.
  */
-const PET_ANIM_REFRESH_MS = 250;
+const PET_ANIM_REFRESH_MS = 12_000;
 
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -2575,11 +2605,14 @@ export const SeasonLayer = memo(function SeasonLayer({
     const sim = simRef.current;
     const needW = Math.max(1, Math.round(minCssW * dpr));
     const needH = Math.max(1, Math.round(minCssH * dpr));
-    if (sim.canvasDpr !== dpr || perimCanvas.width < needW || perimCanvas.height < needH) {
-      const nextW = sim.canvasDpr !== dpr ? needW : Math.max(perimCanvas.width, needW);
-      const nextH = sim.canvasDpr !== dpr ? needH : Math.max(perimCanvas.height, needH);
-      perimCanvas.width = nextW;
-      perimCanvas.height = nextH;
+    if (
+      sim.canvasDpr !== dpr ||
+      perimCanvas.width < needW ||
+      perimCanvas.height < needH ||
+      perimCanvas.width * perimCanvas.height > needW * needH * 1.8
+    ) {
+      perimCanvas.width = needW;
+      perimCanvas.height = needH;
       sim.canvasDpr = dpr;
     }
     perimCanvas.style.width = `${perimCanvas.width / dpr}px`;
@@ -2857,7 +2890,7 @@ export const SeasonLayer = memo(function SeasonLayer({
     const tCorners = hasTarget
       ? resolveCorners(tW, tH, radius, targetCornersRef.current ?? hostCorners)
       : sim.corners;
-    const atTarget = hasTarget && Math.abs(w - tW) <= 1.25 && Math.abs(h - tH) <= 1.25;
+    const atTarget = hasTarget && Math.abs(w - tW) <= 2.5 && Math.abs(h - tH) <= 2.5;
     const perimShape = `${season}|${edge}|${openBottom ? 1 : 0}|${packVer}|${Math.round(sim.corners.tl / 2)},${Math.round(sim.corners.tr / 2)},${Math.round(sim.corners.br / 2)},${Math.round(sim.corners.bl / 2)}`;
 
     // During open/close springs: real live procedural vine animation (`paintMotionFrame`).
@@ -2957,7 +2990,7 @@ export const SeasonLayer = memo(function SeasonLayer({
       if (!ready || pausedRef.current || simRef.current.season !== requestedSeason) return;
       const lw = simRef.current.liveW || layerRef.current?.clientWidth || qW;
       const lh = simRef.current.liveH || layerRef.current?.clientHeight || qH;
-      if (Math.abs(lw - qW) <= 2 && Math.abs(lh - qH) <= 2) {
+      if (Math.abs(lw - qW) <= 2.5 && Math.abs(lh - qH) <= 2.5) {
         paintLiveRef.current(qW, qH, qCorners, true);
       }
     });
@@ -3084,16 +3117,36 @@ export const SeasonLayer = memo(function SeasonLayer({
 
   useLayoutEffect(() => {
     const el = layerRef.current;
-    if (!season || isSnowSurface(season) || paused || !el) return;
-    const w = el.clientWidth;
-    const h = el.clientHeight;
-    if (w < 36 || h < 20) {
+    if (!season || paused || !el) return;
+    const w = Math.round(el.clientWidth);
+    const h = Math.round(el.clientHeight);
+    if (w < 12 || h < 12) {
+      if (!isSnowSurface(season)) clearLivePerimeter();
+      return;
+    }
+    const sim = simRef.current;
+    sim.liveW = w;
+    sim.liveH = h;
+    const hostCorners = readHostCorners(el, true);
+    const isOpen = openBottom || h > 60;
+    setGeom((prev) => {
+      const sameSize = prev.w === w && prev.h === h;
+      const sameCorners =
+        prev.corners?.tl === hostCorners?.tl &&
+        prev.corners?.tr === hostCorners?.tr &&
+        prev.corners?.br === hostCorners?.br &&
+        prev.corners?.bl === hostCorners?.bl;
+      if (sameSize && sameCorners && prev.open === isOpen) return prev;
+      return { w, h, open: isOpen, corners: hostCorners };
+    });
+    if (!isSnowSurface(season) && (w < 36 || h < 20)) {
       clearLivePerimeter();
       return;
     }
     const tb = targetBoxRef.current;
-    const nearTarget = !tb || (Math.abs(w - tb.w) <= 3 && Math.abs(h - tb.h) <= 3);
-    paintLiveRef.current(w, h, readHostCorners(el), nearTarget);
+    const nearTarget = isSnowSurface(season) || !tb || (Math.abs(w - tb.w) <= 3 && Math.abs(h - tb.h) <= 3);
+    paintLiveRef.current(w, h, hostCorners, nearTarget);
+    sim.wakeRaf?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [season, edge, openBottom, packVer, revision, paused]);
 
@@ -3207,7 +3260,7 @@ export const SeasonLayer = memo(function SeasonLayer({
         if (!ready || pausedRef.current || simRef.current.season !== requestedSeason) return;
         const lw = simRef.current.liveW || layerRef.current?.clientWidth || qW;
         const lh = simRef.current.liveH || layerRef.current?.clientHeight || qH;
-        const isLanded = Math.abs(lw - qW) <= 1.25 && Math.abs(lh - qH) <= 1.25;
+        const isLanded = Math.abs(lw - qW) <= 2.5 && Math.abs(lh - qH) <= 2.5;
         paintLiveRef.current(lw, lh, simRef.current.hostCorners, isLanded);
       });
     };
@@ -3753,10 +3806,10 @@ export const SeasonLayer = memo(function SeasonLayer({
 
   useEffect(() => {
     if (!season || effectivePaused) {
-      if (effectivePaused && rasterCacheRef.current.size > 4) {
+      if (effectivePaused && rasterCacheRef.current.size > 2) {
         const keepKey = simRef.current.lastPerimKey;
         for (const [k, entry] of Array.from(rasterCacheRef.current.entries())) {
-          if (rasterCacheRef.current.size <= 4) break;
+          if (rasterCacheRef.current.size <= 2) break;
           if (k === keepKey) continue;
           freeRasterEntry(entry);
           rasterCacheRef.current.delete(k);
@@ -3803,7 +3856,7 @@ export const SeasonLayer = memo(function SeasonLayer({
       if (delayMs > 0) {
         timeoutId = window.setTimeout(() => {
           timeoutId = 0;
-          if (!document.hidden && rafId === 0) {
+          if (rafId === 0) {
             rafId = seasonRaf(step);
           }
         }, delayMs);
@@ -3813,19 +3866,20 @@ export const SeasonLayer = memo(function SeasonLayer({
     };
 
     const wakeRaf = () => {
-      if (document.hidden || simRef.current.w <= 0 || simRef.current.h <= 0) return;
-      if (rafId === 0) {
+      if (simRef.current.w <= 0 || simRef.current.h <= 0) return;
+      if (rafId === 0 && timeoutId === 0) {
         lastTs = performance.now();
         scheduleNext();
       }
     };
     simRef.current.wakeRaf = wakeRaf;
 
+    // Intentionally do NOT pause on `document.hidden`: WebView2 on Windows 11
+    // can falsely flag unfocused always-on-top tool windows (the notch) as
+    // occluded/hidden even while plainly visible. Real visibility is controlled
+    // by `paused` and `perfLite`.
     const onVisibilityChange = () => {
-      if (document.hidden) {
-        cancelScheduled();
-      } else {
-        // Time did not advance for the paused animations while hidden.
+      if (!document.hidden) {
         simRef.current.ornAt = 0;
         wakeRaf();
       }
@@ -3884,11 +3938,12 @@ export const SeasonLayer = memo(function SeasonLayer({
         sim.ornAt = now;
         return;
       }
+      if (sim.ornaments.length === 0) return;
       const dt = now - sim.ornAt;
       const stepMs = idleFrozen
         ? AMBIENT_STEP_IDLE_MS
         : isBatteryLite()
-          ? AMBIENT_STEP_MS * 2
+          ? AMBIENT_STEP_BATTERY_MS
           : AMBIENT_STEP_MS;
       if (dt < stepMs) return;
       sim.ornAt = now;
@@ -3909,18 +3964,19 @@ export const SeasonLayer = memo(function SeasonLayer({
      * The stylesheet keeps them paused; here they are stepped at the simulation
      * rate and only while the pet is actually on screen.
      */
-    const stepPetAnim = (now: number) => {
+    const stepPetAnim = (now: number, idleFrozen: boolean) => {
       const sim = simRef.current;
       const petEl = petRef.current;
       if (!petEl) {
         sim.petStepAt = 0;
         return;
       }
-      const dt = sim.petStepAt > 0 ? Math.min(100, Math.max(0, now - sim.petStepAt)) : 0;
-      sim.petStepAt = now;
       // data-live=0 covers pets that are off / not rendered yet; opacity 0
       // covers perched or cursor-following phases where the sprite is parked.
-      if (petEl.dataset.live !== "1" || petEl.style.opacity === "0") return;
+      if (petEl.dataset.live !== "1" || petEl.style.opacity === "0") {
+        sim.petStepAt = now;
+        return;
+      }
       if (!sim.isMotionActive && now >= sim.petAnimsAt) {
         sim.petAnimsAt = now + PET_ANIM_REFRESH_MS;
         const raw = petEl.getAnimations({ subtree: true });
@@ -3934,25 +3990,38 @@ export const SeasonLayer = memo(function SeasonLayer({
         }
         sim.petAnims = found;
       }
-      if (dt <= 0) return;
+      const petStepBudget = idleFrozen
+        ? 200
+        : isBatteryLite() || sim.crab.sleeping
+          ? 100
+          : 66;
+      if (sim.petStepAt === 0) {
+        sim.petStepAt = now;
+        return;
+      }
+      const dt = now - sim.petStepAt;
+      if (dt < petStepBudget) return;
+      sim.petStepAt = now;
+      if (sim.petAnims.length === 0) return;
+      const clampedDt = Math.min(250, Math.max(0, dt));
       for (let i = 0; i < sim.petAnims.length; i++) {
         const a = sim.petAnims[i];
         if (a.playState !== "paused") continue;
         const t = a.currentTime;
-        if (typeof t === "number") a.currentTime = t + dt;
+        if (typeof t === "number") a.currentTime = t + clampedDt;
       }
     };
 
     const step = (now: number) => {
       rafId = 0;
-      if (document.hidden) return;
       const idleFrozen = Boolean(
         (window as { __kiroIdleState?: { frozen?: boolean } }).__kiroIdleState?.frozen
       );
-      if (idleFrozen && rasterCacheRef.current.size > 4) {
+      const batteryLow = isBatteryLite();
+      if ((idleFrozen || batteryLow) && rasterCacheRef.current.size > 2) {
         const keepKey = simRef.current.lastPerimKey;
         for (const [k, entry] of Array.from(rasterCacheRef.current.entries())) {
-          if (rasterCacheRef.current.size <= 4) break;
+          if (rasterCacheRef.current.size <= 2) break;
           if (k === keepKey) continue;
           freeRasterEntry(entry);
           rasterCacheRef.current.delete(k);
@@ -3967,35 +4036,32 @@ export const SeasonLayer = memo(function SeasonLayer({
         sim.crab.hopY < 0 ||
         sim.crab.moodTimer > 0 ||
         (audioReactiveOn && beat.energy > 0.05);
-      const batteryLow = isBatteryLite();
       let frameBudget = idleFrozen
-        ? 1000 / 10
+        ? AMBIENT_IDLE_MS
         : batteryLow
           ? activeInteraction
-            ? 1000 / 30
-            : 1000 / 18
+            ? AMBIENT_FRAME_MS
+            : AMBIENT_BATTERY_MS
           : activeInteraction
             ? AMBIENT_FRAME_MS
-            : 1000 / 40;
+            : AMBIENT_REST_MS;
       if (sim.isMotionActive && !isSnowSurface(sim.season)) frameBudget = Math.max(frameBudget, 66);
-      // Skip display frames faster than the simulation cap; when idle-frozen or
-      // running on laptop battery, sleep via setTimeout instead of waking rAF
-      // at 120–144 Hz.
-      if (now - lastTs < frameBudget - 0.5) {
-        const useTimer = idleFrozen || batteryLow;
-        scheduleNext(useTimer ? Math.max(12, Math.round(frameBudget - (now - lastTs))) : 0);
+      // Always sleep via setTimeout between ticks instead of busy-spinning rAF at 120-165 Hz.
+      const elapsed = now - lastTs;
+      if (elapsed < frameBudget - 0.5) {
+        scheduleNext(Math.max(8, Math.floor(frameBudget - elapsed)));
         return;
       }
-      const dt = Math.min(0.05, (now - lastTs) / 1000);
+      const dt = Math.min(0.05, elapsed / 1000);
       lastTs = now;
 
-      // Pause rAF when hidden or unmeasured; ResizeObserver / visibilitychange wakes it immediately.
+      // Pause rAF when unmeasured; ResizeObserver / unpause wakes it immediately.
       if (sim.w <= 0 || sim.h <= 0) {
         return;
       }
 
       if (!isSnowSurface(sim.season) && !sim.isMotionActive) stepAmbient(now, idleFrozen);
-      stepPetAnim(now);
+      stepPetAnim(now, idleFrozen);
       if (beat.noteCooldown > 0) beat.noteCooldown = Math.max(0, beat.noteCooldown - dt);
       if (audioReactiveOn && beat.energy > 0.002 && now - beat.lastAt > 180) {
         const decay = Math.pow(0.03, dt);
@@ -5073,7 +5139,8 @@ export const SeasonLayer = memo(function SeasonLayer({
           `rotate(${pc.rot.toFixed(0)}deg)`;
       }
 
-      scheduleNext(idleFrozen ? 55 : 0);
+      const needsImmediate = sim.isMotionActive || sim.clump.active;
+      scheduleNext(needsImmediate ? 0 : Math.max(8, Math.round(frameBudget)));
     };
 
     wakeRaf();

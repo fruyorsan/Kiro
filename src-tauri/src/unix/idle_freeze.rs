@@ -19,4 +19,12 @@ pub fn wake_now(_app: &AppHandle) {}
 
 pub(crate) fn collect_garbage(_win: &tauri::WebviewWindow) {}
 
+pub fn has_visible_modal_window(_app: &AppHandle) -> bool {
+    false
+}
+
+pub fn apply_low_memory_all(_app: &AppHandle, _run_gc: bool) {}
+
+pub fn restore_memory_level_global() {}
+
 pub fn init(_app: &AppHandle) {}
