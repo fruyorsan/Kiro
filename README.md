@@ -617,7 +617,12 @@ bun run tauri dev
 
 `bun run tauri build` makes a release build. Before a pull request, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## What's new in 1.20.52
+## What's new in 1.20.53
+
+- **Top-notch &amp; theme opening animation parity.** Restored the full
+  `v1.20.51` live vine/ornament opening pipeline (full contour detail, tapered
+  masks, pre-mounted dynamic SVG, grow-only canvas, fast animation resync) while
+  keeping Windows 11 occlusion fixes and full 60 FPS active themes.
 
 - **Persistent Clipboard History (Win+V style).** Clipboard history now persists
   to disk (`clipboard-history.json`) across restarts, expands to 100 entries

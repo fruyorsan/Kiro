@@ -317,8 +317,8 @@ const DRIFT_BIN_PX = 2;
 const PERIM_PAD = 18;
 const STATIC_PAD_X = 36;
 const STATIC_PAD_Y = 56;
-const RASTER_CACHE_MAX = 4;
-const MOTION_PAINT_MS = 28;
+const RASTER_CACHE_MAX = 12;
+const MOTION_PAINT_MS = 26;
 
 const BUILTIN_VINE_FILTERS: Partial<Record<SeasonEffect, string>> = {
   gilded: "drop-shadow(0 0 5px rgba(255, 200, 90, 0.4))",
@@ -442,7 +442,7 @@ async function rasterizeSvgToCanvas(
  * this rate paints them a dozen times a second instead of a hundred and twenty;
  * at these speeds nothing about the motion changes to the eye.
  */
-const AMBIENT_STEP_MS = 1000 / 20;
+const AMBIENT_STEP_MS = 1000 / 16;
 const AMBIENT_STEP_BATTERY_MS = 1000 / 10;
 const AMBIENT_STEP_IDLE_MS = 1000 / 4;
 
@@ -469,14 +469,14 @@ const AMBIENT_SETTLE_MS = 180;
  * window), and the CSS animations it defines are created later, outside the
  * one-shot capture.
  */
-const AMBIENT_RESYNC_MS = 15_000;
+const AMBIENT_RESYNC_MS = 1000;
 
 /**
  * How often the pet's CSS animations are re-collected. They are paused by the
  * stylesheet and advanced by hand in `stepPetAnim`, so newly created ones (a
  * mood class, a re-rendered pet SVG) never run at display rate in between.
  */
-const PET_ANIM_REFRESH_MS = 12_000;
+const PET_ANIM_REFRESH_MS = 250;
 
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -2204,10 +2204,6 @@ export const SeasonLayer = memo(function SeasonLayer({
     motionW: number;
     motionH: number;
     motionCornersKey: string;
-    motionCanvasKey: string;
-    motionCanvasW: number;
-    motionCanvasH: number;
-    motionMode: "none" | "canvas" | "svg";
     lastMotionPaintAt: number;
     motionStartedAt: number;
     lastCornerReadAt: number;
@@ -2401,10 +2397,6 @@ export const SeasonLayer = memo(function SeasonLayer({
     motionW: -1,
     motionH: -1,
     motionCornersKey: "",
-    motionCanvasKey: "",
-    motionCanvasW: -1,
-    motionCanvasH: -1,
-    motionMode: "none",
     lastMotionPaintAt: 0,
     motionStartedAt: 0,
     lastCornerReadAt: 0,
@@ -2613,14 +2605,11 @@ export const SeasonLayer = memo(function SeasonLayer({
     const sim = simRef.current;
     const needW = Math.max(1, Math.round(minCssW * dpr));
     const needH = Math.max(1, Math.round(minCssH * dpr));
-    if (
-      sim.canvasDpr !== dpr ||
-      perimCanvas.width < needW ||
-      perimCanvas.height < needH ||
-      perimCanvas.width * perimCanvas.height > needW * needH * 1.8
-    ) {
-      perimCanvas.width = needW;
-      perimCanvas.height = needH;
+    if (sim.canvasDpr !== dpr || perimCanvas.width < needW || perimCanvas.height < needH) {
+      const nextW = sim.canvasDpr !== dpr ? needW : Math.max(perimCanvas.width, needW);
+      const nextH = sim.canvasDpr !== dpr ? needH : Math.max(perimCanvas.height, needH);
+      perimCanvas.width = nextW;
+      perimCanvas.height = nextH;
       sim.canvasDpr = dpr;
     }
     perimCanvas.style.width = `${perimCanvas.width / dpr}px`;
@@ -2703,14 +2692,13 @@ export const SeasonLayer = memo(function SeasonLayer({
       sim.ornaments = anims;
       sim.ornGen = sim.perimGen;
       sim.ornAt = now;
-      sim.ornCheckAt = now + AMBIENT_RESYNC_MS;
+      sim.ornCheckAt = now + (anims.length === 0 ? 120 : AMBIENT_RESYNC_MS);
     }
   };
 
   const exitMotionMode = (keepLiveFallback = false) => {
     const sim = simRef.current;
     sim.isMotionActive = false;
-    sim.motionMode = "none";
     sim.motionStartedAt = 0;
     sim.motionW = -1;
     sim.motionH = -1;
@@ -2718,10 +2706,7 @@ export const SeasonLayer = memo(function SeasonLayer({
     sim.pendingRasterW = -1;
     sim.pendingRasterH = -1;
     layerRef.current?.classList.remove("is-resizing");
-    if (perimeterCanvasRef.current) {
-      perimeterCanvasRef.current.style.transform = "";
-      perimeterCanvasRef.current.style.willChange = "";
-    }
+    if (perimeterCanvasRef.current) perimeterCanvasRef.current.style.transform = "";
     if (perimeterSvgRef.current) perimeterSvgRef.current.style.transform = "";
     if (!keepLiveFallback) {
       if (liveStaticGroupRef.current) {
@@ -2741,10 +2726,6 @@ export const SeasonLayer = memo(function SeasonLayer({
       prepareDynamicDomTimerRef.current = 0;
     }
     exitMotionMode();
-    sim.motionCanvasKey = "";
-    sim.motionCanvasW = -1;
-    sim.motionCanvasH = -1;
-    sim.motionMode = "none";
     const perimCanvas = perimeterCanvasRef.current;
     if (perimCanvas) {
       const ctx = perimCanvas.getContext("2d");
@@ -2754,7 +2735,6 @@ export const SeasonLayer = memo(function SeasonLayer({
       }
       perimCanvas.style.opacity = "0";
       perimCanvas.style.transform = "";
-      perimCanvas.style.willChange = "";
     }
     const perimSvg = perimeterSvgRef.current;
     if (perimSvg) {
@@ -2772,43 +2752,6 @@ export const SeasonLayer = memo(function SeasonLayer({
     sim.lastPaintW = -1;
     sim.lastPaintH = -1;
     sim.lastPerimKey = "";
-  };
-
-  const blitCanvasEntry = (
-    entry: RasterEntry,
-    entryKey: string,
-    dpr: number
-  ): boolean => {
-    const perimCanvas = perimeterCanvasRef.current;
-    if (!entry.canvas || !perimCanvas) return false;
-    const sim = simRef.current;
-    if (
-      sim.motionCanvasKey !== entryKey ||
-      sim.canvasDpr !== dpr ||
-      perimCanvas.style.opacity !== "1"
-    ) {
-      const ctx = ensureDisplayCanvas(entry.cssW, entry.cssH, dpr);
-      if (!ctx) return false;
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.clearRect(0, 0, perimCanvas.width, perimCanvas.height);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.drawImage(
-        entry.canvas,
-        0,
-        0,
-        entry.canvas.width,
-        entry.canvas.height,
-        0,
-        0,
-        entry.cssW,
-        entry.cssH
-      );
-      perimCanvas.style.opacity = "1";
-      sim.motionCanvasKey = entryKey;
-      sim.motionCanvasW = entry.w;
-      sim.motionCanvasH = entry.h;
-    }
-    return true;
   };
 
   // Real live procedural vine opening/closing on `liveStaticSvg`, throttled to
@@ -2830,7 +2773,6 @@ export const SeasonLayer = memo(function SeasonLayer({
       if (perimeterCanvasRef.current) perimeterCanvasRef.current.style.opacity = "0";
       if (perimeterSvgRef.current) perimeterSvgRef.current.style.visibility = "hidden";
     }
-    sim.motionMode = "svg";
 
     const dw = Math.abs(w - sim.motionW);
     const dh = Math.abs(h - sim.motionH);
@@ -2946,7 +2888,7 @@ export const SeasonLayer = memo(function SeasonLayer({
     const tCorners = hasTarget
       ? resolveCorners(tW, tH, radius, targetCornersRef.current ?? hostCorners)
       : sim.corners;
-    const atTarget = hasTarget && Math.abs(w - tW) <= 2.5 && Math.abs(h - tH) <= 2.5;
+    const atTarget = hasTarget && Math.abs(w - tW) <= 1.25 && Math.abs(h - tH) <= 1.25;
     const perimShape = `${season}|${edge}|${openBottom ? 1 : 0}|${packVer}|${Math.round(sim.corners.tl / 2)},${Math.round(sim.corners.tr / 2)},${Math.round(sim.corners.br / 2)},${Math.round(sim.corners.bl / 2)}`;
 
     // During open/close springs: real live procedural vine animation (`paintMotionFrame`)
@@ -2962,6 +2904,21 @@ export const SeasonLayer = memo(function SeasonLayer({
         Math.abs(h - sim.lastPaintH) >= 0.6 ||
         perimShape !== sim.lastPerimShape;
       if (!sim.isMotionActive && !movedFromSettled) return;
+
+      // Pre-mount hidden dynamicSvg once targetEntry is cached so landing has 0ms innerHTML cost.
+      if (hasTarget) {
+        const targetKey = `${season}|${tW}|${tH}|${Math.round(tCorners.tl / 2)},${Math.round(tCorners.tr / 2)},${Math.round(tCorners.br / 2)},${Math.round(tCorners.bl / 2)}|${edge}|${openBottom ? 1 : 0}|${packVer}|${dpr}`;
+        const targetEntry = rasterCacheRef.current.get(targetKey);
+        if (targetEntry && targetEntry.dynamicSvg && sim.preparedDynamicKey !== targetKey && prepareDynamicDomTimerRef.current === 0) {
+          const targetSeason = season;
+          prepareDynamicDomTimerRef.current = window.setTimeout(() => {
+            prepareDynamicDomTimerRef.current = 0;
+            if (simRef.current.isMotionActive && simRef.current.season === targetSeason) {
+              mountDynamicSvg(targetEntry, targetKey, targetSeason, false);
+            }
+          }, 135);
+        }
+      }
 
       paintMotionFrame(w, h, season);
       return;
@@ -2989,7 +2946,25 @@ export const SeasonLayer = memo(function SeasonLayer({
         prepareDynamicDomTimerRef.current = 0;
       }
       if (cached.canvas) {
-        blitCanvasEntry(cached, perimKey, dpr);
+        const ctx = ensureDisplayCanvas(cached.cssW, cached.cssH, dpr);
+        const perimCanvas = perimeterCanvasRef.current;
+        if (ctx && perimCanvas) {
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.clearRect(0, 0, perimCanvas.width, perimCanvas.height);
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.drawImage(
+            cached.canvas,
+            0,
+            0,
+            cached.canvas.width,
+            cached.canvas.height,
+            0,
+            0,
+            cached.cssW,
+            cached.cssH
+          );
+          perimCanvas.style.opacity = "1";
+        }
         mountDynamicSvg(cached, perimKey, season, true);
         exitMotionMode();
       } else {
@@ -3014,7 +2989,7 @@ export const SeasonLayer = memo(function SeasonLayer({
       if (!ready || pausedRef.current || simRef.current.season !== requestedSeason) return;
       const lw = simRef.current.liveW || layerRef.current?.clientWidth || qW;
       const lh = simRef.current.liveH || layerRef.current?.clientHeight || qH;
-      if (Math.abs(lw - qW) <= 2.5 && Math.abs(lh - qH) <= 2.5) {
+      if (Math.abs(lw - qW) <= 2 && Math.abs(lh - qH) <= 2) {
         paintLiveRef.current(qW, qH, qCorners, true);
       }
     });
@@ -3035,9 +3010,6 @@ export const SeasonLayer = memo(function SeasonLayer({
     simRef.current.liveH = 0;
     simRef.current.lastMoveW = 0;
     simRef.current.lastMoveH = 0;
-    simRef.current.motionCanvasKey = "";
-    simRef.current.motionCanvasW = -1;
-    simRef.current.motionCanvasH = -1;
     exitMotionMode();
     const el = layerRef.current;
     if (!el) return;
@@ -3282,37 +3254,20 @@ export const SeasonLayer = memo(function SeasonLayer({
     const curW = simRef.current.liveW || layerRef.current?.clientWidth || 0;
     const curH = simRef.current.liveH || layerRef.current?.clientHeight || 0;
     const willAnimate = curW >= 36 && curH >= 20 && (Math.abs(curW - qW) > 3 || Math.abs(curH - qH) > 3);
-    let cancelled = false;
-    let timer = 0;
     const kick = () => {
-      if (cancelled) return;
-      if (
-        simRef.current.isMotionActive &&
-        performance.now() - simRef.current.motionStartedAt < 450
-      ) {
-        timer = window.setTimeout(kick, 120);
-        return;
-      }
       void ensureRasterEntry(requestedSeason, qW, qH, c, targetKey, dpr).then((ready) => {
-        if (cancelled || !ready || pausedRef.current || simRef.current.season !== requestedSeason) return;
+        if (!ready || pausedRef.current || simRef.current.season !== requestedSeason) return;
         const lw = simRef.current.liveW || layerRef.current?.clientWidth || qW;
         const lh = simRef.current.liveH || layerRef.current?.clientHeight || qH;
-        const isLanded = Math.abs(lw - qW) <= 2.5 && Math.abs(lh - qH) <= 2.5;
+        const isLanded = Math.abs(lw - qW) <= 1.25 && Math.abs(lh - qH) <= 1.25;
         paintLiveRef.current(lw, lh, simRef.current.hostCorners, isLanded);
       });
     };
     if (willAnimate) {
-      timer = window.setTimeout(kick, 260);
-      return () => {
-        cancelled = true;
-        window.clearTimeout(timer);
-      };
+      const timer = window.setTimeout(kick, 115);
+      return () => window.clearTimeout(timer);
     }
     kick();
-    return () => {
-      cancelled = true;
-      if (timer) window.clearTimeout(timer);
-    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     targetBoxW,
@@ -3368,20 +3323,14 @@ export const SeasonLayer = memo(function SeasonLayer({
         }
       }
       const c = resolveCorners(qW, qH, radius, explicitCorners);
-      const epDelay = 250 + idx * 450;
-      const runPrewarm = () => {
+      const epDelay = idx === 0 ? 80 : idx === 1 ? 150 : 240 + (idx - 2) * 110;
+      const timer = window.setTimeout(() => {
         if (cancelled) return;
-        if (simRef.current.isMotionActive) {
-          const retry = window.setTimeout(runPrewarm, 350);
-          timers.push(retry);
-          return;
-        }
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
         const perimKey = `${season}|${qW}|${qH}|${Math.round(c.tl / 2)},${Math.round(c.tr / 2)},${Math.round(c.br / 2)},${Math.round(c.bl / 2)}|${edge}|${openBottom ? 1 : 0}|${packVer}|${dpr}`;
         if (rasterCacheRef.current.has(perimKey)) return;
         void ensureRasterEntry(season, qW, qH, c, perimKey, dpr);
-      };
-      const timer = window.setTimeout(runPrewarm, epDelay);
+      }, epDelay);
       timers.push(timer);
     });
 
@@ -3856,10 +3805,10 @@ export const SeasonLayer = memo(function SeasonLayer({
 
   useEffect(() => {
     if (!season || effectivePaused) {
-      if (effectivePaused && rasterCacheRef.current.size > 2) {
+      if (effectivePaused && rasterCacheRef.current.size > 4) {
         const keepKey = simRef.current.lastPerimKey;
         for (const [k, entry] of Array.from(rasterCacheRef.current.entries())) {
-          if (rasterCacheRef.current.size <= 2) break;
+          if (rasterCacheRef.current.size <= 4) break;
           if (k === keepKey) continue;
           freeRasterEntry(entry);
           rasterCacheRef.current.delete(k);
@@ -4068,10 +4017,10 @@ export const SeasonLayer = memo(function SeasonLayer({
         (window as { __kiroIdleState?: { frozen?: boolean } }).__kiroIdleState?.frozen
       );
       const batteryLow = isBatteryLite();
-      if ((idleFrozen || batteryLow) && rasterCacheRef.current.size > 2) {
+      if ((idleFrozen || batteryLow) && rasterCacheRef.current.size > 4) {
         const keepKey = simRef.current.lastPerimKey;
         for (const [k, entry] of Array.from(rasterCacheRef.current.entries())) {
-          if (rasterCacheRef.current.size <= 2) break;
+          if (rasterCacheRef.current.size <= 4) break;
           if (k === keepKey) continue;
           freeRasterEntry(entry);
           rasterCacheRef.current.delete(k);

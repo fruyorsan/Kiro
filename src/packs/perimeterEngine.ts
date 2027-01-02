@@ -264,7 +264,7 @@ function renderVineGarland(
   const { samplePerimeter, seededNoise, clamp } = helpers;
 
   const vineClosed = spanLen >= total - 0.5;
-  const step = motionLite ? 7.0 : 2.5;
+  const step = 2.5;
   const segCount = Math.max(48, Math.round(spanLen / step));
   const aPts: { x: number; y: number; zone: string }[] = [];
   const bPts: { x: number; y: number }[] = [];
@@ -358,8 +358,8 @@ function renderVineGarland(
     const chord = Math.hypot(B.x - A.x, B.y - A.y);
     if (o0 >= 0.995 && o1 >= 0.995) {
       stemChunks.push(`<g>${layers}</g>`);
-    } else if (motionLite || chord < 0.6) {
-      stemChunks.push(`<g opacity="${(motionLite ? (o0 + o1) * 0.5 : Math.max(o0, o1)).toFixed(3)}">${layers}</g>`);
+    } else if (chord < 0.6) {
+      stemChunks.push(`<g opacity="${Math.max(o0, o1).toFixed(3)}">${layers}</g>`);
     } else {
       const k = stemDefs.length;
       const gid = `sv${uid}-${k}`;
@@ -830,9 +830,8 @@ function renderVineGarland(
 
   // Stem foliage pass
   {
-    const baseLeafStep = Math.max(4, Number(bp.spacing.leafStep) || 12);
-    const safeLeafStep = motionLite ? Math.max(16, baseLeafStep * 2.2) : baseLeafStep;
-    const leafCount = Math.min(motionLite ? 48 : 200, Math.max(3, Math.round(spanLen / safeLeafStep)));
+    const safeLeafStep = Math.max(4, Number(bp.spacing.leafStep) || 12);
+    const leafCount = Math.min(200, Math.max(3, Math.round(spanLen / safeLeafStep)));
     for (let li = 0; li < leafCount; li++) {
       const t = (li + 0.2 + seededNoise(li, 601) * 0.6) / leafCount;
       const leafDensity = growthProfile ? growthProfile(t) : 1;
@@ -1369,7 +1368,7 @@ function renderAtelierFrame(
   const innerOff = rail.innerOffset || 2.8;
   const tickStep = Math.max(8, rail.tickStep || 12);
 
-  const step = motionLite ? 7.5 : 3.0;
+  const step = 3.0;
   const segCount = Math.max(28, Math.round(frameLen / step));
   const outerPts: string[] = [];
   const innerPts: string[] = [];
@@ -1413,7 +1412,7 @@ function renderAtelierFrame(
       cornerRunStart = -1;
     }
 
-    if (!motionLite && localD >= nextTick && localD < frameLen - 10) {
+    if (localD >= nextTick && localD < frameLen - 10) {
       const major = tickIdx % 4 === 0;
       const baseOriginX = holoOff > 0 ? hx : s.x;
       const baseOriginY = holoOff > 0 ? hy : s.y;
@@ -1433,7 +1432,7 @@ function renderAtelierFrame(
       nextTick += tickStep;
     }
 
-    if (!motionLite && holoOff > 0 && localD >= nextStrut && localD < frameLen - 20) {
+    if (holoOff > 0 && localD >= nextStrut && localD < frameLen - 20) {
       if (Math.abs(frac - 0.5) > 0.055) {
         struts.push(
           `<line x1="${fmt(s.x)}" y1="${fmt(s.y)}" x2="${fmt(hx)}" y2="${fmt(hy)}" stroke="${holoColor}" stroke-width="0.48" opacity="0.52"/>` +

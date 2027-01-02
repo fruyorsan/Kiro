@@ -55,7 +55,7 @@ html.perf-lite .season-layer {
    to the cached canvas is visually seamless. */
 .season-perimeter-motion,
 .season-perimeter-motion * {
-  animation: none !important;
+  animation-play-state: paused !important;
 }
 
 .season-perimeter-dynamic {

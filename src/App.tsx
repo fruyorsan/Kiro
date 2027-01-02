@@ -4145,6 +4145,7 @@ function App() {
   const prewarmNotchBoxes = useMemo(() => {
     const topR = isImpacted && !notchBottomRight ? 0 : 18;
     const defaultCorners = { tl: topR, tr: topR, br: 18, bl: 18 };
+    const calCorners = { tl: topR, tr: topR, br: 28, bl: 28 };
     const boxes: Array<{ w: number; h: number; corners: { tl: number; tr: number; br: number; bl: number } }> = [];
     const seen = new Set<string>();
     const addBox = (w: number, h: number, corners: { tl: number; tr: number; br: number; bl: number }) => {
@@ -4157,38 +4158,54 @@ function App() {
       boxes.push({ w: rw, h: rh, corners });
     };
 
-    // Smart idle prewarm for the 3 hottest Notch states (deduplicated) to keep
-    // GPU canvas VRAM low while ensuring instant landing on common panels.
+    const totalWidgets = statusWidgets.left.length + statusWidgets.right.length;
+    const ccW = Math.max(390, Math.min(200 + totalWidgets * 65, 480)) + dualClockExtra;
+    const tileRows = Math.ceil(ccResolved.tiles.length / 2);
+    const tilesH = tileRows ? tileRows * 42 + (tileRows - 1) * 10 + 14 : 0;
+    const buttonsH = ccResolved.buttons.length ? 44 : 0;
+    const slidersH = ccResolved.sliders.length ? ccResolved.sliders.length * 22 + (ccResolved.sliders.length - 1) * 12 + 14 : 0;
+    const ccH = Math.max(220, 46 + tilesH + buttonsH + slidersH);
+
     let pillW = 140 + dualClockExtra;
     if (clockSeconds) pillW += 34;
     if (isPomoNotchBadge) pillW += 68;
     addBox(pillW, 36, defaultCorners);
 
-    let activePillW = pillW + (agentWings ? (isMusicMode ? 24 : 34) : 0);
+    let activePillW = 140 + dualClockExtra + (agentWings ? (isMusicMode ? 24 : 34) : 0);
+    if (clockSeconds) activePillW += 34;
+    if (isPomoNotchBadge) activePillW += 68;
     if (isMusicMode) {
       if (settingsVisualizerEnabled && isPlaying) activePillW += 30;
       if (settingsAlbumArtEnabled) activePillW += 30;
     }
     addBox(activePillW, 36, defaultCorners);
 
+    if (whatsNewOpen) {
+      addBox(420, 296, defaultCorners);
+    }
+
     if (panelControlCenter) {
-      const totalWidgets = statusWidgets.left.length + statusWidgets.right.length;
-      const ccW = Math.max(390, Math.min(200 + totalWidgets * 65, 480)) + dualClockExtra;
-      const tileRows = Math.ceil(ccResolved.tiles.length / 2);
-      const tilesH = tileRows ? tileRows * 42 + (tileRows - 1) * 10 + 14 : 0;
-      const buttonsH = ccResolved.buttons.length ? 44 : 0;
-      const slidersH = ccResolved.sliders.length ? ccResolved.sliders.length * 22 + (ccResolved.sliders.length - 1) * 12 + 14 : 0;
-      const ccH = Math.max(220, 46 + tilesH + buttonsH + slidersH);
       addBox(ccW, ccH, defaultCorners);
     }
 
-    if (boxes.length < 3) {
-      const musicExpW = mediaLayout === 'compact' ? 300 : 340;
-      const musicExpH = mediaLayout === 'compact' ? 132 : 120;
-      addBox(musicExpW, musicExpH, defaultCorners);
+    if (settingsMusicModeEnabled) {
+      const hasProgressBar = (mediaInfo.duration_ms ?? 0) > 0;
+      const mW = mediaLayout === 'compact' ? (lyricsOpen ? 364 : 300) : (lyricsOpen ? 372 : 340);
+      let mH = mediaLayout === 'compact' ? (hasProgressBar ? 132 : 116) : 120;
+      if (mediaLayout === 'compact' && compactVolumeExpanded) mH += 36;
+      if (lyricsOpen) mH += 104;
+      addBox(mW, mH, defaultCorners);
     }
 
-    return boxes.slice(0, 3);
+    if (settingsCalendarEnabled || showClockColumn) {
+      const calW = Math.max(calendarColumn && showClockColumn ? 480 : calendarColumn ? 310 : 270, 140 + dualClockExtra);
+      const calH = calendarColumn ? (caldav.connected ? 372 : 330) : 262;
+      addBox(calW, calH, calCorners);
+    }
+
+    addBox(Math.min(200 + totalWidgets * 65, 460) + dualClockExtra, 36, defaultCorners);
+
+    return boxes;
   }, [
     isImpacted,
     notchBottomRight,
@@ -4201,12 +4218,21 @@ function App() {
     clockSeconds,
     isPomoNotchBadge,
     panelControlCenter,
+    settingsMusicModeEnabled,
+    mediaInfo.duration_ms,
+    mediaLayout,
+    lyricsOpen,
+    compactVolumeExpanded,
+    settingsCalendarEnabled,
+    showClockColumn,
+    calendarColumn,
+    caldav.connected,
     agentWings,
     isMusicMode,
     settingsVisualizerEnabled,
     isPlaying,
     settingsAlbumArtEnabled,
-    mediaLayout,
+    whatsNewOpen,
   ]);
 
   return (

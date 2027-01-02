@@ -12,6 +12,68 @@
  * old behaviour (the published release body), so this file is never required.
  */
 export const RELEASE_NOTES: Record<string, Record<string, string[]>> = {
+  "1.20.53": {
+    en: [
+      "Persistent Clipboard History (Win+V style): saves up to 100 entries (32 KB each) to disk across restarts and protects pinned items from eviction.",
+      "FPS Boost overhaul: fixed the game_compat boosting deadlock, added kernel anti-cheat detection, automatic crash-safe Best Performance power mode, WebView suspension during games, and Win 11 DX12/VRR-safe profiles.",
+      "Windows 11 fixes: fixed notch theme occlusion, removed DWM corner clipping and 1px ghost borders, added Win 11 shell flyout support, and restored topmost Z-order instantly when Start/Search closes.",
+      "60 FPS themes, refined Dock hover wave, smoother live vine opening, and lower RAM footprint with tighter V8 limits and faster idle helper trimming.",
+    ],
+    tr: [
+      "Kalıcı Pano Geçmişi (Win+V gibi): 100 öğe ve 32 KB boyut sınırıyla yeniden başlatmalarda kaybolmaz; sabitlenen öğeler asla silinmez.",
+      "FPS Boost yenilemesi: game_compat çakışması giderildi, kernel anti-cheat algılama, çökme korumalı otomatik En İyi Performans güç modu, oyun sırasında WebView askıya alma ve Win 11 DX12/VRR uyumlu profiller eklendi.",
+      "Windows 11 düzeltmeleri: çentik tema görünmeme sorunu, DWM köşe kırpma ve 1px kenarlık, Win 11 kabuk açılırları ve Başlat/Arama kapanınca anında üste alma düzeltildi.",
+      "60 FPS akıcı temalar, dengeli Dock hover dalga animasyonu, canlı sarmaşık açılışı ve daha düşük RAM tüketimi.",
+    ],
+    de: [
+      "Dauerhafter Zwischenablageverlauf (wie Win+V): speichert bis zu 100 Einträge (je 32 KB) über Neustarts hinweg und schützt angepinnte Einträge.",
+      "FPS-Boost-Überarbeitung: game_compat-Blockade behoben, Anti-Cheat-Erkennung, automatischer Best-Performance-Energiemodus, WebView-Pause im Spiel und Win-11-DX12/VRR-Profile.",
+      "Windows-11-Korrekturen: Notch-Theme-Occlusion, DWM-Ecken/1px-Rahmen, Win-11-Shell-Flyouts und sofortiges Topmost-Wiederherstellen behoben.",
+      "60-FPS-Themes, verfeinerte Dock-Hover-Welle, flüssigere Ranken-Animation und geringerer RAM-Verbrauch.",
+    ],
+    es: [
+      "Historial del portapapeles persistente (estilo Win+V): guarda hasta 100 elementos (32 KB c/u) tras reiniciar y protege los fijados.",
+      "Mejora de FPS Boost: corregido el bloqueo con game_compat, detección de anti-cheat, modo Máximo rendimiento automático, suspensión de WebView y perfiles Win 11 DX12/VRR.",
+      "Correcciones de Windows 11: oclusión de temas en el notch, esquinas/bordes DWM de 1px, menús de Windows 11 y restauración inmediata al frente.",
+      "Temas a 60 FPS, ola de hover en el Dock más suave, animación de enredadera en vivo y menor consumo de RAM.",
+    ],
+    fr: [
+      "Historique du presse-papiers persistant (style Win+V) : jusqu'à 100 éléments (32 Ko) conservés au redémarrage avec protection des épinglés.",
+      "Refonte FPS Boost : blocage game_compat corrigé, détection anti-cheat, mode Hautes performances automatique, suspension WebView en jeu et profils Win 11 DX12/VRR.",
+      "Corrections Windows 11 : occlusion des thèmes du notch, coins/bordures DWM 1px, volets Windows 11 et remise au premier plan instantanée.",
+      "Thèmes à 60 FPS, vague de survol du Dock affinée, animation de liane fluide et consommation RAM réduite.",
+    ],
+    pt: [
+      "Histórico persistente da área de transferência (estilo Win+V): até 100 itens (32 KB) salvos após reiniciar com proteção para fixados.",
+      "Reformulação do FPS Boost: bloqueio game_compat corrigido, detecção anti-cheat, modo Melhor Desempenho automático, suspensão de WebView e perfis Win 11 DX12/VRR.",
+      "Correções do Windows 11: oclusão de temas no notch, cantos/bordas DWM de 1px, painéis Win 11 e restauração imediata no topo.",
+      "Temas a 60 FPS, onda de hover do Dock refinada, animação de vinha fluida e menor uso de RAM.",
+    ],
+    ru: [
+      "Постоянная история буфера обмена (как Win+V): до 100 записей (по 32 КБ) сохраняются после перезапуска, закреплённые не удаляются.",
+      "Обновление FPS Boost: исправлена блокировка game_compat, определение античита, авторежим Максимальной производительности, приостановка WebView и профили Win 11 DX12/VRR.",
+      "Исправления Windows 11: перекрытие тем выреза, углы/рамка DWM 1px, меню оболочки Win 11 и мгновенный возврат поверх окон.",
+      "Темы 60 FPS, плавная волна при наведении в Dock, живая анимация лозы и сниженное потребление ОЗУ.",
+    ],
+    zh: [
+      "持久化剪贴板历史（类似 Win+V）：最多保存 100 条记录（每条 32 KB），重启后不丢失，固定项不会被清除。",
+      "FPS Boost 全面升级：修复 game_compat 阻塞、新增内核反作弊检测、自动切换最佳性能电源模式、游戏中挂起 WebView 及 Win 11 DX12/VRR 安全配置。",
+      "Windows 11 修复：修复刘海主题遮挡、DWM 圆角裁剪与 1px 边框、Win 11 系统菜单兼容以及关闭开始/搜索后立即置顶。",
+      "60 FPS 流畅主题、优化的 Dock 悬停波浪动画、更顺滑的藤蔓展开效果及更低的内存占用。",
+    ],
+    ja: [
+      "永続クリップボード履歴（Win+V 風）：最大 100 件（各 32 KB）を再起動後も保持し、ピン留め項目を削除から保護。",
+      "FPS Boost 強化：game_compat の競合修正、カーネルアンチチート検出、自動ベストパフォーマンス電源モード、ゲーム中の WebView 停止、Win 11 DX12/VRR 対応。",
+      "Windows 11 修正：ノッチテーマの非表示バグ、DWM の角丸クリップ/1px 枠線、Win 11 シェルフライアウト対応、即時最前面復帰。",
+      "60 FPS テーマ、洗練された Dock ホバーウェーブ、滑らかなツタ演出、RAM 使用量の削減。",
+    ],
+    ko: [
+      "영구 클립보드 기록(Win+V 스타일): 최대 100개 항목(각 32 KB)을 재시작 후에도 저장하며 고정 항목은 삭제되지 않습니다.",
+      "FPS Boost 개편: game_compat 충돌 수정, 커널 안티치트 감지, 자동 최고 성능 전원 모드, 게임 중 WebView 일시 중지 및 Win 11 DX12/VRR 프로필 지원.",
+      "Windows 11 수정: 노치 테마 가림 오류, DWM 모서리/1px 테두리 제거, Win 11 셸 플라이아웃 지원 및 즉시 최상위 복원.",
+      "60 FPS 테마, 개선된 Dock 호버 웨이브, 부드러운 덩굴 애니메이션 및 메모리 사용량 절감.",
+    ],
+  },
   "1.20.52": {
     en: [
       "Persistent Clipboard History (Win+V style): saves up to 100 entries (32 KB each) to disk across restarts and protects pinned items from eviction.",
