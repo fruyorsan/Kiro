@@ -5506,7 +5506,11 @@ pub fn wire_window_events(app: &AppHandle, window: &tauri::WebviewWindow, kind: 
                         let h = app_for_events.clone();
                         tauri::async_runtime::spawn(async move {
                             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                            register_appbar(w);
+                            if let Ok(hwnd) = w.hwnd() {
+                                crate::utils::disable_win11_dwm_frame(hwnd);
+                            }
+                            register_appbar(w.clone());
+                            let _ = h.emit_to(w.label(), "notch-geometry-changed", ());
                             sync_overlays(&h);
                         });
                     }
@@ -6081,7 +6085,7 @@ mod tests {
 
     #[test]
     fn shell_launchers_are_recognized_without_translated_window_titles() {
-        for exe in ["SearchApp.exe", "SearchUI.exe", "SearchHost.exe", "StartMenuExperienceHost.exe", "ShellExperienceHost.exe"] {
+        for exe in ["SearchApp.exe", "SearchUI.exe", "SearchHost.exe", "StartMenuExperienceHost.exe", "ShellExperienceHost.exe", "ShellHost.exe", "Widgets.exe"] {
             assert!(is_windows_shell_launcher_process(&format!(r"C:\Windows\SystemApps\{}", exe)));
         }
         assert!(!is_windows_shell_launcher_process(r"C:\Windows\explorer.exe"));

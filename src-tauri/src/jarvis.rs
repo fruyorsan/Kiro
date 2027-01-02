@@ -27,8 +27,8 @@ const TARGET_SAMPLE_RATE: u32 = 16_000;
 const MAX_RECORD_SECS: u64 = 20;
 const MIN_WAV_BYTES: usize = 3_200;
 const VAD_THRESHOLD: f32 = 0.011;
-const VAD_SILENCE_STOP: Duration = Duration::from_millis(780);
-const VAD_SILENCE_STOP_BRIEF: Duration = Duration::from_millis(1100);
+const VAD_SILENCE_STOP: Duration = Duration::from_millis(500);
+const VAD_SILENCE_STOP_BRIEF: Duration = Duration::from_millis(780);
 const TOKEN_REFRESH_MARGIN_SECS: u64 = 60;
 
 const WHISPER_BIN_URL: &str =
@@ -1040,45 +1040,36 @@ fn is_whisper_hallucination(text: &str) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// Studio Neural TTS (Multilingual neural voices + 96kbps + retry + OpenAI FB)
+// Signature 2008-2013 Iron Man J.A.R.V.I.S. Neural Voice (single canonical voice)
 // ---------------------------------------------------------------------------
 
-fn select_edge_voices(persona: &str, eff_lang: &str) -> [&'static str; 2] {
-    match persona.trim().to_ascii_lowercase().as_str() {
-        "brian" => {
-            if eff_lang == "en" {
-                [
-                    "Microsoft Server Speech Text to Speech Voice (en-GB, OliverNeural)",
-                    "Microsoft Server Speech Text to Speech Voice (en-US, BrianMultilingualNeural)",
-                ]
-            } else {
-                [
-                    "Microsoft Server Speech Text to Speech Voice (en-US, BrianMultilingualNeural)",
-                    "Microsoft Server Speech Text to Speech Voice (en-US, AndrewMultilingualNeural)",
-                ]
-            }
+struct JarvisVoiceProfile {
+    voices: [&'static str; 2],
+    pitch: i32,
+    rate: i32,
+}
+
+fn select_jarvis_voice_profile(eff_lang: &str) -> JarvisVoiceProfile {
+    if eff_lang == "en" {
+        // Refined, calm British RP butler tone (Paul Bettany 2008-2013 vibe).
+        JarvisVoiceProfile {
+            voices: [
+                "Microsoft Server Speech Text to Speech Voice (en-GB, RyanNeural)",
+                "Microsoft Server Speech Text to Speech Voice (en-GB, OliverNeural)",
+            ],
+            pitch: -4,
+            rate: 2,
         }
-        "ava" => [
-            "Microsoft Server Speech Text to Speech Voice (en-US, AvaMultilingualNeural)",
-            "Microsoft Server Speech Text to Speech Voice (en-US, EmmaMultilingualNeural)",
-        ],
-        "classic" => {
-            if eff_lang == "en" {
-                [
-                    "Microsoft Server Speech Text to Speech Voice (en-GB, OliverNeural)",
-                    "Microsoft Server Speech Text to Speech Voice (en-US, AndrewMultilingualNeural)",
-                ]
-            } else {
-                [
-                    "Microsoft Server Speech Text to Speech Voice (tr-TR, AhmetNeural)",
-                    "Microsoft Server Speech Text to Speech Voice (en-US, AndrewMultilingualNeural)",
-                ]
-            }
+    } else {
+        // Deep, calm, authoritative native Turkish dub baritone (no foreign accent).
+        JarvisVoiceProfile {
+            voices: [
+                "Microsoft Server Speech Text to Speech Voice (tr-TR, AhmetNeural)",
+                "Microsoft Server Speech Text to Speech Voice (en-US, BrianMultilingualNeural)",
+            ],
+            pitch: -6,
+            rate: 4,
         }
-        _ => [
-            "Microsoft Server Speech Text to Speech Voice (en-US, AndrewMultilingualNeural)",
-            "Microsoft Server Speech Text to Speech Voice (en-US, BrianMultilingualNeural)",
-        ],
     }
 }
 
@@ -1116,7 +1107,7 @@ fn ensure_edge_tts_actor() -> tokio::sync::mpsc::Sender<EdgeTtsJob> {
 
             // Warm TCP+TLS+WebSocket handshake immediately so the first reply
             // speaks without paying a cold connect round-trip.
-            let mut conn = match tokio::time::timeout(Duration::from_millis(3200), connect_async()).await {
+            let mut conn = match tokio::time::timeout(Duration::from_millis(2200), connect_async()).await {
                 Ok(Ok(c)) => Some((c, Instant::now())),
                 _ => None,
             };
@@ -1135,7 +1126,7 @@ fn ensure_edge_tts_actor() -> tokio::sync::mpsc::Sender<EdgeTtsJob> {
                 if let Some((mut client, last_used)) = conn.take() {
                     if last_used.elapsed() < Duration::from_secs(24) {
                         match tokio::time::timeout(
-                            Duration::from_millis(4200),
+                            Duration::from_millis(2800),
                             client.synthesize(&job.ssml, &job.config),
                         )
                         .await
@@ -1164,7 +1155,7 @@ fn ensure_edge_tts_actor() -> tokio::sync::mpsc::Sender<EdgeTtsJob> {
 
                 if result.is_none() {
                     let fresh = match tokio::time::timeout(
-                        Duration::from_millis(3200),
+                        Duration::from_millis(2200),
                         connect_async(),
                     )
                     .await
@@ -1176,7 +1167,7 @@ fn ensure_edge_tts_actor() -> tokio::sync::mpsc::Sender<EdgeTtsJob> {
                     match fresh {
                         Ok(mut client) => {
                             match tokio::time::timeout(
-                                Duration::from_millis(4500),
+                                Duration::from_millis(3000),
                                 client.synthesize(&job.ssml, &job.config),
                             )
                             .await
@@ -1227,7 +1218,7 @@ fn shutdown_edge_tts_actor() {
 async fn synthesize_edge_neural_mp3(
     text: &str,
     lang: &str,
-    persona: &str,
+    _persona: &str,
 ) -> Result<Vec<u8>, String> {
     use msedge_tts::tts::SpeechConfig;
 
@@ -1237,17 +1228,17 @@ async fn synthesize_edge_neural_mp3(
         return Err("edge_tts_empty_text".to_string());
     }
     let safe_ssml = escape_ssml_xml(&spoken);
-    let voices = select_edge_voices(persona, eff_lang);
+    let profile = select_jarvis_voice_profile(eff_lang);
     let audio_format = "audio-24khz-48kbitrate-mono-mp3";
     let tx = ensure_edge_tts_actor();
 
     let mut last_err = String::from("edge_tts_failed");
-    for voice_name in voices {
+    for voice_name in profile.voices {
         let config = SpeechConfig {
             voice_name: voice_name.to_string(),
             audio_format: audio_format.to_string(),
-            pitch: 0,
-            rate: 0,
+            pitch: profile.pitch,
+            rate: profile.rate,
             volume: 0,
         };
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
@@ -1265,8 +1256,8 @@ async fn synthesize_edge_neural_mp3(
                 config: SpeechConfig {
                     voice_name: voice_name.to_string(),
                     audio_format: audio_format.to_string(),
-                    pitch: 0,
-                    rate: 0,
+                    pitch: profile.pitch,
+                    rate: profile.rate,
                     volume: 0,
                 },
                 reply: r_tx,
@@ -1275,7 +1266,7 @@ async fn synthesize_edge_neural_mp3(
                 last_err = "edge_tts_actor_closed".to_string();
                 continue;
             }
-            match tokio::time::timeout(Duration::from_secs(9), r_rx).await {
+            match tokio::time::timeout(Duration::from_millis(5500), r_rx).await {
                 Ok(Ok(Ok(bytes))) => return Ok(bytes),
                 Ok(Ok(Err(e))) => last_err = e,
                 Ok(Err(_)) => last_err = "edge_tts_reply_dropped".to_string(),
@@ -1283,7 +1274,7 @@ async fn synthesize_edge_neural_mp3(
             }
             continue;
         }
-        match tokio::time::timeout(Duration::from_secs(9), reply_rx).await {
+        match tokio::time::timeout(Duration::from_millis(5500), reply_rx).await {
             Ok(Ok(Ok(bytes))) => return Ok(bytes),
             Ok(Ok(Err(e))) => last_err = e,
             Ok(Err(_)) => last_err = "edge_tts_reply_dropped".to_string(),
@@ -1294,20 +1285,15 @@ async fn synthesize_edge_neural_mp3(
     Err(last_err)
 }
 
-async fn try_openai_tts_mp3(app: &AppHandle, text: &str, persona: &str) -> Option<Vec<u8>> {
+async fn try_openai_tts_mp3(app: &AppHandle, text: &str, _persona: &str) -> Option<Vec<u8>> {
     let key = read_local_setting(app, "kiro-ai-key-openai")?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(6))
         .build()
         .ok()?;
-    let voice = if persona.eq_ignore_ascii_case("ava") {
-        "nova"
-    } else {
-        "onyx"
-    };
     let payload = serde_json::json!({
         "model": "gpt-4o-mini-tts",
-        "voice": voice,
+        "voice": "onyx",
         "input": text,
         "response_format": "mp3"
     });
@@ -1515,7 +1501,7 @@ fn transcribe_with_whisper_cpp(
     let audio_ctx = raw_ctx.div_ceil(64).saturating_mul(64).clamp(384, 1500).to_string();
 
     let threads = std::thread::available_parallelism()
-        .map(|n| (n.get() / 2).clamp(2, 8).min(n.get()))
+        .map(|n| n.get().saturating_sub(2).clamp(2, 8).min(n.get()))
         .unwrap_or(4)
         .to_string();
 
@@ -2113,7 +2099,7 @@ fn build_local_jarvis_system_prompt(lang: &str, context: &serde_json::Value) -> 
         r#"- {"type":"widget","id":"clock"|"weather"|"system"|"media"|"note"|"water"|"calendar"|"pomodoro"|"prayer"}"#,
         r#"- {"type":"power","action":"lock"|"sleep"|"restart"|"shutdown"}"#,
         r#"- {"type":"open_settings"} | {"type":"open_notepad"} | {"type":"open_calendar"} | {"type":"open_lyrics"} | {"type":"open_drop"} | {"type":"show_desktop"} | {"type":"toggle_dock"}"#,
-        r#"- {"type":"set_theme","theme":"celestial"|"aurora"|"snow"|"gilded"|"eclipse"|"helios"|"rain"|"leaves"|"blossom"|"off"}"#,
+        r#"- {"type":"set_theme","theme":"celestial"|"wave"|"aurora"|"snow"|"gilded"|"eclipse"|"helios"|"rain"|"leaves"|"blossom"|"off"}"#,
         r#"- {"type":"set_style","style":"solid"|"frosted"|"liquid"|"material"|"obsidian"|"noir"}"#,
         r#"- {"type":"soundscape","channel":"rain"|"brown"|"fire"|"ocean"|"all","enabled":true|false}"#,
         r#"- {"type":"copy_clipboard","text":"string"}"#,
@@ -3123,7 +3109,8 @@ pub async fn jarvis_tts(
         });
     }
     let lang_str = lang.unwrap_or_else(|| "tr".to_string());
-    let persona = voice.unwrap_or_else(|| "andrew".to_string());
+    let persona = "jarvis".to_string();
+    let _ = voice;
     let cache_key = format!("{persona}|{lang_str}|{trimmed}");
 
     if let Ok(mut rt) = runtime().lock() {
@@ -3379,9 +3366,9 @@ mod tests {
         let mp3_en = tauri::async_runtime::block_on(synthesize_edge_neural_mp3(
             "All systems are online, sir. CPU is at 50%.",
             "en",
-            "classic",
+            "jarvis",
         ))
-        .expect("Edge Neural TTS OliverNeural EN should succeed");
+        .expect("Edge Neural TTS RyanNeural EN should succeed");
         assert!(mp3_en.len() > 1000, "EN MP3 unexpectedly short: {}", mp3_en.len());
     }
 

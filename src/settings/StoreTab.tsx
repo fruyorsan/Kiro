@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Boxes, Check, Cpu, Crown, Diamond, Eye, Flower2, Gem, Heart, KeyRound, LayoutGrid, Leaf, Moon, PawPrint, RefreshCw, Skull, Snowflake, Sparkles, Square, Sun, Sunset, Trash2, Wand2, Waves, Wine } from "lucide-react";
+import { Boxes, Check, Cpu, Crown, Diamond, Eye, Flower2, Gem, Heart, KeyRound, LayoutGrid, Leaf, Moon, PawPrint, RefreshCw, Skull, Snowflake, Sparkles, Square, Sun, Sunset, Trash2, Wand2, Waves, Wine, Fish } from "lucide-react";
 import { currentLanguage, useT } from "../i18n";
 import { hasLoadedPack, useInstalledPacks } from "../packs/packStore";
 import {
@@ -101,6 +101,8 @@ function logFrontend(message: string) {
 
 function ThemeIcon({ theme }: { theme: SeasonEffect }) {
   if (theme === "celestial") return <Moon size={19} strokeWidth={1.7} />;
+  if (theme === "reef") return <Fish size={19} strokeWidth={1.7} />;
+  if (theme === "carbon") return <Square size={19} strokeWidth={1.7} />;
   if (theme === "aurora") return <Sparkles size={19} strokeWidth={1.7} />;
   if (theme === "snow") return <Snowflake size={19} strokeWidth={1.7} />;
   if (theme === "gilded") return <Sparkles size={19} strokeWidth={1.7} />;

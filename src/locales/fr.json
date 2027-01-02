@@ -1103,6 +1103,8 @@
   "appearance.season.rdr": "Frontière sauvage",
   "appearance.season.aurora": "Aurore boréale",
   "appearance.season.celestial": "Nocturne étoilé",
+  "appearance.season.reef": "Récif corallien",
+  "appearance.season.carbon": "Carbone",
   "appearance.season.christmas": "Noël",
   "appearance.season.arcane": "Sorcellerie",
   "appearance.season.mosaic": "Mosaïque",
@@ -1207,6 +1209,10 @@
   "store.product.sakura.desc": "La guirlande de printemps complète : branches de cerisier en fleurs, bourgeons, pétales flottants, douce lueur rose et un petit oiseau des fleurs.",
   "store.product.maestro": "Maestro (Arc & Esprit)",
   "store.product.maestro.desc": "L'atelier de Malibu rencontre le palais mental : armure cramoisi et or sur mesure, tracé holographique cyan JARVIS, réacteur Arc rotatif, montre à gousset oscillant sur chaîne d'or, tasse en porcelaine, whisky glacé, lunettes aviateur ambre et casque Mark III.",
+  "store.product.reef": "Récif corallien",
+  "store.product.reef.desc": "Algues turquoise, coraux ramifiés éclatants, étoiles de mer, méduses lumineuses et un poisson-clown.",
+  "store.product.carbon": "Carbone",
+  "store.product.carbon.desc": "Bordure noir mat minimaliste, touches de titane brossé, diamants sombres facettés et un petit chat de l'ombre.",
   "store.hero.perk5": "Aura & Animal réactifs à l'audio inclus (lueur rythmée et animal dansant)",
   "appearance.audioReactive": "Aura et animal réactifs à l'audio",
   "appearance.audioReactive.desc": "Fait pulser l'aura du thème et danser l'animal au rythme de la musique.",
@@ -1320,5 +1326,8 @@
   "lyrics.bgAuto": "Auto",
   "lyrics.bgSong": "Morceau",
   "lyrics.bgTheme": "Thème",
-  "lyrics.bgCycleTip": "Couleur d'arrière-plan : Morceau / Thème"
+  "lyrics.bgCycleTip": "Couleur d'arrière-plan : Morceau / Thème",
+  "appearance.lowFxNotice": "Effets réduits est actif — les thèmes saisonniers de l’encoche sont masqués.",
+  "appearance.lowFxTurnOff": "Désactiver",
+  "drop.quickPlaceholder": "Collez un lien ou écrivez un message…"
 }

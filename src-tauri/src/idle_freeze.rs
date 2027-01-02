@@ -238,7 +238,7 @@ pub fn apply_low_memory_all(app: &AppHandle, run_gc: bool) {
         let label = win.label();
         let is_surface = label == "main"
             || label == "dock"
-            || label.starts_with("notch-")
+            || crate::state::is_notch_label(label)
             || label.starts_with("dock-");
         if !is_surface {
             continue;
@@ -260,7 +260,7 @@ pub fn restore_memory_level_global() {
             let label = win.label();
             let is_surface = label == "main"
                 || label == "dock"
-                || label.starts_with("notch-")
+                || crate::state::is_notch_label(label)
                 || label.starts_with("dock-");
             if is_surface {
                 set_memory_level(win, false);
@@ -289,7 +289,7 @@ fn set_active(app: &AppHandle, on: bool) {
                 continue;
             }
             let _ = win.eval(&script);
-            if (!always_on && !is_widget) || label == "main" || label == "dock" || label.starts_with("notch-") || label.starts_with("dock-") {
+            if (!always_on && !is_widget) || label == "main" || label == "dock" || crate::state::is_notch_label(label) || label.starts_with("dock-") {
                 set_memory_level(win, true);
                 if should_gc {
                     collect_garbage(win);
@@ -307,7 +307,7 @@ fn set_active(app: &AppHandle, on: bool) {
                 continue;
             }
             let _ = win.eval(&script);
-            if (!always_on && !is_widget) || label == "main" || label == "dock" || label.starts_with("notch-") || label.starts_with("dock-") {
+            if (!always_on && !is_widget) || label == "main" || label == "dock" || crate::state::is_notch_label(label) || label.starts_with("dock-") {
                 set_memory_level(win, false);
             }
         }

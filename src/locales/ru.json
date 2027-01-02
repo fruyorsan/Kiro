@@ -1103,6 +1103,8 @@
   "appearance.season.rdr": "Дикий фронтир",
   "appearance.season.aurora": "Северное сияние",
   "appearance.season.celestial": "Звёздный ноктюрн",
+  "appearance.season.reef": "Коралловый риф",
+  "appearance.season.carbon": "Карбон",
   "appearance.season.christmas": "Рождество",
   "appearance.season.arcane": "Волшебство",
   "appearance.season.mosaic": "Мозаика",
@@ -1207,6 +1209,10 @@
   "store.product.sakura.desc": "Полная весенняя гирлянда: цветущие ветки сакуры, бутоны, кружащиеся лепестки, нежное розовое свечение и маленькая птичка.",
   "store.product.maestro": "Maestro (Arc & Mind)",
   "store.product.maestro.desc": "Мастерская в Малибу встречается с чертогами разума: красно-золотая отделка в духе бронепластин, голографическая трасса данных в цвете JARVIS-циан, вращающийся дуговой реактор, карманные часы на золотой цепочке, фарфоровая чашка, виски со льдом, янтарные авиаторы и шлем Mark III.",
+  "store.product.reef": "Коралловый риф",
+  "store.product.reef.desc": "Бирюзовые водоросли, яркие ветвистые кораллы, морские звёзды, светящиеся медузы и рыба-клоун.",
+  "store.product.carbon": "Карбон",
+  "store.product.carbon.desc": "Минималистичная матовая тёмная рамка, шлифованный титан, гранёные тёмные ромбы и тихий теневой котёнок.",
   "store.hero.perk5": "Аудиореактивная аура и питомец включены (свечение темы в такт и танцующий питомец)",
   "appearance.audioReactive": "Аудиореактивная аура и питомец",
   "appearance.audioReactive.desc": "Заставляет ауру темы пульсировать, а питомца танцевать в такт музыке.",
@@ -1320,5 +1326,8 @@
   "lyrics.bgAuto": "Авто",
   "lyrics.bgSong": "Трек",
   "lyrics.bgTheme": "Тема",
-  "lyrics.bgCycleTip": "Цвет фона: Трек / Тема"
+  "lyrics.bgCycleTip": "Цвет фона: Трек / Тема",
+  "appearance.lowFxNotice": "Упрощённые эффекты включены — сезонные темы на вырезе скрыты.",
+  "appearance.lowFxTurnOff": "Выключить",
+  "drop.quickPlaceholder": "Вставьте ссылку или введите сообщение…"
 }

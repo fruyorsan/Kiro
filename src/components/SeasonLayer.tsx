@@ -42,6 +42,7 @@ import { activatePackStyle, getLoadedPack, getPackVineFilter, useInstalledPacks 
 import { clearTemplateCache, renderPerimeterLayersFromBlueprint } from "../packs/perimeterEngine";
 import { AURORA_BLUEPRINT } from "../packs/auroraBlueprint";
 import { CELESTIAL_BLUEPRINT } from "../packs/celestialBlueprint";
+import { WAVE_BLUEPRINT } from "../packs/waveBlueprint";
 import "../season.css";
 
 // The Rust idle freeze holds `window.requestAnimationFrame` while the machine
@@ -326,6 +327,7 @@ const BUILTIN_VINE_FILTERS: Partial<Record<SeasonEffect, string>> = {
   helios: "drop-shadow(0 1.5px 3px rgba(70, 40, 5, 0.55)) drop-shadow(0 0 6px rgba(245, 185, 53, 0.38))",
   aurora: "drop-shadow(0 1.5px 3px rgba(4, 14, 28, 0.7)) drop-shadow(0 0 6px rgba(46, 230, 166, 0.36)) drop-shadow(0 0 9px rgba(129, 140, 248, 0.24))",
   celestial: "drop-shadow(0 1.5px 3px rgba(8, 9, 26, 0.8)) drop-shadow(0 0 5px rgba(129, 140, 248, 0.34)) drop-shadow(0 0 8px rgba(251, 191, 36, 0.2))",
+  wave: "drop-shadow(0 2px 4px rgba(6, 18, 36, 0.72)) drop-shadow(0 0 3px rgba(130, 195, 245, 0.25))",
 };
 
 function getVineFilter(season: SeasonEffect | null | undefined): string {
@@ -395,27 +397,27 @@ async function rasterizeSvgToCanvas(
     if (!ctx) return null;
     ctx.drawImage(img, 0, 0, physW, physH);
     // WebView2 can occasionally resolve an SVG <img> containing <mask>/<filter>
-    // as an all-transparent bitmap on unfocused topmost windows. Probe alpha on
-    // a tiny 16x16 downsample so callers keep liveStaticSvg visible instead of
-    // replacing it with a blank canvas.
+    // as an all-transparent or nearly-blank bitmap on unfocused topmost windows.
+    // Probe alpha on a 32x32 downsample requiring >= 4 pixels with alpha >= 16 so
+    // callers keep full-detail liveStaticSvg visible instead of a blank canvas.
     try {
       const probe = document.createElement("canvas");
-      probe.width = 16;
-      probe.height = 16;
+      probe.width = 32;
+      probe.height = 32;
       const pctx = probe.getContext("2d", { willReadFrequently: true });
       if (pctx) {
-        pctx.drawImage(offCanvas, 0, 0, 16, 16);
-        const data = pctx.getImageData(0, 0, 16, 16).data;
-        let hasOpaque = false;
+        pctx.drawImage(offCanvas, 0, 0, 32, 32);
+        const data = pctx.getImageData(0, 0, 32, 32).data;
+        let opaqueCount = 0;
         for (let i = 3; i < data.length; i += 4) {
-          if (data[i] !== 0) {
-            hasOpaque = true;
-            break;
+          if (data[i] >= 16) {
+            opaqueCount++;
+            if (opaqueCount >= 4) break;
           }
         }
         probe.width = 0;
         probe.height = 0;
-        if (!hasOpaque) {
+        if (opaqueCount < 4) {
           offCanvas.width = 0;
           offCanvas.height = 0;
           return null;
@@ -949,6 +951,19 @@ function buildPerimeterLayers(
 
   if (season === "celestial") {
     const res = renderPerimeterLayersFromBlueprint(CELESTIAL_BLUEPRINT, W, H, c, m, uid, {
+      samplePerimeter,
+      perimeterLength,
+      contourSpan,
+      vineSpan,
+      naturalVineSpan,
+      seededNoise,
+      clamp,
+    }, motionLite);
+    return { staticSvg: res.staticSvg, dynamicSvg: res.dynamicSvg };
+  }
+
+  if (season === "wave") {
+    const res = renderPerimeterLayersFromBlueprint(WAVE_BLUEPRINT, W, H, c, m, uid, {
       samplePerimeter,
       perimeterLength,
       contourSpan,
@@ -2761,7 +2776,8 @@ export const SeasonLayer = memo(function SeasonLayer({
     w: number,
     h: number,
     activeSeason: SeasonEffect,
-    forceRebuild = false
+    forceRebuild = false,
+    fullDetail = false
   ) => {
     if (w < 24 || h < 18) return;
     const sim = simRef.current;
@@ -2796,10 +2812,12 @@ export const SeasonLayer = memo(function SeasonLayer({
         sim.corners,
         { closed: false, edge, openBottom },
         `${uid}m`,
-        true
+        !fullDetail
       );
       if (layers.staticSvg) {
         liveSvg.style.display = "";
+        liveSvg.style.visibility = "visible";
+        liveSvg.style.opacity = "1";
         liveSvg.style.transform = "";
         liveSvg.setAttribute(
           "viewBox",
@@ -2968,7 +2986,7 @@ export const SeasonLayer = memo(function SeasonLayer({
         mountDynamicSvg(cached, perimKey, season, true);
         exitMotionMode();
       } else {
-        paintMotionFrame(qW, qH, season, true);
+        paintMotionFrame(qW, qH, season, true, true);
         mountDynamicSvg(cached, perimKey, season, true);
         sim.isMotionActive = false;
       }
@@ -3144,6 +3162,9 @@ export const SeasonLayer = memo(function SeasonLayer({
     }
     const tb = targetBoxRef.current;
     const nearTarget = isSnowSurface(season) || !tb || (Math.abs(w - tb.w) <= 3 && Math.abs(h - tb.h) <= 3);
+    // Always clear lastPerimKey on unpause/revision so Win11 GPU backing-store
+    // evictions or Smart/Fullscreen resumes always re-blit cleanly.
+    sim.lastPerimKey = "";
     paintLiveRef.current(w, h, hostCorners, nearTarget);
     sim.wakeRaf?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3249,10 +3270,14 @@ export const SeasonLayer = memo(function SeasonLayer({
     const c = resolveCorners(qW, qH, radius, explicitCorners);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const targetKey = `${season}|${qW}|${qH}|${Math.round(c.tl / 2)},${Math.round(c.tr / 2)},${Math.round(c.br / 2)},${Math.round(c.bl / 2)}|${edge}|${openBottom ? 1 : 0}|${packVer}|${dpr}`;
-    if (rasterCacheRef.current.has(targetKey)) return;
-    const requestedSeason = season;
     const curW = simRef.current.liveW || layerRef.current?.clientWidth || 0;
     const curH = simRef.current.liveH || layerRef.current?.clientHeight || 0;
+    // Never leave the surface blank on startup 34x34 -> 140x36 if prewarm already populated cache.
+    if (simRef.current.lastPaintW < 36 && curW >= 36 && curH >= 20) {
+      paintLiveRef.current(curW, curH, simRef.current.hostCorners, true);
+    }
+    if (rasterCacheRef.current.has(targetKey)) return;
+    const requestedSeason = season;
     const willAnimate = curW >= 36 && curH >= 20 && (Math.abs(curW - qW) > 3 || Math.abs(curH - qH) > 3);
     const kick = () => {
       void ensureRasterEntry(requestedSeason, qW, qH, c, targetKey, dpr).then((ready) => {
@@ -3647,6 +3672,8 @@ export const SeasonLayer = memo(function SeasonLayer({
           emitScattered("leaf", rx, ry, vxBias, vyBias, 2);
         } else if (sim.season === "gilded" || sim.season === "eclipse" || sim.season === "helios" || sim.season === "aurora") {
           emitScattered("spark", rx, ry, vxBias * 0.7, vyBias * 0.5, 2);
+        } else if (sim.season === "wave") {
+          emitScattered("droplet", rx, ry, vxBias * 0.8, vyBias * 0.55, 2);
         } else if (sim.season === "blossom") {
           emitScattered("petal", rx, ry, vxBias, vyBias, 2);
         }
@@ -3884,6 +3911,55 @@ export const SeasonLayer = memo(function SeasonLayer({
       }
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
+
+    // Windows 11 WebView2 backing-store / DPI / monitor recovery: drop stale
+    // blank-canvas cache entries and force a clean re-blit on the next frame.
+    let alive = true;
+    let recoveryRaf = 0;
+    const recoverPerimeter = () => {
+      if (!alive || pausedRef.current || !season || isSnowSurface(season)) return;
+      if (recoveryRaf !== 0) return;
+      recoveryRaf = seasonRaf(() => {
+        recoveryRaf = 0;
+        if (!alive || pausedRef.current || !season || isSnowSurface(season)) return;
+        for (const [k, entry] of Array.from(rasterCacheRef.current.entries())) {
+          if (!entry.canvas) {
+            rasterCacheRef.current.delete(k);
+          }
+        }
+        const el = layerRef.current;
+        const w = Math.round(simRef.current.liveW || el?.clientWidth || 0);
+        const h = Math.round(simRef.current.liveH || el?.clientHeight || 0);
+        simRef.current.lastPerimKey = "";
+        if (w >= 36 && h >= 20) {
+          const hostCorners = el ? readHostCorners(el, true) : simRef.current.hostCorners;
+          paintLiveRef.current(w, h, hostCorners, true);
+        }
+        wakeRaf();
+      });
+    };
+    const perimCanvasEl = perimeterCanvasRef.current;
+    const onCanvasLost = (e: Event) => {
+      e.preventDefault();
+      simRef.current.lastPerimKey = "";
+    };
+    const onCanvasRestored = () => recoverPerimeter();
+    if (perimCanvasEl) {
+      perimCanvasEl.addEventListener("contextlost", onCanvasLost);
+      perimCanvasEl.addEventListener("contextrestored", onCanvasRestored);
+    }
+    const onVisRecover = () => {
+      if (!document.hidden) recoverPerimeter();
+    };
+    document.addEventListener("visibilitychange", onVisRecover);
+    let unlistenMonitors: Promise<() => void> | null = null;
+    let unlistenNotchGeom: Promise<() => void> | null = null;
+    try {
+      unlistenMonitors = listen("monitors-changed", recoverPerimeter);
+      unlistenNotchGeom = listen("notch-geometry-changed", recoverPerimeter);
+    } catch {
+      /* preview harness without Tauri host */
+    }
 
     const adoptAmbient = (live: Animation[]): void => {
       const sim = simRef.current;
@@ -5144,7 +5220,16 @@ export const SeasonLayer = memo(function SeasonLayer({
 
     wakeRaf();
     return () => {
+      alive = false;
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      document.removeEventListener("visibilitychange", onVisRecover);
+      if (recoveryRaf !== 0) seasonCancelRaf(recoveryRaf);
+      if (perimCanvasEl) {
+        perimCanvasEl.removeEventListener("contextlost", onCanvasLost);
+        perimCanvasEl.removeEventListener("contextrestored", onCanvasRestored);
+      }
+      void unlistenMonitors?.then((fn) => fn()).catch(() => {});
+      void unlistenNotchGeom?.then((fn) => fn()).catch(() => {});
       if (simRef.current.wakeRaf === wakeRaf) simRef.current.wakeRaf = null;
       cancelScheduled();
     };
@@ -5232,6 +5317,8 @@ export const SeasonLayer = memo(function SeasonLayer({
       cr.scaleBoost = cr.petStreak === 2 ? 0.24 : 0.22;
       const themeQuotesTr: Partial<Record<SeasonEffect, string[]>> = {
         celestial: ["Yıldızlar parlıyor! ✦", "Ay ışığı ♥", "Gece esintisi!"],
+        reef: ["Baloncuk pat! 🫧", "Mercan gibi ♥", "Denizin dibi güzel!", "Dalga dalga ✦"],
+        carbon: ["Sakin ve sade ✦", "Karanlık mod ♥", "Sessiz odak."],
         aurora: ["Kuzey ışıkları! ✨", "Yıldız tozu ♥", "Buz gibi serin!"],
         rdr: ["Yeehaw! 🤠", "Dört nala! ♥", "Kanyon esintisi!"],
         arcane: ["Yıldız ışığı! ✨", "Altın küre! ♥", "Büyülü an!"],
@@ -5248,6 +5335,8 @@ export const SeasonLayer = memo(function SeasonLayer({
       };
       const themeQuotesEn: Partial<Record<SeasonEffect, string[]>> = {
         celestial: ["Starlight glows! ✦", "Moonbeam ♥", "Midnight breeze!"],
+        reef: ["Bubble pop! 🫧", "Coral cuddle ♥", "Life under the sea!", "Swim with me ✦"],
+        carbon: ["Calm & clean ✦", "Dark mode ♥", "Quiet focus."],
         aurora: ["Northern glow! ✨", "Stardust ♥", "Crisp polar breeze!"],
         rdr: ["Yeehaw! 🤠", "Galloping! ♥", "Frontier breeze!"],
         arcane: ["Starlight! ✨", "Golden orb! ♥", "Pure magic!"],

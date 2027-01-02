@@ -1103,6 +1103,8 @@
   "appearance.season.rdr": "Wilder Westen",
   "appearance.season.aurora": "Polarlicht",
   "appearance.season.celestial": "Sternenlicht-Nocturne",
+  "appearance.season.reef": "Korallenriff",
+  "appearance.season.carbon": "Karbon",
   "appearance.season.christmas": "Weihnachten",
   "appearance.season.arcane": "Zauberei",
   "appearance.season.mosaic": "Mosaik",
@@ -1207,6 +1209,10 @@
   "store.product.sakura.desc": "Die komplette Frühlingsgirlande: blühende Kirschzweige, Knospen, treibende Blütenblätter, sanftes Rosaleuchten und ein kleiner Blütenvogel.",
   "store.product.maestro": "Maestro (Arc & Geist)",
   "store.product.maestro.desc": "Malibu-Werkstatt trifft Gedankenpalast: karmesin- und goldfarbene Panzerplatten-Optik, JARVIS-zyanfarbene holografische Datenspuren, rotierender Arc-Reaktor, schwingende Taschenuhr an goldener Kette, Porzellan-Teetasse, Eis-Whiskey, bernsteinfarbene Pilotenbrille und Mark-III-Helm.",
+  "store.product.reef": "Korallenriff",
+  "store.product.reef.desc": "Türkisfarbener Seetang, lebendige Korallenäste, Seesterne, leuchtende Quallen und ein Clownfisch.",
+  "store.product.carbon": "Karbon",
+  "store.product.carbon.desc": "Schlichter mattdunkler Rahmen, gebürstete Titan-Akzente, facettierte dunkle Diamanten und ein kleines Schattenkätzchen.",
   "store.hero.perk5": "Audioreaktive Aura & Haustier inklusive (taktgesteuertes Leuchten & tanzendes Haustier)",
   "appearance.audioReactive": "Audioreaktive Aura & Haustier",
   "appearance.audioReactive.desc": "Lässt die Design-Aura bei Musikwiedergabe im Takt pulsieren und das Haustier tanzen.",
@@ -1320,5 +1326,8 @@
   "lyrics.bgAuto": "Automatisch",
   "lyrics.bgSong": "Song",
   "lyrics.bgTheme": "Design",
-  "lyrics.bgCycleTip": "Hintergrundfarbe: Song / Design"
+  "lyrics.bgCycleTip": "Hintergrundfarbe: Song / Design",
+  "appearance.lowFxNotice": "Reduzierte Effekte sind aktiv — Saison-Themes in der Notch sind ausgeblendet.",
+  "appearance.lowFxTurnOff": "Ausschalten",
+  "drop.quickPlaceholder": "Link einfügen oder Nachricht tippen…"
 }

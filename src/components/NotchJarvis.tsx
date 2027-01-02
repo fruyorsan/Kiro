@@ -66,20 +66,7 @@ type JarvisPhase =
   | "thinking"
   | "speaking";
 
-type JarvisVoicePersona = "andrew" | "brian" | "ava" | "classic";
-
-const VOICE_ORDER: JarvisVoicePersona[] = ["andrew", "brian", "ava", "classic"];
-const VOICE_LABELS: Record<JarvisVoicePersona, string> = {
-  andrew: "Andrew",
-  brian: "Brian",
-  ava: "Ava",
-  classic: "Classic",
-};
-
-function readVoicePersona(): JarvisVoicePersona {
-  const saved = (localStorage.getItem("kiro-jarvis-voice") || "andrew").toLowerCase();
-  return (VOICE_ORDER as string[]).includes(saved) ? (saved as JarvisVoicePersona) : "andrew";
-}
+const JARVIS_CANONICAL_VOICE = "jarvis";
 
 function base64ToArrayBuffer(b64: string): ArrayBuffer {
   const bin = atob(b64);
@@ -93,15 +80,15 @@ function base64ToArrayBuffer(b64: string): ArrayBuffer {
 
 function splitFirstSentenceForTts(text: string): [string, string] {
   const trimmed = text.trim();
-  if (trimmed.length <= 82) return [trimmed, ""];
-  const head = trimmed.slice(0, 140);
+  if (trimmed.length <= 68) return [trimmed, ""];
+  const head = trimmed.slice(0, 125);
   const re = /[.!?…]+(?:\s+|$)/g;
   let match: RegExpExecArray | null;
   while ((match = re.exec(head)) !== null) {
     const cut = match.index + match[0].length;
     const first = trimmed.slice(0, cut).trim();
     const rest = trimmed.slice(cut).trim();
-    if (first.length >= 16 && rest.length >= 12) {
+    if (first.length >= 14 && rest.length >= 10) {
       return [first, rest];
     }
   }
@@ -189,7 +176,6 @@ export function NotchJarvis({
   const [quota, setQuota] = useState<JarvisQuota | null>(null);
   const [expired, setExpired] = useState(false);
   const [muted, setMuted] = useState(() => localStorage.getItem("kiro-jarvis-muted") === "true");
-  const [voice, setVoice] = useState<JarvisVoicePersona>(readVoicePersona);
   const [input, setInput] = useState("");
   const [turns, setTurns] = useState<JarvisHistoryItem[]>([]);
   const [chips, setChips] = useState<string[]>([]);
@@ -209,13 +195,11 @@ export function NotchJarvis({
   const aliveRef = useRef(true);
   const stoppingMicRef = useRef(false);
   const phaseRef = useRef<JarvisPhase>(phase);
-  const voiceRef = useRef<JarvisVoicePersona>(voice);
   const hooksRef = useRef(actionHooks);
   const ctxRef = useRef(contextSnapshot);
   const metricsCacheRef = useRef<{ cpu?: number; ram?: number; at: number }>({ at: 0 });
   const metricsInFlightRef = useRef<Promise<void> | null>(null);
   phaseRef.current = phase;
-  voiceRef.current = voice;
   hooksRef.current = actionHooks;
   ctxRef.current = contextSnapshot;
 
@@ -297,7 +281,30 @@ export function NotchJarvis({
       const decoded = await ctx.decodeAudioData(arrayBuf);
       if (!aliveRef.current || seq !== ttsSeqRef.current) return false;
 
-      // Clean transparent signal path: no DynamicsCompressorNode (eliminates MP3 pumping/vocoder sheen)
+      // 2008-2013 Iron Man J.A.R.V.I.S. studio vocal EQ (zero idle cost,
+      // no pumping compressor): tight low-end, warm baritone chest, crisp HUD clarity.
+      const hp = ctx.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.value = 95;
+      hp.Q.value = 0.7;
+
+      const warmth = ctx.createBiquadFilter();
+      warmth.type = "peaking";
+      warmth.frequency.value = 185;
+      warmth.Q.value = 1.1;
+      warmth.gain.value = 2.4;
+
+      const presence = ctx.createBiquadFilter();
+      presence.type = "peaking";
+      presence.frequency.value = 3200;
+      presence.Q.value = 1.4;
+      presence.gain.value = 2.6;
+
+      const air = ctx.createBiquadFilter();
+      air.type = "highshelf";
+      air.frequency.value = 6800;
+      air.gain.value = 1.2;
+
       const gainNode = ctx.createGain();
       gainNode.gain.value = 0.96;
       const analyser = ctx.createAnalyser();
@@ -307,10 +314,14 @@ export function NotchJarvis({
 
       const src = ctx.createBufferSource();
       src.buffer = decoded;
-      src.connect(gainNode);
+      src.connect(hp);
+      hp.connect(warmth);
+      warmth.connect(presence);
+      presence.connect(air);
+      air.connect(gainNode);
       gainNode.connect(ctx.destination);
       // Side-branch analyser so audio output stays untouched
-      src.connect(analyser);
+      gainNode.connect(analyser);
 
       audioSrcRef.current = src;
       setPhase("speaking");
@@ -330,6 +341,10 @@ export function NotchJarvis({
       src.onended = () => {
         stopCurrentSource();
         try {
+          hp.disconnect();
+          warmth.disconnect();
+          presence.disconnect();
+          air.disconnect();
           gainNode.disconnect();
           analyser.disconnect();
         } catch {
@@ -356,20 +371,21 @@ export function NotchJarvis({
       try {
         const ttsLang = overrideLang ?? detectMessageLang(text, langCode);
         const [firstPart, restPart] = splitFirstSentenceForTts(text);
-        const firstReq = invoke<{ mime: string; dataB64: string }>("jarvis_tts", {
+        // Send ONLY the first sentence immediately so it never queues behind part 2
+        // on the single warm Edge TTS WebSocket; kick off part 2 once part 1 starts playing.
+        const firstRes = await invoke<{ mime: string; dataB64: string }>("jarvis_tts", {
           text: firstPart,
           lang: ttsLang,
-          voice: voiceRef.current,
+          voice: JARVIS_CANONICAL_VOICE,
         });
         const restReq = restPart
           ? invoke<{ mime: string; dataB64: string }>("jarvis_tts", {
               text: restPart,
               lang: ttsLang,
-              voice: voiceRef.current,
+              voice: JARVIS_CANONICAL_VOICE,
             }).catch(() => null)
           : null;
 
-        const firstRes = await firstReq;
         const played = await playDecodedAudio(
           firstRes,
           seq,
@@ -699,13 +715,6 @@ export function NotchJarvis({
     if (next) stopAudioPlayback();
   };
 
-  const cycleVoice = () => {
-    const idx = VOICE_ORDER.indexOf(voice);
-    const next = VOICE_ORDER[(idx + 1) % VOICE_ORDER.length];
-    setVoice(next);
-    localStorage.setItem("kiro-jarvis-voice", next);
-  };
-
   const clearChat = () => {
     stopAudioPlayback();
     setTurns([]);
@@ -757,6 +766,10 @@ export function NotchJarvis({
 
   const isLifetime = Boolean(quota?.unlimited || quota?.tier === "lifetime");
   const isLowTrial = !isLifetime && quota?.remainingSec != null && quota.remainingSec <= 600;
+  const telemetryParts: string[] = [];
+  if (typeof contextSnapshot?.cpu === "number") telemetryParts.push(`CPU ${Math.round(contextSnapshot.cpu)}%`);
+  if (typeof contextSnapshot?.ram === "number") telemetryParts.push(`RAM ${Math.round(contextSnapshot.ram)}%`);
+  const telemetryLabel = telemetryParts.join(" · ");
 
   const quickPrompts = isTr
     ? [
@@ -785,6 +798,11 @@ export function NotchJarvis({
           <span className="jarvis-title">J.A.R.V.I.S.</span>
           <span className="jarvis-beta-pill">BETA</span>
           <span className="jarvis-status-text">{statusLabel}</span>
+          {telemetryLabel && (
+            <span className="jarvis-telemetry-pill" aria-label={telemetryLabel}>
+              {telemetryLabel}
+            </span>
+          )}
         </div>
         <div className="jarvis-hud-actions">
           {isLifetime ? (
@@ -799,14 +817,6 @@ export function NotchJarvis({
               {fmtRemaining(quota.remainingSec, isTr)}
             </span>
           ) : null}
-          <button
-            type="button"
-            className="jarvis-voice-pill"
-            title={isTr ? "Ses karakterini değiştir" : "Switch voice persona"}
-            onClick={cycleVoice}
-          >
-            {VOICE_LABELS[voice]}
-          </button>
           <button
             type="button"
             className="jarvis-icon-btn"
@@ -887,7 +897,13 @@ export function NotchJarvis({
             <div className="jarvis-readout-wrap">
               <div ref={feedRef} className="jarvis-readout">
                 {turns.length === 0 && !errorText ? (
-                  <div className="jarvis-reply-line is-hint">{t("jarvis.hint")}</div>
+                  <div className="jarvis-reply-line is-hint">
+                    <span>{t("jarvis.hint")}</span>
+                    {contextSnapshot?.mediaPlaying && contextSnapshot?.mediaTitle && (
+                      <span className="jarvis-media-chip">♪ {contextSnapshot.mediaTitle}</span>
+                    )}
+                    <span className="jarvis-kbd-hint">Space</span>
+                  </div>
                 ) : (
                   turns.map((turn, idx) => (
                     <div

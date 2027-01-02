@@ -196,6 +196,26 @@ export function renderThemePetSvg(season: SeasonEffect | null, uid = ""): React.
           <circle cx="13.2" cy="7.5" r="0.55" fill="#fff9e2"/><circle cx="14.8" cy="7.5" r="0.55" fill="#fff9e2"/>
         </svg>
       );
+    case "wave":
+      return (
+        <svg viewBox="0 0 30 22" width="26" height="19" fill="none">
+          <defs>
+            <radialGradient id={`petCrabBody${s}`} cx="38%" cy="30%" r="65%">
+              <stop offset="0%" stopColor="#ff8866"/>
+              <stop offset="55%" stopColor="#e04324"/>
+              <stop offset="100%" stopColor="#821b09"/>
+            </radialGradient>
+          </defs>
+          <path className="pet-legs" d="M8.5,14 L4,17 L3,19.5 M9.5,15.5 L5.5,19 M21.5,14 L26,17 L27,19.5 M20.5,15.5 L24.5,19" stroke="#b02c15" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
+          <g className="pet-claw-l"><path d="M8.5,11 C5,7.5 3.5,4 6,2 C7.8,3.8 7.5,6.5 9.5,8" fill={`url(#petCrabBody${s})`} stroke="#751707" strokeWidth="0.85" strokeLinecap="round"/></g>
+          <g className="pet-claw-r"><path d="M21.5,11 C25,7.5 26.5,4 24,2 C22.2,3.8 22.5,6.5 20.5,8" fill={`url(#petCrabBody${s})`} stroke="#751707" strokeWidth="0.85" strokeLinecap="round"/></g>
+          <ellipse cx="15" cy="13" rx="7.2" ry="5.0" fill={`url(#petCrabBody${s})`} stroke="#751707" strokeWidth="0.95"/>
+          <ellipse cx="13.2" cy="10.8" rx="3.0" ry="1.25" fill="rgba(255,230,215,0.48)"/>
+          <line x1="12.2" y1="8.6" x2="11.6" y2="5.8" stroke="#751707" strokeWidth="1.2" strokeLinecap="round"/>
+          <line x1="17.8" y1="8.6" x2="18.4" y2="5.8" stroke="#751707" strokeWidth="1.2" strokeLinecap="round"/>
+          <g className="pet-eye"><circle cx="11.6" cy="5.4" r="1.35" fill="#111"/><circle cx="18.4" cy="5.4" r="1.35" fill="#111"/><circle cx="11.1" cy="5.0" r="0.45" fill="#fff"/><circle cx="17.9" cy="5.0" r="0.45" fill="#fff"/></g>
+        </svg>
+      );
     case "celestial":
       return (
         <svg viewBox="0 0 32 24" width="28" height="21" fill="none">

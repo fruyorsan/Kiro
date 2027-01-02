@@ -1102,6 +1102,8 @@
   "appearance.season.rdr": "Vahşi Batı",
   "appearance.season.aurora": "Kutup Işığı",
   "appearance.season.celestial": "Gece Yıldızı",
+  "appearance.season.reef": "Mercan Resifi",
+  "appearance.season.carbon": "Karbon",
   "appearance.season.christmas": "Noel",
   "appearance.season.arcane": "Büyücülük",
   "appearance.season.mosaic": "Mozaik",
@@ -1207,6 +1209,10 @@
   "store.product.sakura.desc": "Tam bahar çelengi: açan kiraz dalları, tomurcuklar, savrulan yapraklar, yumuşak pembe ışıltı ve küçük çiçek kuşu.",
   "store.product.maestro": "Maestro (Arc & Zihin)",
   "store.product.maestro.desc": "Malibu atölyesi zihin sarayıyla buluşuyor: kırmızı-altın zırh plakalı terzi dikişi, JARVIS mavisi holografik veri hattı, dönen Arc reaktörü, altın köstekte sallanan cep saati, porselen çay fincanı, buzlu viski, amber pilot gözlükleri ve Mark III kaskı.",
+  "store.product.reef": "Mercan Resifi",
+  "store.product.reef.desc": "Turkuaz yosun, renkli mercan dalları, deniz yıldızları, ışıldayan denizanaları ve palyaço balığı.",
+  "store.product.carbon": "Karbon",
+  "store.product.carbon.desc": "Sade mat koyu kenar çizgisi, fırçalanmış metal dokunuşlar, pahlı koyu elmaslar ve minik gölge kedi.",
   "store.hero.perk5": "Müzik Ritim Senkronu dahil (sesle parlayan tema aurası ve dans eden pet)",
   "appearance.audioReactive": "Müzik Ritim Senkronu",
   "appearance.audioReactive.desc": "Müzik çalarken tema aurası ritme göre parlar ve evcil hayvan dans eder.",
@@ -1320,5 +1326,8 @@
   "lyrics.bgAuto": "Oto",
   "lyrics.bgSong": "Şarkı",
   "lyrics.bgTheme": "Tema",
-  "lyrics.bgCycleTip": "Arka plan rengi: Şarkı / Tema"
+  "lyrics.bgCycleTip": "Arka plan rengi: Şarkı / Tema",
+  "appearance.lowFxNotice": "Hafif görünüm açık — çentikteki mevsim temaları gizli.",
+  "appearance.lowFxTurnOff": "Kapat",
+  "drop.quickPlaceholder": "Link yapıştır veya mesaj yaz…"
 }

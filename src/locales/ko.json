@@ -1103,6 +1103,8 @@
   "appearance.season.rdr": "와일드 프론티어",
   "appearance.season.aurora": "오로라",
   "appearance.season.celestial": "스타라이트 녹턴",
+  "appearance.season.reef": "산호초",
+  "appearance.season.carbon": "카본",
   "appearance.season.christmas": "크리스마스",
   "appearance.season.arcane": "위저딩",
   "appearance.season.mosaic": "모자이크",
@@ -1207,6 +1209,10 @@
   "store.product.sakura.desc": "완벽한 봄 화환: 활짝 핀 벚나무 가지, 꽃봉오리, 흩날리는 꽃잎, 부드러운 분홍빛 광채, 그리고 작은 벚꽃 새.",
   "store.product.maestro": "마에스트로 (아크 & 마인드)",
   "store.product.maestro.desc": "말리부 작업실과 마인드 팰리스의 만남: 크림슨과 골드 아머 플레이트 디테일, JARVIS 시안 홀로그램 데이터 트레이스, 회전하는 아크 원자로, 금줄에 흔들리는 회중시계, 도자기 찻잔, 아이스 위스키, 앰버 에비에이터 선글라스, 그리고 마크 III 헬멧.",
+  "store.product.reef": "산호초",
+  "store.product.reef.desc": "청록 해초, 선명한 산호 가지, 불가사리, 빛나는 해파리와 흰동가리 친구.",
+  "store.product.carbon": "카본",
+  "store.product.carbon.desc": "미니멀한 매트 다크 테두리, 브러시드 티타늄 포인트, 커팅 다크 다이아몬드와 조용한 그림자 고양이.",
   "store.hero.perk5": "오디오 반응형 오라 & 펫 포함 (비트에 맞춰 빛나는 테마 글로우 & 춤추는 펫)",
   "appearance.audioReactive": "오디오 반응형 오라 & 펫",
   "appearance.audioReactive.desc": "음악이 재생되는 동안 비트에 맞춰 테마 오라가 고동치고 펫이 춤을 춥니다.",
@@ -1320,5 +1326,8 @@
   "lyrics.bgAuto": "자동",
   "lyrics.bgSong": "곡",
   "lyrics.bgTheme": "테마",
-  "lyrics.bgCycleTip": "배경 색상: 곡 / 테마"
+  "lyrics.bgCycleTip": "배경 색상: 곡 / 테마",
+  "appearance.lowFxNotice": "저사양 효과가 켜져 있어 노치 시즌 테마가 숨겨집니다.",
+  "appearance.lowFxTurnOff": "끄기",
+  "drop.quickPlaceholder": "링크 붙여넣기 또는 메시지 입력…"
 }

@@ -799,6 +799,7 @@ function App() {
   const [breathPinned, setBreathPinned] = useState(false);
   const [phoneDropPinned, setPhoneDropPinned] = useState(false);
   const [phoneDropPickerOpen, setPhoneDropPickerOpen] = useState(false);
+  const [phoneDropInputFocused, setPhoneDropInputFocused] = useState(false);
   const [phoneDropActive, setPhoneDropActive] = useState(false);
   const [jarvisPinned, setJarvisPinned] = useState(false);
   const [jarvisBusy, setJarvisBusy] = useState(false);
@@ -1796,7 +1797,7 @@ function App() {
   const [notchEyeColor, setNotchEyeColor] = useState(
     () => normalizeNotchEyeColor(localStorage.getItem(NOTCH_EYE_COLOR_KEY))
   );
-  const [mascotEyesPeek, setMascotEyesPeek] = useState<{ id: number; variant: MascotEyeVariant } | null>(null);
+  const [mascotEyesPeek, setMascotEyesPeek] = useState<{ id: number; variant: MascotEyeVariant; forced?: boolean } | null>(null);
   const ccStyle = (kind: CcKind, id: string) => {
     const index = ccResolved[kind].indexOf(id);
     if (index < 0) return { display: 'none' as const };
@@ -1938,7 +1939,14 @@ function App() {
       const hasStored = (key: string) =>
         settings[key] !== undefined && settings[key] !== null;
       const readBoolSetting = (key: string, fallback: boolean) => {
-        if (hasStored(key)) return String(settings[key]) !== "false";
+        if (hasStored(key)) {
+          const raw = settings[key];
+          if (typeof raw === "boolean") return raw;
+          const s = String(raw).trim().toLowerCase();
+          if (s === "true") return true;
+          if (s === "false") return false;
+          return fallback;
+        }
         try {
           localStorage.removeItem(key);
         } catch {
@@ -2360,7 +2368,9 @@ function App() {
   }, [ccPage, kiroMode]);
 
   const phoneDropHeld =
-    kiroMode === 'command-center' && ccPage === CC_PAGE_PDROP && (phoneDropPinned || phoneDropPickerOpen);
+    kiroMode === 'command-center' &&
+    ccPage === CC_PAGE_PDROP &&
+    (phoneDropPinned || phoneDropPickerOpen || phoneDropInputFocused);
   const jarvisHeld =
     kiroMode === 'command-center' && ccPage === CC_PAGE_JARVIS && (jarvisPinned || jarvisBusy || jarvisInputFocused);
   const shelfHeld =
@@ -2369,13 +2379,18 @@ function App() {
     (shelfPinned || shelfPickerOpen || shelfActivityHeld);
   const panelHeld = phoneDropHeld || jarvisHeld || shelfHeld;
 
+  const ccInputFocused =
+    kiroMode === 'command-center' &&
+    ((ccPage === CC_PAGE_JARVIS && jarvisInputFocused) ||
+      (ccPage === CC_PAGE_PDROP && phoneDropInputFocused));
+
   useEffect(() => {
-    if (kiroMode !== 'command-center' || ccPage !== CC_PAGE_JARVIS || !jarvisInputFocused) return;
+    if (!ccInputFocused) return;
     invoke("set_window_keyboard_focus", { enabled: true }).catch(() => {});
     return () => {
       invoke("set_window_keyboard_focus", { enabled: false, restorePrevious: false }).catch(() => {});
     };
-  }, [kiroMode, ccPage, jarvisInputFocused]);
+  }, [ccInputFocused]);
 
   useEffect(() => {
     if (ccView !== 'main' && (!isHovered || kiroMode !== 'command-center')) setCcView('main');
@@ -2384,6 +2399,9 @@ function App() {
       setJarvisPinned(false);
       setJarvisInputFocused(false);
     }
+    if (ccPage !== CC_PAGE_PDROP && phoneDropInputFocused) {
+      setPhoneDropInputFocused(false);
+    }
     if (ccPage !== CC_PAGE_SHELF && shelfPinned) {
       setShelfPinned(false);
     }
@@ -2391,7 +2409,7 @@ function App() {
       setWellbeingOpen(false);
       setBreathPinned(false);
     }
-  }, [ccView, ccPage, panelHeld, jarvisPinned, jarvisInputFocused, shelfPinned, wellbeingOpen, wellbeingTab, breathPinned, isHovered, kiroMode]);
+  }, [ccView, ccPage, panelHeld, jarvisPinned, jarvisInputFocused, phoneDropInputFocused, shelfPinned, wellbeingOpen, wellbeingTab, breathPinned, isHovered, kiroMode]);
 
   // Lightweight 60s hydration reminder check (runs only on primary notch window).
   useEffect(() => {
@@ -3799,7 +3817,7 @@ function App() {
   const canShowMascotEyes =
     isNotchWindow &&
     notchEyesEnabled &&
-    !lowFx &&
+    !isFullscreen &&
     !isHovered &&
     !isHidden &&
     !startupGreeting &&
@@ -3811,24 +3829,59 @@ function App() {
     !waterReminderVisible &&
     !isCompactTimerVisible &&
     !isTimerFinished &&
-    !isMusicMode;
+    !(isMusicMode && isPlaying);
 
   const canShowMascotEyesRef = useRef(canShowMascotEyes);
   canShowMascotEyesRef.current = canShowMascotEyes;
+  const isFullscreenRef = useRef(isFullscreen);
+  isFullscreenRef.current = isFullscreen;
+  const isNotchWindowRefEyes = useRef(isNotchWindow);
+  isNotchWindowRefEyes.current = isNotchWindow;
+  const triggerEventPeekRef = useRef(triggerEventPeek);
+  triggerEventPeekRef.current = triggerEventPeek;
   const mascotEyeSeqRef = useRef(0);
+  const mascotHideTimerRef = useRef<number | undefined>(undefined);
 
-  // Immediately clear mascot eyes if user hovers or a priority alert takes over.
+  // Immediately clear mascot eyes if user hovers, enters fullscreen, or a priority alert takes over.
+  // Forced Settings previews survive isHidden/isMusicMode so users always see them.
   useEffect(() => {
-    if (!canShowMascotEyes && mascotEyesPeek) {
+    if (!mascotEyesPeek) return;
+    if (mascotEyesPeek.forced) {
+      if (isHovered || isFullscreen) setMascotEyesPeek(null);
+      return;
+    }
+    if (!canShowMascotEyes) {
       setMascotEyesPeek(null);
     }
-  }, [canShowMascotEyes, mascotEyesPeek]);
+  }, [canShowMascotEyes, mascotEyesPeek, isHovered, isFullscreen]);
+
+  // Always listen for Settings eye preview regardless of toggle/lowFx timing races.
+  useEffect(() => {
+    if (!isNotchWindow) return;
+    let alive = true;
+    const previewPromise = listen("kiro-preview-notch-eyes", () => {
+      if (!alive || !isNotchWindowRefEyes.current || isFullscreenRef.current) return;
+      const idx = mascotEyeSeqRef.current % MASCOT_EYE_VARIANTS.length;
+      const variant = MASCOT_EYE_VARIANTS[idx];
+      mascotEyeSeqRef.current += 1;
+      triggerEventPeekRef.current(4200);
+      setMascotEyesPeek({ id: Date.now(), variant, forced: true });
+      window.clearTimeout(mascotHideTimerRef.current);
+      mascotHideTimerRef.current = window.setTimeout(() => {
+        if (alive) setMascotEyesPeek(null);
+      }, 3600);
+    });
+    return () => {
+      alive = false;
+      window.clearTimeout(mascotHideTimerRef.current);
+      previewPromise.then((f) => f());
+    };
+  }, [isNotchWindow]);
 
   // Periodically peek Kiro's animated mascot eyes inside the collapsed notch pill.
   useEffect(() => {
-    if (!isNotchWindow || !notchEyesEnabled || lowFx) return;
+    if (!isNotchWindow || !notchEyesEnabled || !isExpanded || startupGreeting) return;
     let nextTimer: number | undefined;
-    let hideTimer: number | undefined;
     let alive = true;
 
     const triggerPeek = () => {
@@ -3838,38 +3891,27 @@ function App() {
         const variant = MASCOT_EYE_VARIANTS[idx];
         mascotEyeSeqRef.current += 1;
         setMascotEyesPeek({ id: Date.now(), variant });
-        window.clearTimeout(hideTimer);
-        hideTimer = window.setTimeout(() => {
+        window.clearTimeout(mascotHideTimerRef.current);
+        mascotHideTimerRef.current = window.setTimeout(() => {
           if (alive) setMascotEyesPeek(null);
         }, 3600);
+        // Next peek randomly between 55 and 95 seconds.
+        const delay = 55_000 + Math.floor(Math.random() * 40_000);
+        nextTimer = window.setTimeout(triggerPeek, delay);
+      } else {
+        // Temporarily blocked (hover/music/hidden) — retry soon instead of waiting minutes.
+        nextTimer = window.setTimeout(triggerPeek, 15_000);
       }
-      // Next peek randomly between 2 and 3.5 minutes.
-      const delay = 120_000 + Math.floor(Math.random() * 90_000);
-      nextTimer = window.setTimeout(triggerPeek, delay);
     };
 
-    // First peek shortly after startup greeting settles so it feels alive.
-    nextTimer = window.setTimeout(triggerPeek, 11_000);
-
-    const previewPromise = listen("kiro-preview-notch-eyes", () => {
-      if (!alive || !canShowMascotEyesRef.current) return;
-      const idx = mascotEyeSeqRef.current % MASCOT_EYE_VARIANTS.length;
-      const variant = MASCOT_EYE_VARIANTS[idx];
-      mascotEyeSeqRef.current += 1;
-      setMascotEyesPeek({ id: Date.now(), variant });
-      window.clearTimeout(hideTimer);
-      hideTimer = window.setTimeout(() => {
-        if (alive) setMascotEyesPeek(null);
-      }, 3600);
-    });
+    // First peek after startup greeting settles so it never collides with the greeting.
+    nextTimer = window.setTimeout(triggerPeek, 6_500);
 
     return () => {
       alive = false;
       window.clearTimeout(nextTimer);
-      window.clearTimeout(hideTimer);
-      previewPromise.then((f) => f());
     };
-  }, [isNotchWindow, notchEyesEnabled, lowFx]);
+  }, [isNotchWindow, notchEyesEnabled, isExpanded, startupGreeting]);
 
   const toggleDesktopWidget = useCallback((id: DesktopWidgetId) => {
     invoke<DesktopWidgetsState>("desktop_widget_toggle", { id })
@@ -4135,6 +4177,12 @@ function App() {
 
   const targetNotchW = !isReady ? 34 : (isExpanded ? getDynamicWidth() : (isImpacted ? 39.1 : 30.6));
   const targetNotchH = !isReady ? 34 : getDynamicHeight();
+  const roundedTargetNotchW = Math.round(targetNotchW);
+  const roundedTargetNotchH = Math.round(targetNotchH);
+  const notchTargetBox = useMemo(
+    () => ({ w: roundedTargetNotchW, h: roundedTargetNotchH }),
+    [roundedTargetNotchW, roundedTargetNotchH]
+  );
 
   const notchTargetCorners = useMemo(() => {
     const topR = isImpacted && !notchBottomRight ? 0 : 18;
@@ -4339,7 +4387,7 @@ function App() {
           paused={isHidden || lowFx}
           radius={isCalendarMode ? 28 : 18}
           edge={notchBottomRight ? "top" : "bottom"}
-          targetBox={{ w: Math.round(targetNotchW), h: Math.round(targetNotchH) }}
+          targetBox={notchTargetBox}
           targetCorners={notchTargetCorners}
           prewarmBoxes={prewarmNotchBoxes}
         />
@@ -5816,13 +5864,16 @@ function App() {
                           onClose={() => {
                             setPhoneDropPinned(false);
                             setPhoneDropPickerOpen(false);
+                            setPhoneDropInputFocused(false);
                             setCcPage(CC_PAGE_MAIN);
                           }}
                           onOpenStore={() => {
                             setPhoneDropPinned(false);
+                            setPhoneDropInputFocused(false);
                             void openStoreWindow();
                           }}
                           onPickerOpenChange={setPhoneDropPickerOpen}
+                          onInputFocusChange={setPhoneDropInputFocused}
                           onActiveChange={setPhoneDropActive}
                         />
                       </Suspense>

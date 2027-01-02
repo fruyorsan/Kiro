@@ -29,6 +29,8 @@
   "appearance.season.desc": "Сніг, дощ, листя або квіти збираються на вирізі та доку; частинки проходять крізь поверхню. Лише CSS-анімація.",
   "appearance.season.auto": "Автоматично (календар)",
   "appearance.season.snow": "Сніг",
+  "appearance.season.reef": "Кораловий риф",
+  "appearance.season.carbon": "Карбон",
   "appearance.season.rain": "Дощ",
   "appearance.season.leaves": "Листя",
   "appearance.season.blossom": "Квіти",
@@ -41,5 +43,8 @@
   "about.autoUpdate": "Автооновлення",
   "about.autoUpdate.desc": "Оновлюватися під час запуску",
   "about.prerelease": "Отримувати попередні версії",
-  "about.prerelease.desc": "Отримувати ранні збірки до щотижневого випуску. Вони можуть бути нестабільними."
+  "about.prerelease.desc": "Отримувати ранні збірки до щотижневого випуску. Вони можуть бути нестабільними.",
+  "appearance.lowFxNotice": "Спрощені ефекти увімкнено — сезонні теми на вирізі приховано.",
+  "appearance.lowFxTurnOff": "Вимкнути",
+  "drop.quickPlaceholder": "Вставте посилання або введіть повідомлення…"
 }

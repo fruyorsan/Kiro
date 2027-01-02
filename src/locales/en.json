@@ -1103,6 +1103,8 @@
   "appearance.season.rdr": "Wild Frontier",
   "appearance.season.aurora": "Aurora",
   "appearance.season.celestial": "Starlight Nocturne",
+  "appearance.season.reef": "Coral Reef",
+  "appearance.season.carbon": "Carbon",
   "appearance.season.christmas": "Christmas",
   "appearance.season.arcane": "Wizarding",
   "appearance.season.mosaic": "Mosaic",
@@ -1207,6 +1209,10 @@
   "store.product.sakura.desc": "The full spring garland: blooming cherry branches, buds, drifting petals, soft pink glow, and a little blossom bird.",
   "store.product.maestro": "Maestro (Arc & Mind)",
   "store.product.maestro.desc": "Malibu workshop meets the mind palace: crimson-and-gold armor-plate tailoring, JARVIS-cyan holographic data trace, spinning Arc reactor, pocket watch swinging on a gold chain, porcelain teacup, iced whiskey, amber aviators, and Mark III helmet.",
+  "store.product.reef": "Coral Reef",
+  "store.product.reef.desc": "Teal kelp, vibrant branching coral, starfish, glowing swaying jellyfish, and a clownfish companion.",
+  "store.product.carbon": "Carbon",
+  "store.product.carbon.desc": "Minimal matte-dark bezel, brushed-titanium accents, faceted obsidian diamonds, and a quiet shadow kitten.",
   "store.hero.perk5": "Audio-Reactive Aura & Pet included (beat-synced theme glow & dancing pet)",
   "appearance.audioReactive": "Audio-Reactive Aura & Pet",
   "appearance.audioReactive.desc": "Pulses the theme aura and dances the pet to the beat while music plays.",
@@ -1320,5 +1326,8 @@
   "lyrics.bgAuto": "Auto",
   "lyrics.bgSong": "Song",
   "lyrics.bgTheme": "Theme",
-  "lyrics.bgCycleTip": "Backdrop color: Song / Theme"
+  "lyrics.bgCycleTip": "Backdrop color: Song / Theme",
+  "appearance.lowFxNotice": "Low effects is on — seasonal themes are hidden on the notch.",
+  "appearance.lowFxTurnOff": "Turn off",
+  "drop.quickPlaceholder": "Paste link or type message…"
 }

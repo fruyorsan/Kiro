@@ -46,6 +46,20 @@ import { arePacksLoaded, getPackSyncError, hasLoadedPack, useInstalledPacks } fr
 
 const STYLES = ["solid", "frosted", "liquid", "material", "obsidian", "noir"];
 
+const BEST_SEASON_THEMES = new Set([
+  "christmas",
+  "rdr",
+  "minecraft",
+  "arcane",
+  "snow",
+  "venom",
+  "tentacle",
+  "maple",
+  "leaves",
+  "sakura",
+  "blossom",
+]);
+
 function presetBackground(preset: ThemePreset): string {
   return hslToHex(hexToHsl(preset.color).h, preset.saturation * 100, preset.brightness * 100);
 }
@@ -75,6 +89,8 @@ interface AppearanceTabProps {
   legacyMode: boolean;
   fpsThrottled?: boolean;
   toggleFpsThrottled?: () => void;
+  lowFx?: boolean;
+  toggleLowFx?: () => void;
   audioReactive: boolean;
   toggleAudioReactive: () => void;
   launchThemePreview: boolean;
@@ -110,6 +126,8 @@ export function AppearanceTab({
   legacyMode,
   fpsThrottled,
   toggleFpsThrottled,
+  lowFx,
+  toggleLowFx,
   audioReactive,
   toggleAudioReactive,
   launchThemePreview,
@@ -270,6 +288,7 @@ export function AppearanceTab({
     { value: "rain", label: t("appearance.season.rain"), tone: "rain" },
     { value: "leaves", label: t("appearance.season.leaves"), tone: "leaves" },
     { value: "blossom", label: t("appearance.season.blossom"), tone: "blossom" },
+    { value: "wave", label: t("appearance.season.wave"), tone: "wave" },
     // Paid themes below
     { value: "arcane", label: t("appearance.season.arcane"), tone: "arcane" },
     { value: "bordeaux", label: t("appearance.season.bordeaux"), tone: "bordeaux" },
@@ -277,11 +296,12 @@ export function AppearanceTab({
     { value: "minecraft", label: t("appearance.season.minecraft"), tone: "minecraft" },
     { value: "venom", label: t("appearance.season.venom"), tone: "venom" },
     { value: "rdr", label: t("appearance.season.rdr"), tone: "rdr" },
-    { value: "wave", label: t("appearance.season.wave"), tone: "wave" },
     { value: "onyx", label: t("appearance.season.onyx"), tone: "onyx" },
     { value: "maple", label: t("appearance.season.maple"), tone: "maple" },
     { value: "sakura", label: t("appearance.season.sakura"), tone: "sakura" },
     { value: "maestro", label: t("appearance.season.maestro"), tone: "maestro" },
+    { value: "reef", label: t("appearance.season.reef"), tone: "reef" },
+    { value: "carbon", label: t("appearance.season.carbon"), tone: "carbon" },
     { value: "blush", label: t("appearance.season.blush"), tone: "blush" },
     { value: "lotus", label: t("appearance.season.lotus"), tone: "lotus" },
     { value: "tentacle", label: t("appearance.season.tentacle"), tone: "tentacle" },
@@ -386,13 +406,15 @@ export function AppearanceTab({
               {seasonOptions.map((opt) => {
                 const selected = seasonTheme === opt.value;
                 const locked = isPremiumTheme(opt.value) && !entitlementHasTheme(entitlements, opt.value);
+                const isBest = BEST_SEASON_THEMES.has(opt.value);
+                const hasBadge = isBest || locked;
                 return (
                   <button
                     key={opt.value}
                     type="button"
                     role="radio"
                     aria-checked={selected}
-                    className={`season-card season-tone-${opt.tone} ${selected ? "active" : ""} ${locked ? "is-locked" : ""}`}
+                    className={`season-card season-tone-${opt.tone} ${selected ? "active" : ""} ${locked ? "is-locked" : ""} ${hasBadge ? "has-badge" : ""}`}
                     onClick={() => (locked ? openStore() : handleSeasonChange(opt.value))}
                   >
                     <span className="season-card-glyph" aria-hidden="true">
@@ -511,6 +533,21 @@ export function AppearanceTab({
                           <path d="M17.5 4.5l.6 1.8 1.8.6-1.8.6-.6 1.8-.6-1.8-1.8-.6 1.8-.6z" fill="currentColor" stroke="none" />
                         </svg>
                       )}
+                      {opt.value === "reef" && (
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M12 21v-9M12 16.5 7.5 12V7M12 13.5l4.5-4.5V5M7.5 9.5 5 8M16.5 7 19 5.5" />
+                          <circle cx="7.5" cy="6" r="1.3" fill="currentColor" stroke="none" />
+                          <circle cx="16.5" cy="4" r="1.3" fill="currentColor" stroke="none" />
+                          <circle cx="5" cy="7.6" r="1" fill="currentColor" stroke="none" />
+                          <circle cx="19" cy="5.4" r="1" fill="currentColor" stroke="none" />
+                        </svg>
+                      )}
+                      {opt.value === "carbon" && (
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                          <polygon points="12,3.5 19.5,12 12,20.5 4.5,12" fill="currentColor" fillOpacity="0.16" />
+                          <polygon points="12,7.5 15.5,12 12,16.5 8.5,12" opacity="0.6" />
+                        </svg>
+                      )}
                       {opt.value === "christmas" && (
                         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
                           <path d="M12 3l4.5 6.5h-2.3L18 15h-3l2.2 3.5H6.8L9 15H6l3.8-5.5H7.5L12 3z" fill="currentColor" fillOpacity="0.22" />
@@ -597,10 +634,15 @@ export function AppearanceTab({
                       )}
                     </span>
                     <span className="season-card-label">{opt.label}</span>
-                    {locked && (
-                      <span className="season-card-badge">
-                        <Lock size={10} strokeWidth={2.2} />
-                        {t("store.card.locked")}
+                    {hasBadge && (
+                      <span className="season-card-badges">
+                        {isBest && <span className="season-card-best">BEST</span>}
+                        {locked && (
+                          <span className="season-card-badge">
+                            <Lock size={9} strokeWidth={2.2} />
+                            {t("store.card.locked")}
+                          </span>
+                        )}
                       </span>
                     )}
                   </button>
@@ -622,6 +664,15 @@ export function AppearanceTab({
                 <span>{t("store.locked.hint")}</span>
                 <button type="button" onClick={openStore}>
                   {t("store.locked.open")}
+                </button>
+              </div>
+            )}
+            {lowFx && toggleLowFx && (
+              <div className="season-locked-note">
+                <Zap size={13} strokeWidth={2} />
+                <span>{t("appearance.lowFxNotice")}</span>
+                <button type="button" onClick={toggleLowFx}>
+                  {t("appearance.lowFxTurnOff")}
                 </button>
               </div>
             )}

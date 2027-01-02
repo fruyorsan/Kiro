@@ -29,6 +29,8 @@
   "appearance.season.desc": "Śnieg, deszcz, liście lub kwiaty gromadzą się na notchu i Docku; cząstki przenikają przez powierzchnię. Animacja wyłącznie CSS.",
   "appearance.season.auto": "Automatyczny (kalendarz)",
   "appearance.season.snow": "Śnieg",
+  "appearance.season.reef": "Rafa koralowa",
+  "appearance.season.carbon": "Karbon",
   "appearance.season.rain": "Deszcz",
   "appearance.season.leaves": "Liście",
   "appearance.season.blossom": "Kwiaty",
@@ -41,5 +43,8 @@
   "about.autoUpdate": "Automatyczna aktualizacja",
   "about.autoUpdate.desc": "Aktualizuj automatycznie przy starcie",
   "about.prerelease": "Otrzymuj wersje wstępne",
-  "about.prerelease.desc": "Otrzymuj wczesne kompilacje przed cotygodniową wersją. Mogą być niestabilne."
+  "about.prerelease.desc": "Otrzymuj wczesne kompilacje przed cotygodniową wersją. Mogą być niestabilne.",
+  "appearance.lowFxNotice": "Lekkie efekty są włączone — motywy sezonowe na notchu są ukryte.",
+  "appearance.lowFxTurnOff": "Wyłącz",
+  "drop.quickPlaceholder": "Wklej link lub wpisz wiadomość…"
 }

@@ -41,7 +41,7 @@ const SEARCH_INDEX: { tab: SettingsTab; sectionId?: string; labelTr: string; lab
   { tab: "general", sectionId: "general-fps", labelTr: "Performans, FPS ve Boost+", labelEn: "Performance, FPS & Boost+", keywords: "fps gpu hardware acceleration perf lite cpu güç power ram bellek tasarruf boost+ game oyun" },
   { tab: "general", sectionId: "general-ai", labelTr: "Yapay Zekâ Sağlayıcıları (AI)", labelEn: "AI Providers", keywords: "ai yapay zeka claude chatgpt openai gemini grok xai perplexity deepseek openrouter groq mistral jarvis api key" },
   { tab: "appearance", sectionId: "appearance-surface", labelTr: "Tema ve Cam Stili", labelEn: "Theme & Surface Style", keywords: "theme dark light frosted liquid material solid obsidian noir vip color renk saydamlık opacity göz eye mascot çentik" },
-  { tab: "appearance", sectionId: "appearance-season", labelTr: "Mevsim Efekti ve Pet", labelEn: "Seasonal Effect & Pet", keywords: "season mevsim kar snow buz icicle yağmur rain sarmaşık ivy yaprak autumn sonbahar çiçek blossom celestial gece yıldızı starlight aurora kutup pet kedi köpek kurt maestro" },
+  { tab: "appearance", sectionId: "appearance-season", labelTr: "Mevsim Efekti ve Pet", labelEn: "Seasonal Effect & Pet", keywords: "season mevsim kar snow buz icicle yağmur rain sarmaşık ivy yaprak autumn sonbahar çiçek blossom celestial gece yıldızı starlight aurora kutup reef coral mercan resif deniz okyanus balık fish carbon karbon dark minimal sade koyu pet kedi köpek kurt maestro" },
   { tab: "appearance", sectionId: "appearance-accent", labelTr: "Vurgu Rengi ve Ölçek", labelEn: "Accent Colour & Scale", keywords: "accent vurgu color renk scale ölçek corners köşe saturation brightness" },
   { tab: "store", labelTr: "Mağaza ve Lisans", labelEn: "Store & Licence", keywords: "store shop buy purchase license licence key polar theme pet premium lifetime noir atmosfer mağaza satın lisans anahtar tema" },
   { tab: "notch", sectionId: "notch-display", labelTr: "Çentik Modu, Medya ve Paneller", labelEn: "Notch Mode, Media & Panels", keywords: "notch çentik media müzik spotify lyrics sözler battery pil notes notlar timer pomodoro atmosfer soundscape kiro drop phone shelf raf pdf jarvis notifications bildirim widget" },
@@ -342,6 +342,8 @@ function SettingsApp() {
               handleScaleChange={settings.handleScaleChange}
               fpsThrottled={settings.fpsThrottled}
               toggleFpsThrottled={settings.toggleFpsThrottled}
+              lowFx={settings.lowFx}
+              toggleLowFx={settings.toggleLowFx}
               audioReactive={settings.audioReactive}
               toggleAudioReactive={settings.toggleAudioReactive}
               launchThemePreview={settings.launchThemePreview}

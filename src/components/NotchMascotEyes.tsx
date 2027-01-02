@@ -182,7 +182,7 @@ export function NotchMascotEyes({
             <stop offset="65%" stopColor={palette.irisB} stopOpacity={0.38} />
             <stop offset="100%" stopColor={palette.irisC} stopOpacity={0} />
           </radialGradient>
-          <filter id={glowId} x="-45%" y="-45%" width="190%" height="190%">
+          <filter id={glowId} filterUnits="userSpaceOnUse" x="-16" y="-12" width="144" height="60">
             <feDropShadow
               dx="0"
               dy="0"

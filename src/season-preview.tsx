@@ -46,7 +46,7 @@ function Preview() {
         pile up, the ball should roll.
       </p>
 
-      <div style={{ display: "grid", gap: 14 }}>
+      <div style={{ display: "grid", gap: 64 }}>
         <div
           style={{
             position: "relative",

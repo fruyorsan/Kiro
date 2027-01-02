@@ -1103,6 +1103,8 @@
   "appearance.season.rdr": "Fronteira Selvagem",
   "appearance.season.aurora": "Aurora",
   "appearance.season.celestial": "Noturno Estrelado",
+  "appearance.season.reef": "Recife de coral",
+  "appearance.season.carbon": "Carbono",
   "appearance.season.christmas": "Natal",
   "appearance.season.arcane": "Bruxaria",
   "appearance.season.mosaic": "Mosaico",
@@ -1207,6 +1209,10 @@
   "store.product.sakura.desc": "A guirlanda completa de primavera: galhos de cerejeira floridos, botões, pétalas flutuando, brilho rosa suave e um passarinho florido.",
   "store.product.maestro": "Maestro (Arc & Mind)",
   "store.product.maestro.desc": "A oficina de Malibu encontra o palácio da mente: armadura em vermelho-carmim e ouro, traço de dados holográfico ciano JARVIS, reator Arc giratório, relógio de bolso pendurado em corrente de ouro, xícara de porcelana, uísque com gelo, óculos aviador âmbar e capacete Mark III.",
+  "store.product.reef": "Recife de coral",
+  "store.product.reef.desc": "Algas turquesa, corais vibrantes, estrelas-do-mar, águas-vivas brilhantes e um peixe-palhaço.",
+  "store.product.carbon": "Carbono",
+  "store.product.carbon.desc": "Moldura escura fosca minimalista, detalhes em titânio escovado, diamantes escuros facetados e um gatinho das sombras.",
   "store.hero.perk5": "Aura e Pet reativos ao áudio incluídos (brilho sincronizado à batida e pet dançando)",
   "appearance.audioReactive": "Aura e Pet reativos ao áudio",
   "appearance.audioReactive.desc": "Faz a aura do tema pulsar e o pet dançar no ritmo enquanto há música tocando.",
@@ -1320,5 +1326,8 @@
   "lyrics.bgAuto": "Automático",
   "lyrics.bgSong": "Música",
   "lyrics.bgTheme": "Tema",
-  "lyrics.bgCycleTip": "Cor de fundo: Música / Tema"
+  "lyrics.bgCycleTip": "Cor de fundo: Música / Tema",
+  "appearance.lowFxNotice": "Efeitos reduzidos está ativo — os temas do notch estão ocultos.",
+  "appearance.lowFxTurnOff": "Desativar",
+  "drop.quickPlaceholder": "Cole um link ou digite uma mensagem…"
 }

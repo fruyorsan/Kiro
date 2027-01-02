@@ -29,6 +29,8 @@
   "appearance.season.desc": "تتجمع الثلوج أو المطر أو الأوراق أو الأزهار على النوتش والدوك، وتتساقط الجزيئات عبر السطح. رسوم CSS فقط.",
   "appearance.season.auto": "تلقائي (التقويم)",
   "appearance.season.snow": "ثلج",
+  "appearance.season.reef": "الشعاب المرجانية",
+  "appearance.season.carbon": "كربون",
   "appearance.season.rain": "مطر",
   "appearance.season.leaves": "أوراق",
   "appearance.season.blossom": "أزهار",
@@ -41,5 +43,8 @@
   "about.autoUpdate": "تحديث تلقائي",
   "about.autoUpdate.desc": "التحديث تلقائيًا عند بدء التشغيل",
   "about.prerelease": "الحصول على إصدارات تجريبية",
-  "about.prerelease.desc": "الحصول على إصدارات مبكرة قبل الإصدار الأسبوعي. قد تكون غير مستقرة."
+  "about.prerelease.desc": "الحصول على إصدارات مبكرة قبل الإصدار الأسبوعي. قد تكون غير مستقرة.",
+  "appearance.lowFxNotice": "التأثيرات المنخفضة مفعلة — السمات الموسمية مخفية على النوتش.",
+  "appearance.lowFxTurnOff": "إيقاف",
+  "drop.quickPlaceholder": "الصق رابطًا أو اكتب رسالة…"
 }

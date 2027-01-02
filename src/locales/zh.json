@@ -1103,6 +1103,8 @@
   "appearance.season.rdr": "荒野大镖客",
   "appearance.season.aurora": "极光",
   "appearance.season.celestial": "星光夜曲",
+  "appearance.season.reef": "珊瑚礁",
+  "appearance.season.carbon": "碳黑",
   "appearance.season.christmas": "圣诞节",
   "appearance.season.arcane": "魔法学院",
   "appearance.season.mosaic": "马赛克",
@@ -1207,6 +1209,10 @@
   "store.product.sakura.desc": "完整春日花环：盛放樱花枝、花蕾、飘落花瓣、柔粉微光与樱花小鸟。",
   "store.product.maestro": "大师 (方舟与心灵)",
   "store.product.maestro.desc": "马里布工坊邂逅心灵殿堂：红金战甲工艺、JARVIS 青色全息数据轨迹、旋转方舟反应堆、金链怀表、瓷质茶杯、冰镇威士忌、琥珀色飞行员墨镜与 Mark III 头盔。",
+  "store.product.reef": "珊瑚礁",
+  "store.product.reef.desc": "青绿海藻、绚丽枝状珊瑚、海星、发光水母与小丑鱼伙伴。",
+  "store.product.carbon": "碳黑",
+  "store.product.carbon.desc": "极简哑光深色边框、拉丝钛金属点缀、切面黑钻与安静的暗影小猫。",
   "store.hero.perk5": "包含音频律动光环与宠物（随节拍律动的主题光晕与热舞宠物）",
   "appearance.audioReactive": "音频律动光环与宠物",
   "appearance.audioReactive.desc": "播放音乐时，主题光环与宠物会随节拍一同律动起舞。",
@@ -1320,5 +1326,8 @@
   "lyrics.bgAuto": "自动",
   "lyrics.bgSong": "歌曲",
   "lyrics.bgTheme": "主题",
-  "lyrics.bgCycleTip": "背景颜色：歌曲 / 主题"
+  "lyrics.bgCycleTip": "背景颜色：歌曲 / 主题",
+  "appearance.lowFxNotice": "低特效模式已开启 — 刘海季节主题已隐藏。",
+  "appearance.lowFxTurnOff": "关闭",
+  "drop.quickPlaceholder": "粘贴链接或输入消息…"
 }

@@ -12,6 +12,48 @@
  * old behaviour (the published release body), so this file is never required.
  */
 export const RELEASE_NOTES: Record<string, Record<string, string[]>> = {
+  "1.20.54": {
+    en: [
+      "New themes: Coral Reef and Carbon added (included in Lifetime).",
+      "Performance, memory management, and stability improvements.",
+    ],
+    tr: [
+      "Yeni temalar: Mercan Resifi ve Karbon eklendi (Lifetime paketine dahildir).",
+      "Performans, bellek yönetimi ve kararlılık iyileştirmeleri.",
+    ],
+    de: [
+      "Neue Designs: Korallenriff und Karbon hinzugefügt (im Lifetime-Paket enthalten).",
+      "Verbesserungen bei Leistung, Speicherverwaltung und Stabilität.",
+    ],
+    es: [
+      "Nuevos temas: Arrecife de coral y Carbón añadidos (incluidos en Lifetime).",
+      "Mejoras de rendimiento, gestión de memoria y estabilidad.",
+    ],
+    fr: [
+      "Nouveaux thèmes : Récif corallien et Carbone ajoutés (inclus dans Lifetime).",
+      "Améliorations des performances, de la mémoire et de la stabilité.",
+    ],
+    pt: [
+      "Novos temas: Recife de coral e Carbono adicionados (incluídos no Lifetime).",
+      "Melhorias de desempenho, uso de memória e estabilidade.",
+    ],
+    ru: [
+      "Новые темы: добавлены «Коралловый риф» и «Карбон» (входят в Lifetime).",
+      "Улучшения производительности, управления памятью и стабильности.",
+    ],
+    zh: [
+      "新增主题：珊瑚礁与碳黑（已包含在终身版中）。",
+      "性能、内存管理与稳定性优化。",
+    ],
+    ja: [
+      "新テーマ：「珊瑚礁」と「カーボン」を追加しました（Lifetime に含まれます）。",
+      "パフォーマンス、メモリ管理、安定性を改善しました。",
+    ],
+    ko: [
+      "새 테마: 산호초와 카본이 추가되었습니다 (Lifetime 포함).",
+      "성능, 메모리 관리 및 안정성 개선.",
+    ],
+  },
   "1.20.53": {
     en: [
       "Persistent Clipboard History (Win+V style): saves up to 100 entries (32 KB each) to disk across restarts and protects pinned items from eviction.",

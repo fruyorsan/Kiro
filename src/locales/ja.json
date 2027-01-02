@@ -1103,6 +1103,8 @@
   "appearance.season.rdr": "Wild Frontier",
   "appearance.season.aurora": "Aurora",
   "appearance.season.celestial": "Starlight Nocturne",
+  "appearance.season.reef": "珊瑚礁",
+  "appearance.season.carbon": "カーボン",
   "appearance.season.christmas": "Christmas",
   "appearance.season.arcane": "Wizarding",
   "appearance.season.mosaic": "Mosaic",
@@ -1207,6 +1209,10 @@
   "store.product.sakura.desc": "春を満喫する豪華ガーランド：満開の桜の枝、つぼみ、舞う花びら、柔らかなピンクの輝き、小鳥の仲間。",
   "store.product.maestro": "Maestro (Arc & Mind)",
   "store.product.maestro.desc": "マリブの工房とマインドパレスの融合：深紅と黄金のアーマー造形、JARVIS シアンのホログラフィックデータ線、回転するアークリアクター、金鎖に揺れる懐中時計、磁器製ティーカップ、氷入りウイスキー、アンバーのアビエーターグラス、Mark III ヘルメット。",
+  "store.product.reef": "珊瑚礁",
+  "store.product.reef.desc": "ティールの海藻、鮮やかな枝サンゴ、ヒトデ、光るクラゲとカクレクマノミ。",
+  "store.product.carbon": "カーボン",
+  "store.product.carbon.desc": "ミニマルなマットダークの縁取り、ヘアラインチタンのアクセント、カット入り黒ダイヤと静かな影の仔猫。",
   "store.hero.perk5": "オーディオ連動オーラ & ペットを同梱（ビートに合わせて光るテーマと踊るペット）",
   "appearance.audioReactive": "オーディオ連動オーラ & ペット",
   "appearance.audioReactive.desc": "音楽再生中、ビートに合わせてテーマのオーラを脈動させ、ペットを踊らせます。",
@@ -1320,5 +1326,8 @@
   "lyrics.bgAuto": "自動",
   "lyrics.bgSong": "曲",
   "lyrics.bgTheme": "テーマ",
-  "lyrics.bgCycleTip": "背景色: 曲 / テーマ"
+  "lyrics.bgCycleTip": "背景色: 曲 / テーマ",
+  "appearance.lowFxNotice": "軽量エフェクトが有効です — ノッチの季節テーマは非表示です。",
+  "appearance.lowFxTurnOff": "オフにする",
+  "drop.quickPlaceholder": "リンクを貼り付けまたはメッセージ入力…"
 }

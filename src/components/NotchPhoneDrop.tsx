@@ -85,6 +85,7 @@ interface Props {
   onClose: () => void;
   onOpenStore: () => void;
   onPickerOpenChange?: (open: boolean) => void;
+  onInputFocusChange?: (focused: boolean) => void;
   onActiveChange?: (active: boolean) => void;
 }
 
@@ -105,6 +106,7 @@ export function NotchPhoneDrop({
   onClose,
   onOpenStore,
   onPickerOpenChange,
+  onInputFocusChange,
   onActiveChange,
 }: Props) {
   const t = useT();
@@ -117,6 +119,7 @@ export function NotchPhoneDrop({
   const [status, setStatus] = useState<string | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [copiedItemId, setCopiedItemId] = useState<string | null>(null);
+  const [quickText, setQuickText] = useState("");
   const [hasServerLifetime, setHasServerLifetime] = useState(false);
   const [cloudGateDenied, setCloudGateDenied] = useState(false);
   const [hydrated, setHydrated] = useState(false);
@@ -151,8 +154,9 @@ export function NotchPhoneDrop({
         pickerTimerRef.current = undefined;
         onPickerOpenChange?.(false);
       }
+      onInputFocusChange?.(false);
     };
-  }, [onPickerOpenChange]);
+  }, [onPickerOpenChange, onInputFocusChange]);
 
   const flashStatus = useCallback((msg: string) => {
     setStatus(msg);
@@ -367,6 +371,28 @@ export function NotchPhoneDrop({
       flashStatus(t("drop.sent.clip"));
     } catch {
       setError(t("drop.error.clipRead"));
+    }
+  };
+
+  const sendQuickText = async (raw?: string) => {
+    const text = (raw ?? quickText).trim();
+    if (!text) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (mode === "lan") {
+        const info = await invoke<LanSessionInfo>("phone_drop_lan_send_text", { text });
+        setLan(info);
+      } else {
+        await invoke("phone_drop_cloud_send_text", { text });
+        await refreshState();
+      }
+      setQuickText("");
+      flashStatus(t("drop.sent.clip"));
+    } catch {
+      setError(t("drop.error.send"));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -672,6 +698,46 @@ export function NotchPhoneDrop({
                 <span>{t("drop.sendClip")}</span>
               </button>
             </div>
+
+            <form
+              className="pdrop-quick-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void sendQuickText();
+              }}
+            >
+              <input
+                type="text"
+                className="pdrop-quick-input"
+                value={quickText}
+                placeholder={t("drop.quickPlaceholder")}
+                onChange={(e) => setQuickText(e.target.value)}
+                onFocus={() => onInputFocusChange?.(true)}
+                onBlur={() => onInputFocusChange?.(false)}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "Escape") {
+                    e.currentTarget.blur();
+                  }
+                }}
+                onPaste={(e) => {
+                  const pasted = e.clipboardData.getData("text");
+                  if (pasted && !quickText && /^https?:\/\//i.test(pasted.trim())) {
+                    e.preventDefault();
+                    void sendQuickText(pasted.trim());
+                  }
+                }}
+              />
+              <button
+                type="submit"
+                className="pdrop-quick-send"
+                disabled={busy || !quickText.trim()}
+                title={t("drop.sendClip")}
+                aria-label={t("drop.sendClip")}
+              >
+                <Send size={10.5} />
+              </button>
+            </form>
 
             {mode === "cloud" && cloud && (
               <div className="pdrop-cloud-strip">

@@ -942,6 +942,25 @@ html.perf-lite .season-layer {
   box-shadow: 0 0 5px rgba(253, 230, 138, 0.68);
 }
 
+/* Great Wave (Free built-in): Hokusai wave crests & sea-foam droplets. */
+.season-wave .season-perim-vine {
+  filter: drop-shadow(0 2px 4px rgba(6, 18, 36, 0.72)) drop-shadow(0 0 3px rgba(130, 195, 245, 0.25));
+}
+.season-wave .season-flake {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #ffffff 25%, #b8dcf5 65%, #235c91 100%);
+  box-shadow: 0 0 3px rgba(180, 225, 255, 0.45);
+}
+.season-wave .season-flake.season-variant-1 { width: 3px; height: 3px; }
+.season-wave .season-flake.season-variant-2 { width: 5px; height: 5px; }
+.season-wave .season-scattered[data-kind="droplet"] {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #ffffff 30%, #9fd0f2 75%, #1d4e7d 100%);
+}
 /* Unified Theme Pets: walk/hop/flutter along the top ridge of the dock.
    The box is bottom-aligned so every pet stands on the same line no matter
    how tall its own artwork is; the svg fills the box height, width follows. */

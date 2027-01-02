@@ -29,6 +29,8 @@
   "appearance.season.desc": "Neve, pioggia, foglie o fiori si accumulano su notch e Dock; le particelle scendono attraverso la superficie. Animazione solo CSS.",
   "appearance.season.auto": "Automatico (calendario)",
   "appearance.season.snow": "Neve",
+  "appearance.season.reef": "Barriera corallina",
+  "appearance.season.carbon": "Carbonio",
   "appearance.season.rain": "Pioggia",
   "appearance.season.leaves": "Foglie",
   "appearance.season.blossom": "Fiori",
@@ -41,5 +43,8 @@
   "about.autoUpdate": "Aggiornamento automatico",
   "about.autoUpdate.desc": "Aggiorna automaticamente all'avvio",
   "about.prerelease": "Ricevi pre-release",
-  "about.prerelease.desc": "Ricevi build anticipate prima del rilascio settimanale. Potrebbero essere instabili."
+  "about.prerelease.desc": "Ricevi build anticipate prima del rilascio settimanale. Potrebbero essere instabili.",
+  "appearance.lowFxNotice": "Effetti ridotti attivo — i temi stagionali del notch sono nascosti.",
+  "appearance.lowFxTurnOff": "Disattiva",
+  "drop.quickPlaceholder": "Incolla link o scrivi un messaggio…"
 }

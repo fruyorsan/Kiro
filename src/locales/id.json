@@ -29,6 +29,8 @@
   "appearance.season.desc": "Salju, hujan, daun, atau bunga menumpuk di notch dan Dock; partikelnya turun menembus permukaan. Animasi CSS murni.",
   "appearance.season.auto": "Otomatis (kalender)",
   "appearance.season.snow": "Salju",
+  "appearance.season.reef": "Terumbu Karang",
+  "appearance.season.carbon": "Karbon",
   "appearance.season.rain": "Hujan",
   "appearance.season.leaves": "Daun",
   "appearance.season.blossom": "Bunga",
@@ -41,5 +43,8 @@
   "about.autoUpdate": "Pembaruan otomatis",
   "about.autoUpdate.desc": "Perbarui otomatis saat mulai",
   "about.prerelease": "Dapatkan pra-rilis",
-  "about.prerelease.desc": "Dapatkan build awal sebelum rilis mingguan. Bisa tidak stabil."
+  "about.prerelease.desc": "Dapatkan build awal sebelum rilis mingguan. Bisa tidak stabil.",
+  "appearance.lowFxNotice": "Efek ringan aktif — tema musiman di notch disembunyikan.",
+  "appearance.lowFxTurnOff": "Matikan",
+  "drop.quickPlaceholder": "Tempel tautan atau ketik pesan…"
 }

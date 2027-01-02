@@ -32,6 +32,8 @@ export type SeasonEffect =
   | "rdr"
   | "aurora"
   | "celestial"
+  | "reef"
+  | "carbon"
   | "christmas"
   | "arcane"
   | "mosaic"
@@ -46,6 +48,8 @@ export const SEASON_SETTING = "kiro-season-theme";
 
 export const SEASON_EFFECTS: SeasonEffect[] = [
   "celestial",
+  "reef",
+  "carbon",
   "snow",
   "aurora",
   "rain",
@@ -79,7 +83,7 @@ export function isVineSeason(season: string | null | undefined): boolean {
     season === "tentacle" || season === "bordeaux" ||
     season === "eclipse" || season === "helios" || season === "wave" ||
     season === "minecraft" || season === "rdr" ||
-    season === "aurora" || season === "celestial" || season === "christmas" || season === "arcane" ||
+    season === "aurora" || season === "celestial" || season === "reef" || season === "carbon" || season === "christmas" || season === "arcane" ||
     season === "mosaic" || season === "onyx" || season === "blush" ||
     season === "lotus" || season === "maple" || season === "sakura" || season === "maestro";
 }
@@ -106,6 +110,27 @@ export function resolveSeason(raw: string | null | undefined, now = new Date()):
   if (value === "bordeaux" || value === "wine" || value === "noir") return "bordeaux";
   if (value === "eclipse" || value === "helios" || value === "wave" || value === "minecraft" || value === "rdr" || value === "aurora" || value === "celestial" || value === "christmas") return value;
   if (value === "starlight" || value === "nocturne" || value === "gece") return "celestial";
+  if (
+    value === "reef" ||
+    value === "coral" ||
+    value === "mercan" ||
+    value === "resif" ||
+    value === "ocean" ||
+    value === "okyanus"
+  ) {
+    return "reef";
+  }
+  if (
+    value === "carbon" ||
+    value === "karbon" ||
+    value === "dark" ||
+    value === "minimal" ||
+    value === "graphite" ||
+    value === "grafit" ||
+    value === "sade"
+  ) {
+    return "carbon";
+  }
   // The wizarding theme ships under a few names so old settings and shortcuts
   // keep resolving to it.
   if (value === "arcane" || value === "hogwarts" || value === "wizard" || value === "wizarding") return "arcane";
