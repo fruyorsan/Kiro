@@ -1,0 +1,535 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>How I Replaced the Windows 11 Taskbar in Rust (Without Hurting Fullscreen Game FPS)</title>
+<meta name="description" content="Engineering deep dive into Kiro Taskbar: replacing the Windows 11 taskbar with a Rust + Tauri notch and dock, preserving DirectFlip/MPO in fullscreen games, cutting WebView2 idle CPU from 41% to 2.6%, and shipping Linux support via XInitThreads." />
+<meta name="theme-color" content="#080a0f" />
+<link rel="icon" href="../logo.png" />
+<link rel="canonical" href="https://fruyorsan.github.io/Kiro/blog/replacing-windows-taskbar-in-rust.html" />
+<meta property="og:type" content="article" />
+<meta property="og:url" content="https://fruyorsan.github.io/Kiro/blog/replacing-windows-taskbar-in-rust.html" />
+<meta property="og:title" content="How I Replaced the Windows 11 Taskbar in Rust (Without Hurting Fullscreen Game FPS)" />
+<meta property="og:description" content="DirectFlip/MPO, ShowWindow(SW_HIDE), EcoQoS, why ABOVE_NORMAL beats HIGH priority, cutting WebView2 idle CPU and RAM in half, and Linux XInitThreads fixes." />
+<meta property="og:image" content="https://fruyorsan.github.io/Kiro/social-preview.png" />
+<meta property="og:image:width" content="1280" />
+<meta property="og:image:height" content="640" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="How I Replaced the Windows 11 Taskbar in Rust (Without Hurting Fullscreen Game FPS)" />
+<meta name="twitter:description" content="Inside Kiro Taskbar: Rust, Tauri, Win32 AppBars, anti-cheat-safe game boosting, WebView2 memory tuning, and Linux X11/XWayland." />
+<meta name="twitter:image" content="https://fruyorsan.github.io/Kiro/social-preview.png" />
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "How I Replaced the Windows 11 Taskbar in Rust (Without Hurting Fullscreen Game FPS)",
+  "description": "Engineering deep dive into Kiro Taskbar: replacing the Windows 11 taskbar with a Rust + Tauri notch and dock while preserving fullscreen game performance and cutting WebView2 overhead.",
+  "author": {
+    "@type": "Person",
+    "name": "fruyorsan",
+    "url": "https://github.com/fruyorsan"
+  },
+  "publisher": {
+    "@type": "Organization",
+    "name": "Kiro Taskbar",
+    "url": "https://fruyorsan.github.io/Kiro/"
+  },
+  "datePublished": "2027-01-02",
+  "dateModified": "2027-01-02",
+  "image": "https://fruyorsan.github.io/Kiro/social-preview.png",
+  "mainEntityOfPage": "https://fruyorsan.github.io/Kiro/blog/replacing-windows-taskbar-in-rust.html",
+  "keywords": ["Rust", "Tauri", "Windows 11", "Win32", "WebView2", "Taskbar Replacement", "DirectFlip", "EcoQoS", "Open Source"]
+}
+</script>
+<style>
+  :root {
+    --bg: #080a0f;
+    --bg-soft: #0d1017;
+    --card: rgba(255, 255, 255, 0.035);
+    --card-line: rgba(255, 255, 255, 0.09);
+    --code-bg: #0d111a;
+    --ink: #eef1f7;
+    --ink-dim: #a9b2c5;
+    --ink-faint: #757f94;
+    --accent: #8ac8ff;
+    --accent-2: #b79bff;
+    --ok: #7ee0a8;
+    --warn: #ffd180;
+    --radius: 16px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16.5px/1.72 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+  body::before {
+    content: "";
+    position: fixed;
+    inset: -30% -10% auto -10%;
+    height: 60vh;
+    background:
+      radial-gradient(45% 55% at 20% 25%, rgba(138, 200, 255, 0.14), transparent 70%),
+      radial-gradient(45% 55% at 80% 10%, rgba(183, 155, 255, 0.12), transparent 70%);
+    pointer-events: none;
+    z-index: 0;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; text-underline-offset: 3px; }
+  header {
+    position: sticky; top: 0; z-index: 20;
+    backdrop-filter: blur(14px);
+    background: rgba(8, 10, 15, 0.78);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  .nav {
+    max-width: 980px; margin: 0 auto; padding: 0 24px;
+    display: flex; align-items: center; gap: 18px; height: 60px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; color: var(--ink); }
+  .brand img { width: 26px; height: 26px; border-radius: 7px; }
+  .nav-links { margin-left: auto; display: flex; align-items: center; gap: 18px; font-size: 14px; }
+  .nav-links a { color: var(--ink-dim); }
+  .nav-links a:hover { color: var(--ink); text-decoration: none; }
+  .nav-cta {
+    background: rgba(138, 200, 255, 0.14);
+    border: 1px solid rgba(138, 200, 255, 0.35);
+    color: var(--ink) !important;
+    padding: 6px 13px; border-radius: 999px; font-weight: 550;
+  }
+  article {
+    position: relative; z-index: 1;
+    max-width: 780px; margin: 0 auto; padding: 54px 24px 72px;
+  }
+  .eyebrow {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 12.5px; letter-spacing: 0.06em; text-transform: uppercase;
+    color: var(--accent); margin-bottom: 14px;
+  }
+  h1 {
+    font-size: clamp(30px, 4.4vw, 44px);
+    line-height: 1.12; letter-spacing: -0.025em; margin: 0 0 18px;
+  }
+  .subtitle {
+    font-size: 19px; line-height: 1.5; color: var(--ink-dim); margin: 0 0 22px;
+  }
+  .meta {
+    display: flex; flex-wrap: wrap; gap: 14px;
+    font-size: 13.5px; color: var(--ink-faint);
+    padding-bottom: 24px; border-bottom: 1px solid var(--card-line);
+    margin-bottom: 34px;
+  }
+  h2 {
+    font-size: clamp(22px, 2.8vw, 27px);
+    line-height: 1.25; letter-spacing: -0.015em;
+    margin: 46px 0 14px;
+  }
+  h3 {
+    font-size: 18px; margin: 28px 0 10px; color: #e2e8f5;
+  }
+  p { margin: 0 0 16px; color: #d8deea; }
+  ul, ol { margin: 0 0 18px; padding-left: 22px; color: #d8deea; }
+  li { margin-bottom: 8px; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    font-size: 0.88em;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 1px 6px; border-radius: 6px;
+    color: #c8e1ff;
+  }
+  pre {
+    background: var(--code-bg);
+    border: 1px solid var(--card-line);
+    border-radius: 12px;
+    padding: 16px 18px;
+    overflow-x: auto;
+    margin: 18px 0 22px;
+    font-size: 13.2px; line-height: 1.58;
+  }
+  pre code {
+    background: none; border: none; padding: 0; color: #dbe5f6; font-size: inherit;
+  }
+  .kw { color: #c792ea; }
+  .fn { color: #82aaff; }
+  .cm { color: #677694; font-style: italic; }
+  .st { color: #c3e88d; }
+  .ty { color: #ffcb6b; }
+  figure {
+    margin: 26px 0 28px;
+    background: var(--card);
+    border: 1px solid var(--card-line);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  figure img { width: 100%; height: auto; display: block; }
+  figcaption {
+    padding: 10px 14px; font-size: 13px; color: var(--ink-faint);
+    border-top: 1px solid var(--card-line);
+  }
+  .callout {
+    background: var(--card);
+    border: 1px solid var(--card-line);
+    border-left: 3px solid var(--accent);
+    border-radius: 12px;
+    padding: 16px 18px;
+    margin: 22px 0;
+  }
+  .callout.warn { border-left-color: var(--warn); }
+  .callout strong { color: var(--ink); }
+  .callout p:last-child { margin-bottom: 0; }
+  table {
+    width: 100%; border-collapse: collapse; margin: 20px 0 26px;
+    background: var(--card); border: 1px solid var(--card-line);
+    border-radius: 12px; overflow: hidden; font-size: 14.5px;
+  }
+  th, td {
+    text-align: left; padding: 11px 14px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  th { color: var(--ink); background: rgba(255, 255, 255, 0.04); font-weight: 600; }
+  tr:last-child td { border-bottom: none; }
+  .num-ok { color: var(--ok); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .cta-box {
+    margin: 42px 0 20px;
+    padding: 28px;
+    border-radius: var(--radius);
+    border: 1px solid rgba(138, 200, 255, 0.25);
+    background: linear-gradient(135deg, rgba(138, 200, 255, 0.09), rgba(183, 155, 255, 0.08));
+    text-align: center;
+  }
+  .cta-box h2 { margin: 0 0 10px; font-size: 24px; }
+  .cta-box p { max-width: 560px; margin: 0 auto 20px; color: var(--ink-dim); }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 11px 20px; border-radius: 11px; font-weight: 600; font-size: 14.5px;
+    border: 1px solid var(--card-line); background: rgba(255, 255, 255, 0.06); color: var(--ink);
+  }
+  .btn:hover { text-decoration: none; background: rgba(255, 255, 255, 0.11); }
+  .btn.primary {
+    background: #8ac8ff; color: #07101d; border-color: transparent;
+  }
+  .btn.primary:hover { background: #a2d4ff; }
+  footer {
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+    padding: 28px 24px 44px;
+    text-align: center;
+    font-size: 13.5px;
+    color: var(--ink-faint);
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="nav">
+    <a class="brand" href="../index.html">
+      <img src="../logo.png" alt="Kiro Taskbar logo" />
+      <span>Kiro Taskbar</span>
+    </a>
+    <div class="nav-links">
+      <a href="../index.html#features">Features</a>
+      <a href="https://github.com/fruyorsan/Kiro">GitHub</a>
+      <a class="nav-cta" href="https://fruyorsan.github.io/Kiro/">Download</a>
+    </div>
+  </div>
+</header>
+
+<article>
+  <div class="eyebrow">Engineering Deep Dive · Rust &amp; Tauri</div>
+  <h1>How I Replaced the Windows 11 Taskbar in Rust (Without Hurting Fullscreen Game FPS)</h1>
+  <p class="subtitle">
+    Moving a layered WebView2 notch and dock out of the DWM composition tree, why <code>ABOVE_NORMAL</code> beats <code>HIGH</code> process priority, taming idle CPU from 41.1% to 2.6%, and getting the same shell running on Linux.
+  </p>
+  <div class="meta">
+    <span>By <a href="https://github.com/fruyorsan">fruyorsan</a></span>
+    <span>January 2, 2027</span>
+    <span>~7 min read</span>
+    <span><a href="https://github.com/fruyorsan/Kiro">github.com/fruyorsan/Kiro</a> (GPLv3)</span>
+  </div>
+
+  <p>
+    Building a pretty desktop shell on Windows is easy until you launch a fullscreen game.
+    The moment you put a transparent, always-on-top WebView2 window along the top and bottom
+    edges of the screen, you are no longer competing with Explorer — you are competing with
+    the Desktop Window Manager (DWM) and the game's scanout path.
+  </p>
+  <p>
+    I built <a href="https://github.com/fruyorsan/Kiro"><strong>Kiro Taskbar</strong></a>
+    (an independent open-source project, not affiliated with Amazon Kiro IDE) using Rust,
+    Tauri 2, and React/TypeScript to replace the stock Windows 10/11 taskbar with a
+    dynamic-island notch and a dock — and to make it vanish completely at the OS level the
+    second a game takes over the display. Here are the concrete Win32, WebView2, and Linux
+    problems I hit along the way, and the code that actually fixed them.
+  </p>
+
+  <figure>
+    <img src="../screenshots/desktop-hero.webp" alt="Kiro Taskbar running on Windows 11 with a dynamic notch, dock, Snow and Ice theme, and desktop widgets" />
+    <figcaption>Kiro Taskbar on Windows 11: Control Center notch, mirrored dock, seasonal theme rim, and desktop widgets. Everything hides natively when a fullscreen game takes the monitor.</figcaption>
+  </figure>
+
+  <h2>1. Replacing the taskbar without stranding the user</h2>
+  <p>
+    To behave like a real taskbar rather than a floating toy, the dock has to reserve screen
+    work area so maximized windows don't slide behind it. On Windows that means the classic
+    AppBar protocol in <code>src-tauri/src/services.rs</code>:
+  </p>
+  <ul>
+    <li><code>SHAppBarMessage(ABM_NEW, &amp;mut abd)</code> registers the dock window as an AppBar.</li>
+    <li><code>ABM_QUERYPOS</code> negotiates the desired rectangle with Windows, and <code>ABM_SETPOS</code> commits the reserved edge (<code>ABE_BOTTOM</code>).</li>
+    <li><code>ABM_REMOVE</code> unregisters it cleanly on exit, uninstall, or when switching modes.</li>
+  </ul>
+  <p>
+    Meanwhile, Windows 11 ignores <code>SHAppBarMessage(ABM_SETSTATE)</code> for hiding the
+    native taskbar, so Kiro hides the shell taskbar windows explicitly with
+    <code>ShowWindow(hwnd, SW_HIDE)</code> and restores them on startup recovery, clean exit,
+    and uninstall. Even if Kiro is killed hard, launching it again immediately brings the
+    native taskbar back before doing anything else.
+  </p>
+
+  <h2>2. Why CSS-hidden overlays still kill game FPS (DirectFlip &amp; MPO)</h2>
+  <p>
+    The first mistake almost every custom dock/overlay makes is "hiding" itself during a
+    game by translating its DOM off-screen with CSS or setting <code>opacity: 0</code>.
+    From DWM's perspective, a transparent, layered, always-on-top HWND covering the top or
+    bottom of the monitor is still <strong>visible in the composition tree</strong>.
+  </p>
+  <p>
+    That single visible topmost window steals the game's independent flip (direct scanout)
+    path and forces frames through the compositor — costing average FPS and spiking 1% lows.
+  </p>
+  <p>
+    In <code>src-tauri/src/game_boost.rs</code>, Kiro solves this at the Win32 level with a
+    debounced foreground watcher (<code>HOLD = 1500ms</code> so splash screens and alt-tab
+    transitions don't flicker, <code>RELEASE_HOLD = 500ms</code> so focus blips don't thrash):
+  </p>
+  <ul>
+    <li>It determines which monitor the fullscreen game owns via <code>MonitorFromWindow</code> and <code>GetMonitorInfoA</code>.</li>
+    <li>It hides only Kiro's windows on <em>that</em> monitor using <code>ShowWindow(SW_HIDE)</code>, removing them from the composition tree completely.</li>
+    <li>It records the exact labels it hid in a mutex-guarded <code>HIDDEN</code> list so a dock the user intentionally disabled stays off when the game exits, and secondary monitors keep their UI intact.</li>
+  </ul>
+
+  <h2>3. Anti-cheat compatibility &amp; why <code>ABOVE_NORMAL</code> beats <code>HIGH</code></h2>
+  <p>
+    Kernel anti-cheat systems rightly dislike background apps that keep machine-wide
+    <code>WH_KEYBOARD_LL</code> / <code>WH_MOUSE_LL</code> hooks alive, send synthetic
+    keystrokes, draw topmost overlays, or open a game process handle.
+  </p>
+  <p>
+    So <code>src-tauri/src/game_compat.rs</code> turns Kiro completely silent whenever a
+    fullscreen game owns the screen (with a 1.5s release hold):
+  </p>
+  <ul>
+    <li>Both low-level keyboard and mouse hooks are uninstalled via <code>set_input_hooks_enabled(false)</code>.</li>
+    <li>Synthetic input helpers refuse to fire, and the OSD/banner overlay window is parked.</li>
+    <li>No DLL is ever injected, and Kiro never reads or writes game memory. If a protected process refuses <code>OpenProcess</code>, Kiro skips it and caches a retry backoff instead of polling every tick.</li>
+  </ul>
+
+  <p>
+    When a non-protected game <em>is</em> boosted in <code>src-tauri/src/fps_boost.rs</code>,
+    there is a classic Windows scheduling trap worth sharing. Setting a game to
+    <code>HIGH_PRIORITY_CLASS</code> (priority 13) sounds great on paper — until the game's
+    threads preempt DWM, <code>audiodg</code>, and mouse input threads, producing cursor
+    stalls and audio crackle. That is why Kiro deliberately uses <code>ABOVE_NORMAL_PRIORITY_CLASS</code>,
+    clears Windows EcoQoS efficiency-core throttling, and keeps memory priority at normal (5):
+  </p>
+
+<pre><code><span class="cm">// ABOVE_NORMAL, never HIGH. HIGH (13) lets the game's threads preempt</span>
+<span class="cm">// DWM, audiodg and the input devices, which shows up as cursor stalls</span>
+<span class="cm">// and audio crackle instead of a frame-time win.</span>
+<span class="kw">let</span> _ = <span class="fn">SetPriorityClass</span>(process, ABOVE_NORMAL_PRIORITY_CLASS);
+
+<span class="kw">if</span> throttle_ok {
+    <span class="kw">let</span> cleared = <span class="ty">PROCESS_POWER_THROTTLING_STATE</span> {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        StateMask: 0,
+    };
+    <span class="kw">let</span> _ = <span class="fn">SetProcessInformation</span>(
+        process,
+        ProcessPowerThrottling,
+        &amp;cleared <span class="kw">as</span> *<span class="kw">const</span> _ <span class="kw">as</span> *<span class="kw">const</span> _,
+        std::mem::size_of::&lt;<span class="ty">PROCESS_POWER_THROTTLING_STATE</span>&gt;() <span class="kw">as</span> u32,
+    );
+}
+
+<span class="kw">if</span> memory_ok {
+    <span class="cm">// Windows accepts memory priorities 1..=5 (MEMORY_PRIORITY_NORMAL = 5).</span>
+    <span class="kw">let</span> normal = <span class="ty">MEMORY_PRIORITY_INFORMATION</span> {
+        MemoryPriority: <span class="fn">MEMORY_PRIORITY</span>(5),
+    };
+    <span class="kw">let</span> _ = <span class="fn">SetProcessInformation</span>(
+        process,
+        ProcessMemoryPriority,
+        &amp;normal <span class="kw">as</span> *<span class="kw">const</span> _ <span class="kw">as</span> *<span class="kw">const</span> _,
+        std::mem::size_of::&lt;<span class="ty">MEMORY_PRIORITY_INFORMATION</span>&gt;() <span class="kw">as</span> u32,
+    );
+}</code></pre>
+
+  <p>
+    Toast notifications are also temporarily muted for the session
+    (<code>NOC_GLOBAL_SETTING_TOASTS_ENABLED = 0</code>) because every toast creates a new
+    topmost window and forces a DWM composition frame mid-game. The previous value is saved
+    to <code>fps-toast-backup.json</code> so even a hard crash restores it on the next launch.
+    After seeing the same executable fullscreen twice, Kiro can optionally apply per-app
+    <code>GpuPreference=2;</code> (discrete GPU routing on hybrid laptops) and
+    <code>~ DISABLEDXMAXIMIZEDWINDOWEDMODE</code> — each backed up with a one-click Undo.
+  </p>
+
+  <figure>
+    <img src="../screenshots/fps-boost.webp" alt="Kiro Taskbar FPS Boost settings panel showing automatic session boost and hardware audit" />
+    <figcaption>FPS Boost includes an honest hardware audit (MUX/hybrid GPU routing, power limit, Flex Mode RAM, refresh rate) instead of promising fake frame multipliers.</figcaption>
+  </figure>
+
+  <h2>4. Taming WebView2: 41.1% → 2.6% idle CPU and 655 → 331 MB private RAM</h2>
+  <p>
+    The biggest criticism of Tauri/WebView2 desktop shells is always idle resource usage.
+    Early on, I fell into a well-known Chromium flag trap in <code>src-tauri/src/webview_args.rs</code>:
+    combining <code>--renderer-process-limit=1</code>, <code>--enable-low-end-device-mode</code>,
+    and a 1 MB V8 semi-space nursery saved RAM on paper, but caused GC and raster stalls
+    across shared windows — manifesting as "the dock stopped responding."
+  </p>
+  <p>
+    Removing the stall flags and combining three clean mechanisms fixed both responsiveness
+    and footprint:
+  </p>
+  <ol>
+    <li>
+      <strong>Shared origin renderer without stall flags:</strong> Passing <code>--process-per-site</code>
+      lets Kiro's windows on <code>tauri.localhost</code> share a single renderer process
+      (~75 MB less private commit), paired with capped V8 old-generation heaps
+      (<code>--js-flags="--max-old-space-size=96 --optimize-for-size"</code>, or <code>72</code>
+      on machines with &le;8 GB RAM) and tiny 0.5–1 MB disk/media caches.
+    </li>
+    <li>
+      <strong>Idle freeze (<code>src-tauri/src/idle_freeze.rs</code>):</strong> After 120s of
+      no user input, Kiro gates JS <code>requestAnimationFrame</code> loops inside always-on
+      webviews and stops Rust audio loopback capture + 32 ms FFT processing, while leaving
+      compositor CSS animations untouched. The very first pointer, key, wheel, or visibility
+      event wakes everything immediately.
+    </li>
+    <li>
+      <strong>Adaptive laptop power mode (<code>src-tauri/src/power_mode.rs</code>) &amp;
+      renderer throttling:</strong> Polling slows automatically on battery/Energy Saver,
+      ref-driven audio visualizers avoid React re-renders, raster cache is capped, and
+      <code>CalculateNativeWinOcclusion</code> stays disabled so hidden/occluded WebView2
+      surfaces never drop SVG alpha frames unexpectedly.
+    </li>
+  </ol>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Idle metric (Windows 11)</th>
+        <th>Before tuning</th>
+        <th>After tuning</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Idle CPU (1 core)</td>
+        <td>41.1%</td>
+        <td class="num-ok">2.6%</td>
+      </tr>
+      <tr>
+        <td>Working Set (WS)</td>
+        <td>655 MB</td>
+        <td class="num-ok">441.6 MB</td>
+      </tr>
+      <tr>
+        <td>Private Memory (PM)</td>
+        <td>485–711 MB</td>
+        <td class="num-ok">331.1 MB</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout">
+    <p><strong>Testing note:</strong> The pure-logic guards (boostable executable filtering
+    including excluding <code>ShellHost.exe</code> and <code>Widgets.exe</code>, WebView2 flag
+    invariants, memory-tier checks, and settings recovery) are covered by <strong>118 Rust unit tests</strong>
+    in CI across Kiro Taskbar's codebase.</p>
+  </div>
+
+  <h2>5. Shipping on Linux: the <code>XInitThreads</code> crash before GTK starts</h2>
+  <p>
+    Kiro Taskbar also ships AppImage and <code>.deb</code> builds for Linux (using
+    <code>nmcli</code>, <code>bluetoothctl</code>, <code>pactl</code>, and <code>playerctl</code>).
+    The nastiest Linux bug was an intermittent abort caused by querying monitors and the
+    pointer from worker threads while GTK ran on the main thread:
+  </p>
+  <p>
+    <code>Unknown request in queue while dequeuing / XInitThreads has not been called</code>.
+  </p>
+  <p>
+    The fix in <code>src-tauri/src/unix/webview_args.rs</code> runs at the very top of
+    <code>main()</code> before the first display connection is opened:
+  </p>
+
+<pre><code><span class="kw">fn</span> <span class="fn">init_x11_threads</span>() {
+    #[cfg(target_os = <span class="st">"linux"</span>)]
+    {
+        <span class="kw">if</span> std::env::var_os(<span class="st">"DISPLAY"</span>).is_none() {
+            <span class="kw">return</span>;
+        }
+        <span class="kw">if let</span> <span class="ty">Ok</span>(xlib) = x11_dl::xlib::<span class="ty">Xlib</span>::open() {
+            <span class="kw">unsafe</span> {
+                (xlib.XInitThreads)();
+            }
+        }
+    }
+}</code></pre>
+
+  <p>
+    Because Wayland intentionally prevents clients from positioning themselves at absolute
+    edge coordinates, Kiro also explicitly selects the X11/XWayland backend at startup so
+    the notch stays pinned to the top edge and the dock stays pinned to the bottom edge.
+  </p>
+
+  <h2>What's honest &amp; what's open source</h2>
+  <div class="callout warn">
+    <p>
+      <strong>Transparency note:</strong> Kiro Taskbar's core shell is free and open source
+      under <strong>GPLv3</strong>, with no telemetry, no analytics, and no account required.
+      That includes the notch, dock, taskbar replacement, fullscreen game boost, persistent
+      clipboard history, fullscreen synced lyrics, local Wi-Fi QR phone transfer (Kiro Drop),
+      9 bring-your-own-key AI providers, 8 seasonal themes, and 1 free hour/day of the
+      J.A.R.V.I.S. voice assistant (Beta). Optional extra theme packs (15 themes), the pet
+      pack, and cloud extras (AES-256 Kiro Drop Cloud, Smart Audio Scenes, unlimited
+      J.A.R.V.I.S.) are sold as one-time purchases to fund ongoing development. The Windows
+      installer is currently unsigned while building community visibility toward code signing;
+      every binary is built transparently by GitHub Actions in this repository.
+    </p>
+  </div>
+
+  <p>
+    If you're curious about Win32 shell integration, Tauri multi-window tuning, or just want
+    to replace your Windows 11 taskbar without sacrificing frame pacing, check out the code,
+    open an issue, or take a release for a spin.
+  </p>
+
+  <div class="cta-box">
+    <h2>Try Kiro Taskbar</h2>
+    <p>Open source (GPLv3) for Windows 10/11 and Linux. No telemetry, no account. Releases are built directly via GitHub Actions.</p>
+    <div class="btn-row">
+      <a class="btn primary" href="https://fruyorsan.github.io/Kiro/">Download latest release</a>
+      <a class="btn" href="https://github.com/fruyorsan/Kiro">View source on GitHub</a>
+      <a class="btn" href="https://www.youtube.com/shorts/M4bOJeA-GeQ">Watch 20s demo</a>
+    </div>
+  </div>
+</article>
+
+<footer>
+  <p>
+    <a href="../index.html">Kiro Taskbar</a> · Independent open-source project (GPLv3), not affiliated with Amazon Kiro IDE ·
+    <a href="https://github.com/fruyorsan/Kiro/blob/main/PRIVACY.md">Privacy</a> ·
+    <a href="https://github.com/fruyorsan/Kiro/issues">Issues</a>
+  </p>
+</footer>
+</body>
+</html>
