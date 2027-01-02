@@ -39,6 +39,8 @@ jobs:
           # The app reads its shelf prices from here, so a price change is a
           # docs push rather than a release.
           cp docs/prices.json _site/prices.json
+          cp docs/robots.txt docs/sitemap.xml docs/llms.txt _site/
+          cp -r docs/blog _site/blog
           cp -r docs/screenshots _site/screenshots
           cp -r docs/media _site/media
           touch _site/.nojekyll
