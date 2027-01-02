@@ -98,7 +98,7 @@ privacy policy apply.
 
 ## Data controller and your rights (KVKK / GDPR)
 
-- **Data controller (for app/support emails and licence validation initiated by the app):** Furkan Taha Akkose (`Kirotaskbar@outlook.com`).
+- **Data controller (for app/support emails and licence validation initiated by the app):** fruyorsan (`Kirotaskbar@outlook.com`).
 - **Independent data controller (for checkout, billing, invoices and tax):** Polar Software, Inc. (<https://polar.sh/legal/privacy>).
 
 Kiro itself does not maintain user accounts or a personal-data database. For any

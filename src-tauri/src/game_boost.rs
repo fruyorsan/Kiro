@@ -104,6 +104,7 @@ fn engage(app: &AppHandle, game_monitor: Option<(i32, i32)>) {
     hidden.clear();
     for (label, win) in windows {
         if win.hide().is_ok() {
+            crate::on_demand_windows::suspend_now(&win);
             hidden.push(label);
         }
     }
@@ -126,6 +127,7 @@ fn release(app: &AppHandle) {
     let was_active = ACTIVE.swap(false, Ordering::Relaxed);
     for label in &labels {
         if let Some(win) = app.get_webview_window(label) {
+            crate::on_demand_windows::resume_now(&win);
             let _ = win.show();
         }
     }
@@ -160,8 +162,11 @@ fn hide_new(app: &AppHandle, game_monitor: Option<(i32, i32)>) {
         return;
     };
     for (label, win) in windows {
-        if win.hide().is_ok() && !hidden.contains(&label) {
-            hidden.push(label);
+        if win.hide().is_ok() {
+            crate::on_demand_windows::suspend_now(&win);
+            if !hidden.contains(&label) {
+                hidden.push(label);
+            }
         }
     }
 }

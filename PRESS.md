@@ -75,7 +75,7 @@ Logo: [`docs/logo.png`](docs/logo.png). Social card: [`docs/social-preview.png`]
 
 - Email: Kirotaskbar@outlook.com
 - Issues: <https://github.com/fruyorsan/Kiro/issues>
-- Maintainer: Furkan Taha Akkose
+- Maintainer: fruyorsan
 
 ## Forks
 

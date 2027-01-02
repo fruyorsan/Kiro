@@ -27,9 +27,9 @@ body {
 /* Tooltip */
 .tooltip {
   position: absolute;
-  top: -36px;
+  top: -40px;
   left: 50%;
-  transform: translate(-50%, 4px) scale(0.95);
+  transform: translate(-50%, 6px) scale(0.94);
   background: rgba(0, 0, 0, 0.7);
   color: white;
   padding: 4px 10px;
@@ -38,7 +38,7 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   pointer-events: none;
   opacity: 0;
-  transition: all 0.2s ease;
+  transition: opacity 0.16s ease, transform 0.2s cubic-bezier(0.22, 1.3, 0.36, 1);
   white-space: nowrap;
 }
 
@@ -116,7 +116,7 @@ body {
   top: 100%;
   left: 0;
   right: 0;
-  height: 25px;
+  height: 26px;
   background: transparent;
 }
 
@@ -381,6 +381,8 @@ body {
   flex-direction: row;
   align-items: center;
   gap: 12px;
+  padding-inline: 4px;
+  margin-inline: -4px;
   overflow-x: clip;
   overflow-y: visible;
   flex: 0 0 auto;
@@ -467,7 +469,81 @@ body {
   background: linear-gradient(160deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.03) 100%);
   color: var(--kiro-text, white);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06), 0 3px 10px rgba(0, 0, 0, 0.18);
-  transition: background 0.2s ease, box-shadow 0.2s ease;
+  transform-origin: bottom center;
+  translate: 0 calc(var(--dock-wave, 0) * -3.5px);
+  scale: calc(1 + var(--dock-wave, 0) * 0.06);
+  transition:
+    translate 280ms cubic-bezier(0.22, 1.2, 0.36, 1),
+    scale 280ms cubic-bezier(0.22, 1.2, 0.36, 1),
+    background 0.2s ease,
+    box-shadow 0.22s ease;
+}
+
+.dock.dock-wave-active .dock-icon {
+  transition:
+    translate 135ms cubic-bezier(0.22, 1.25, 0.36, 1),
+    scale 135ms cubic-bezier(0.22, 1.25, 0.36, 1),
+    background 0.16s ease,
+    box-shadow 0.18s ease;
+}
+
+.dock-container:not(.dragging) .dock-icon-wrapper:hover .dock-icon {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.06) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.16),
+    0 10px 22px rgba(0, 0, 0, 0.34);
+}
+
+.dock-icon-only .dock-icon-wrapper:hover .dock-icon {
+  background: transparent;
+  box-shadow: none;
+}
+
+.dock-icon-only .dock-icon-wrapper:hover .dock-icon img,
+.dock-icon-only .dock-icon-wrapper:hover .dock-icon svg {
+  filter: drop-shadow(0 8px 12px rgba(0, 0, 0, 0.42));
+}
+
+.dock-icon.dock-icon-pop > img,
+.dock-icon.dock-icon-pop > svg,
+.dock-icon.dock-icon-pop > .fallback-icon {
+  animation: dock-icon-pop 380ms cubic-bezier(0.22, 1.2, 0.36, 1);
+}
+
+@keyframes dock-icon-pop {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  30% {
+    transform: translateY(-3px) scale(1.04);
+  }
+  65% {
+    transform: translateY(1px) scale(0.97);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+html.perf-lite .dock-icon {
+  translate: none !important;
+  scale: 1 !important;
+}
+
+html.perf-lite .dock-icon.dock-icon-pop > * {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock-icon {
+    translate: none !important;
+    scale: 1 !important;
+    transition: background 0.2s ease, box-shadow 0.2s ease !important;
+  }
+  .dock-icon.dock-icon-pop > * {
+    animation: none !important;
+  }
 }
 
 /* A file dragged out of Explorer is hovering this icon. The magnification
@@ -560,6 +636,15 @@ body {
 
 .window-dots.multi .active-indicator {
   width: 20px;
+}
+
+.dock-container:not(.dragging) .dock-icon-wrapper:hover .active-indicator {
+  width: 18px;
+  box-shadow: 0 0 8px var(--kiro-highlight, rgba(255, 255, 255, 0.85));
+}
+
+.dock-container:not(.dragging) .dock-icon-wrapper:hover .window-dots.multi .active-indicator {
+  width: 24px;
 }
 
 /* An app flashed for attention (a dot) or shows an unread count in its title (the number) */

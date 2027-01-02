@@ -25,6 +25,8 @@ pub fn trim_tree() -> usize {
     0
 }
 
+pub fn set_tree_game_throttle(_on: bool) {}
+
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct KiroMemoryStats {
     pub working_set_mb: f64,

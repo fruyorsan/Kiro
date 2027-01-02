@@ -90,16 +90,16 @@ const localePath = resolve(dir, `${IDENTIFIER}.locale.en-US.yaml`);
 const locale = `PackageIdentifier: ${IDENTIFIER}
 PackageVersion: ${version}
 PackageLocale: en-US
-Publisher: Furkan Taha Akkose
+Publisher: fruyorsan
 PublisherUrl: https://github.com/fruyorsan
 PublisherSupportUrl: https://github.com/fruyorsan/Kiro/issues
-Author: Furkan Taha Akkose
+Author: fruyorsan
 PackageName: Kiro
 PackageUrl: https://github.com/fruyorsan/Kiro
 License: GPL-3.0-only
 LicenseUrl: https://github.com/fruyorsan/Kiro/blob/main/LICENSE
 PrivacyUrl: https://github.com/fruyorsan/Kiro/blob/main/PRIVACY.md
-Copyright: Copyright (c) Furkan Taha Akkose
+Copyright: Copyright (c) fruyorsan
 ShortDescription: Taskbar replacement for Windows 10 and 11 with a dynamic-island notch, a dock and a game-boost layer.
 Description: |-
   Kiro replaces the Windows taskbar with a dynamic-island style notch, a dock and a game-boost layer. It steps aside automatically when a fullscreen game starts, so games keep every frame. Customisable through settings.json, with four surface styles, twelve seasonal themes, AI in the notch, media and system controls.

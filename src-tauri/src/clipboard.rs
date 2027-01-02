@@ -1,6 +1,7 @@
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// Suppresses clipboard-history recording until this epoch-ms timestamp.
 /// Used during internal selection-copy fallbacks so user history stays clean.
@@ -15,7 +16,7 @@ pub fn suppress_for_ms(ms: i64) {
     }
 }
 
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ClipboardEntry {
     pub id: u64,
     pub text: String,
@@ -29,11 +30,95 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 #[cfg(kiro_windows)]
 static LAST_SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-const MAX_ENTRIES: usize = 25;
-const MAX_TEXT_CHARS: usize = 4096;
+const MAX_ENTRIES: usize = 100;
+const MAX_TEXT_CHARS: usize = 32_768;
 
 fn history() -> &'static Mutex<Vec<ClipboardEntry>> {
     HISTORY.get_or_init(|| Mutex::new(Vec::with_capacity(MAX_ENTRIES)))
+}
+
+fn storage_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_config_dir()
+        .ok()
+        .map(|d| d.join("clipboard-history.json"))
+}
+
+fn save_entries_to_path(path: &Path, entries: &[ClipboardEntry]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let json = serde_json::to_string(entries).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, &json).map_err(|e| e.to_string())?;
+    if std::fs::rename(&tmp, path).is_err() {
+        std::fs::write(path, &json).map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_file(&tmp);
+    }
+    Ok(())
+}
+
+fn load_entries_from_path(path: &Path) -> Vec<ClipboardEntry> {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Ok(mut entries) = serde_json::from_str::<Vec<ClipboardEntry>>(&raw) else {
+        return Vec::new();
+    };
+    entries.retain(|e| !e.text.trim().is_empty());
+    for entry in &mut entries {
+        if entry.text.chars().count() > MAX_TEXT_CHARS {
+            entry.text = entry.text.chars().take(MAX_TEXT_CHARS).collect();
+        }
+        if entry.preview.is_empty() {
+            entry.preview = make_preview(&entry.text);
+        }
+    }
+    entries
+}
+
+fn persist_history(app: &AppHandle) {
+    let Some(path) = storage_path(app) else {
+        return;
+    };
+    let snapshot = history()
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    let _ = save_entries_to_path(&path, &snapshot);
+}
+
+fn load_history(app: &AppHandle) {
+    let Some(path) = storage_path(app) else {
+        return;
+    };
+    let loaded = load_entries_from_path(&path);
+    if loaded.is_empty() {
+        return;
+    }
+    let max_id = loaded.iter().map(|e| e.id).max().unwrap_or(0);
+    if let Ok(mut guard) = history().lock() {
+        if guard.is_empty() {
+            *guard = loaded;
+        }
+    }
+    NEXT_ID.fetch_max(max_id.saturating_add(1), Ordering::Relaxed);
+    let _ = app.emit("clipboard-updated", ());
+}
+
+fn evict_excess(entries: &mut Vec<ClipboardEntry>, max_unpinned: usize) {
+    while entries.iter().filter(|e| !e.pinned).count() > max_unpinned {
+        if let Some(idx) = entries.iter().rposition(|e| !e.pinned) {
+            entries.remove(idx);
+        } else {
+            break;
+        }
+    }
+    // Safety cap in case pinned items alone grow unbounded.
+    let hard_cap = max_unpinned.saturating_mul(2);
+    while entries.len() > hard_cap {
+        entries.pop();
+    }
 }
 
 fn make_preview(text: &str) -> String {
@@ -81,16 +166,11 @@ fn push_text(app: &AppHandle, text: String) -> bool {
             },
         );
 
-        while guard.len() > MAX_ENTRIES {
-            if let Some(idx) = guard.iter().rposition(|e| !e.pinned) {
-                guard.remove(idx);
-            } else {
-                guard.pop();
-            }
-        }
+        evict_excess(&mut guard, MAX_ENTRIES);
         changed = true;
     }
     if changed {
+        persist_history(app);
         let _ = app.emit("clipboard-updated", ());
     }
     changed
@@ -176,6 +256,7 @@ pub fn start_worker(app: AppHandle) {
     std::thread::Builder::new()
         .name("kiro-clipboard".into())
         .spawn(move || unsafe {
+            load_history(&app);
             use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
             let init_seq = GetClipboardSequenceNumber();
             LAST_SEQ.store(init_seq, Ordering::Relaxed);
@@ -243,6 +324,7 @@ pub fn clipboard_delete_item(app: AppHandle, id: u64) {
     if let Ok(mut g) = history().lock() {
         g.retain(|e| e.id != id);
     }
+    persist_history(&app);
     let _ = app.emit("clipboard-updated", ());
 }
 
@@ -253,6 +335,7 @@ pub fn clipboard_toggle_pin(app: AppHandle, id: u64) {
             e.pinned = !e.pinned;
         }
     }
+    persist_history(&app);
     let _ = app.emit("clipboard-updated", ());
 }
 
@@ -261,5 +344,69 @@ pub fn clipboard_clear(app: AppHandle) {
     if let Ok(mut g) = history().lock() {
         g.retain(|e| e.pinned);
     }
+    persist_history(&app);
     let _ = app.emit("clipboard-updated", ());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn persistence_roundtrip_preserves_entries_and_pins() {
+        let tmp_dir = std::env::temp_dir().join(format!("kiro-clip-test-{}", std::process::id()));
+        let path = tmp_dir.join("clipboard-history.json");
+        let long_text = "x".repeat(8192);
+        let items = vec![
+            ClipboardEntry {
+                id: 1,
+                text: long_text.clone(),
+                preview: make_preview(&long_text),
+                timestamp_ms: 1_700_000_000_000,
+                pinned: true,
+            },
+            ClipboardEntry {
+                id: 2,
+                text: "hello\nworld".into(),
+                preview: String::new(),
+                timestamp_ms: 1_700_000_000_500,
+                pinned: false,
+            },
+        ];
+        save_entries_to_path(&path, &items).expect("save failed");
+        let loaded = load_entries_from_path(&path);
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+
+        assert_eq!(loaded.len(), 2);
+        assert!(loaded[0].pinned);
+        assert_eq!(loaded[0].text.len(), 8192);
+        assert!(loaded[0].preview.ends_with('…'));
+        assert_eq!(loaded[1].preview, "hello world");
+    }
+
+    #[test]
+    fn eviction_never_drops_pinned_entries() {
+        let mut entries = vec![ClipboardEntry {
+            id: 1,
+            text: "pinned item".into(),
+            preview: "pinned item".into(),
+            timestamp_ms: 1,
+            pinned: true,
+        }];
+        for i in 2..=125u64 {
+            entries.insert(
+                0,
+                ClipboardEntry {
+                    id: i,
+                    text: format!("item-{i}"),
+                    preview: format!("item-{i}"),
+                    timestamp_ms: i as i64,
+                    pinned: false,
+                },
+            );
+        }
+        evict_excess(&mut entries, MAX_ENTRIES);
+        assert!(entries.iter().any(|e| e.id == 1 && e.pinned));
+        assert_eq!(entries.iter().filter(|e| !e.pinned).count(), MAX_ENTRIES);
+    }
 }

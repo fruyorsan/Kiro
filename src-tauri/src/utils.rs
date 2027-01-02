@@ -71,7 +71,13 @@ pub fn taskbar_marker_exists() -> bool {
 
 #[cfg(kiro_windows)]
 fn rect_is_on_screen(r: &windows::Win32::Foundation::RECT) -> bool {
-    r.left > -5000 && r.top > -5000
+    let monitors = unsafe { monitor_rects() };
+    if monitors.is_empty() {
+        return r.left > -5000 && r.top > -5000;
+    }
+    monitors
+        .iter()
+        .any(|(m, _)| r.left < m.right && r.right > m.left && r.top < m.bottom && r.bottom > m.top)
 }
 
 #[cfg(kiro_windows)]
@@ -226,6 +232,36 @@ pub fn windows_build() -> u32 {
 /// Windows 11 is NT 10.0 build 22000 and up. Win10 tops out at 19045.
 pub fn is_windows_11() -> bool {
     windows_build() >= 22000
+}
+
+#[cfg(kiro_windows)]
+/// Disable Windows 11's automatic DWM corner rounding and 1px frame border on
+/// transparent overlay windows (notch, dock, overlay, pet) so they never get
+/// clipped corners or ghost hairlines.
+pub fn disable_win11_dwm_frame(hwnd: HWND) {
+    if !is_windows_11() || hwnd.0.is_null() {
+        return;
+    }
+    unsafe {
+        use windows::Win32::Graphics::Dwm::{
+            DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+            DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+        };
+        let corner = DWMWCP_DONOTROUND;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner as *const _ as *const _,
+            std::mem::size_of_val(&corner) as u32,
+        );
+        let border_color: u32 = DWMWA_COLOR_NONE;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            &border_color as *const _ as *const _,
+            std::mem::size_of_val(&border_color) as u32,
+        );
+    }
 }
 
 #[cfg(kiro_windows)]

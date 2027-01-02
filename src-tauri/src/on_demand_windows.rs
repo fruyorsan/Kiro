@@ -392,6 +392,7 @@ pub fn open_lyrics(app: &AppHandle) {
             #[cfg(kiro_windows)]
             if let Ok(hwnd) = win.hwnd() {
                 crate::active_look::keep_active_look(hwnd);
+                crate::utils::disable_win11_dwm_frame(hwnd);
             }
             let win_main = win.clone();
             let app_main = app.clone();
@@ -437,6 +438,7 @@ pub fn ensure_pet(app: &AppHandle) -> Option<WebviewWindow> {
         let _ = win.set_ignore_cursor_events(true);
         if let Ok(hwnd) = win.hwnd() {
             crate::active_look::keep_active_look(hwnd);
+            crate::utils::disable_win11_dwm_frame(hwnd);
         }
     }
     PET_BUILDING.store(false, Ordering::SeqCst);

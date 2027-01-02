@@ -10,7 +10,7 @@ Last updated: 20 December 2026.
 
 ## Who you are buying from
 
-- **Seller:** Furkan Taha Akkose, an individual developer, Turkey.
+- **Seller:** fruyorsan (independent developer).
 - **Contact:** Kirotaskbar@outlook.com
 - **Merchant of record:** Polar Software, Inc. Polar runs the checkout, takes the
   payment, issues the invoice, collects and pays the applicable taxes, and handles

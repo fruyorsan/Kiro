@@ -16,7 +16,7 @@ https://github.com/user-attachments/assets/33bca18d-d59e-4cd1-8f95-5a6c89c0c21f
 
 A spring-animated **dynamic-island notch** and a dock replace the Windows 10 and
 Windows 11 taskbar: solid, frosted or liquid glass, or a Material You palette;
-snow, ivy, autumn leaves or blossom on every edge; seven AI providers inside the
+snow, ivy, autumn leaves or blossom on every edge; nine AI providers inside the
 notch, and a QR code that hands files and clipboard text to your phone. When a
 game goes fullscreen, all of it steps aside at the OS level and boosts the game
 instead of competing with it.
@@ -71,9 +71,9 @@ out of the way the moment a game goes fullscreen.
 - **Dressed for the season.** Twenty-three seasonal themes curl around the notch and dock
   edges, four surface styles go from solid to liquid glass, and the accent, presets,
   opacity and mascot are yours.
-- **AI without a browser tab.** Seven assistants answer inside the notch —
-  Claude, ChatGPT, Gemini, OpenRouter, Groq, DeepSeek and Mistral — screenshots
-  included, and a long answer can be stopped mid-sentence.
+- **AI without a browser tab.** Nine assistants answer inside the notch —
+  Claude, ChatGPT, Gemini, Grok (xAI), Perplexity, OpenRouter, Groq, DeepSeek
+  and Mistral — screenshots included, and a long answer can be stopped mid-sentence.
 - **Frames when they matter.** Kiro stops its own work, hides its windows and
   boosts the game while you play, then puts everything back.
 - **Pictures in, PDF out.** Drop pictures on the shelf and get them back as a
@@ -92,7 +92,7 @@ out of the way the moment a game goes fullscreen.
 | **Fullscreen Animated Lyrics** | **100% free** on-demand fullscreen lyrics window with **Edit** (default, bold top-left kinetic typography), **Cinematic** and **Flow** modes, vibrant blurred color orbs (**Auto / Song / Theme**) that follow the track or your theme, a draggable windowed mode, adaptive album-art backdrop and live `±0.25s` sync adjustment (`[`/`]`). |
 | **A dock that replaces your taskbar** | Mirrors your real taskbar, same pinned apps and order, with real icons and names, and a dot on apps that want your attention. |
 | **Themes and seasons** | Solid, Frosted Glass, Liquid Glass or Material You; Snow &amp; Ice, Rain Ivy, Autumn or Blossom on every edge; nine colour presets, your own accent and your own mascot picture. |
-| **Ask AI from the notch &amp; pet** | Seven providers — Claude, ChatGPT, Gemini, OpenRouter, Groq, DeepSeek, Mistral — from the notch or the cursor-following pet (with screen region snip and up to four screenshots attached). The panel shows elapsed time and can be stopped at any moment. |
+| **Ask AI from the notch &amp; pet** | Nine providers — Claude, ChatGPT, Gemini, Grok (xAI), Perplexity, OpenRouter, Groq, DeepSeek, Mistral — from the notch or the cursor-following pet (with screen region snip and up to four screenshots attached). The panel shows elapsed time and can be stopped at any moment. |
 | **A calendar that knows your day** | Day, week, month and agenda views, plus real events from Google, iCloud, Outlook, Proton, Nextcloud or any ICS/CalDAV feed. |
 | **Phone transfer with a QR scan** | Kiro Drop opens from the Control Center's QR button or from **Send to Phone** on the shelf. On the same Wi-Fi it is free and needs no cloud (up to 512 MB per upload, 2 GB per session); **Kiro Drop Cloud**, included in Lifetime, adds AES-256 end-to-end encrypted rooms over 4G/5G or any network (up to 15 MB per file) plus a Live Universal Clipboard between PC and phone, and the room auto-deletes after about 30 minutes. |
 | **Native where it counts** | The tray opens the real Windows flyout, and Quit ends an app like Task Manager's End task. |
@@ -100,6 +100,7 @@ out of the way the moment a game goes fullscreen.
 | **Made for your setup** | Every monitor, one monitor, or a specific one. 10 full UI languages (English, Turkish, German, Spanish, French, Portuguese, Russian, Chinese, Japanese, Korean). Every option lives in a plain `settings.json`. |
 | **Light on the system** | Audio capture, cursor tracking and thumbnail work pause themselves when nothing needs them. Seasonal particles are compositor-only and stop in games. Memory Saver hands unused RAM back to Windows. |
 | **Notes with pictures** | A small notebook in the dock: name a note, give it a colour, attach up to six pictures (including direct **`Ctrl+V` screenshot paste** and drag-and-drop) and export it as text. Pictures are smartly compressed so the notebook stays light. |
+| **Persistent Clipboard History** | Win+V style clipboard manager inside the notch (Shelf › Clipboard): saves up to 100 entries (32 KB each) to disk across restarts, with one-click copy, pin protection so pinned items are never evicted, delete and clear unpinned. |
 | **Pictures in, PDF out** | Drop pictures on the notch and convert them to PDF, JPG, PNG, WebP or ICO. Several images merge into one PDF in the order you dropped them, and the same panel compresses heavy files. |
 | **Focus, without a timer app** | Pomodoro, guided breathing and a daily water intake tracker live in the notch: 25/5, 50/10 and 15/3 presets or your own, pause and restart, break alerts, 4-4-4, box and 4-7-8 breathing, and Do Not Disturb switched on for you while a session runs. |
 | **Desktop widgets &amp; Audio Mixer** | Pin compact Clock, Weather, System, Media, Note, Water, Calendar, Pomodoro and Prayer Times widgets right onto your desktop, plus the header **Audio Mixer** widget (per-app sliders, one-click mute all/restore, output device switching, and Lifetime Smart Audio Scenes: Game, Focus, Music &amp; Custom presets), with lock, pin-on-top and theme matching. |
@@ -181,7 +182,7 @@ including everything released later, plus **unlimited J.A.R.V.I.S. (Beta)**
 (free tier includes 1 hour/day), **Kiro Boost+** (the forced GPU profile, Game
 DVR off and a higher process priority while you play), the audio-reactive glow,
 **Kiro Remote** and **Kiro Drop Cloud** with Live Universal Clipboard.
-**Christmas Sale (ends Jan 1): ₺199 / ~$4.99** (normally ₺215 / $5.99) — [Buy with CHRISTMAS27](https://buy.polar.sh/polar_cl_qHZCqyazjtSRRg3WBf0TW1gYZqC9G97Dy934f4c9x9W?discount_code=CHRISTMAS27).
+**Lifetime: ₺215 / ~$5.99** — [Get Kiro Themes Lifetime](https://buy.polar.sh/polar_cl_qHZCqyazjtSRRg3WBf0TW1gYZqC9G97Dy934f4c9x9W).
 Single themes are ₺99 ($2.99) each and the pets pack is ₺149 ($4.49). Keys are
 issued by Polar and pasted in Settings → Store.
 
@@ -235,7 +236,7 @@ closed**.
 ## AI in the notch
 
 Open Control Center from the notch, press the AI button, and ask. Kiro supports
-Claude, ChatGPT, Gemini, OpenRouter, Groq, DeepSeek and Mistral, keeps the last
+Claude, ChatGPT, Gemini, Grok (xAI), Perplexity, OpenRouter, Groq, DeepSeek and Mistral, keeps the last
 working model warm, shows how long a request has been running, and lets you stop
 it at any time. Attach up to four screenshots or images with the paperclip, or
 paste one straight into the panel.
@@ -292,7 +293,9 @@ audit that says what is actually costing frames.
 | Clears Windows EcoQoS throttling for the game | Windows otherwise parks game threads on efficiency cores. |
 | Raises the game's memory priority | Its pages stop being the first trim candidates mid-frame. |
 | Mutes toast notifications | A toast is a new topmost window; DWM composites a frame over the game and that shows up in 1% lows. |
-| Hides Kiro's own windows at the OS level | A visible topmost window steals the game's direct-to-screen flip path. |
+| Hides Kiro's own windows at the OS level | A visible topmost window steals the game's direct-to-screen flip path. Hidden WebViews are suspended via `TrySuspend` during gameplay and resumed immediately on exit. |
+| Switches Windows to Best Performance power mode | Temporarily switches the power overlay to Best Performance with crash-safe backup and restores your previous mode on exit. |
+| Anti-cheat safe | Detects kernel anti-cheat games (Vanguard, EAC, BattlEye, FACEIT, EA AntiCheat) and never opens their process handles or injects DLLs. |
 
 None of it needs a reboot, none of it touches the game's files, and all of it is
 reverted when the game exits or Kiro quits. Anti-cheat protected processes are
@@ -613,6 +616,26 @@ bun run tauri dev
 ```
 
 `bun run tauri build` makes a release build. Before a pull request, read [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## What's new in 1.20.52
+
+- **Persistent Clipboard History (Win+V style).** Clipboard history now persists
+  to disk (`clipboard-history.json`) across restarts, expands to 100 entries
+  (32 KB per item), and keeps pinned items protected from eviction.
+- **FPS Boost overhaul &amp; anti-cheat safety.** Fixed a deadlock where
+  `game_compat` skipped process boosting on non-anti-cheat games, added kernel
+  anti-cheat detection (never touches Vanguard/EAC/BattlEye/FACEIT), automatic
+  crash-safe **Best Performance** power mode overlay, WebView `TrySuspend` while
+  hidden during gameplay, full process-tree throttling, and Windows 11
+  DX12/VRR-safe graphics profiles.
+- **Windows 11 fixes.** Disabled DWM rounded-corner clipping and 1px ghost
+  borders on transparent surfaces, fixed `CalculateNativeWinOcclusion` notch
+  theme occlusion, added Win 11 23H2/24H2 shell flyout handling
+  (`ShellHost.exe` / `Widgets.exe`), fixed monitor-aware taskbar visibility
+  checks, and instant topmost Z-order restore after closing Start/Search.
+- **60 FPS themes, Dock hover wave &amp; lower RAM.** Restored full 60 FPS theme
+  and pet motion with smoother live vine opening, refined Gaussian Dock hover
+  wave animation, lowered V8 heap limits, and faster idle helper trimming.
 
 ## What's new in 1.20.48
 

@@ -13,7 +13,16 @@ use wmi::{COMLibrary, WMIConnection};
 
 fn is_windows_shell_launcher_process(path: &str) -> bool {
     let exe = path.rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
-    matches!(exe.as_str(), "startmenuexperiencehost.exe" | "searchhost.exe" | "searchapp.exe" | "searchui.exe" | "shellexperiencehost.exe")
+    matches!(
+        exe.as_str(),
+        "startmenuexperiencehost.exe"
+            | "searchhost.exe"
+            | "searchapp.exe"
+            | "searchui.exe"
+            | "shellexperiencehost.exe"
+            | "shellhost.exe"
+            | "widgets.exe"
+    )
 }
 
 /// Identify Start, Search, and shell flyouts by their executable, not a localized window title.
@@ -1939,8 +1948,27 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                 CURRENT_FOREGROUND_SHELL_ON_DOCK.store(shell_on_dock, Ordering::Relaxed);
                 crate::state::set_overlap(crate::state::dock_shell_state(), "dock", if shell_on_dock { 1 } else { 0 });
                 if Some(shell_on_dock) != last_dock_shell_surface || heartbeat {
+                    let prev_shell = last_dock_shell_surface;
                     let _ = handle_visibility.emit_to("dock", "dock-shell-surface", shell_on_dock);
                     last_dock_shell_surface = Some(shell_on_dock);
+                    // On Windows 11, closing Start/Search/Quick Settings can leave
+                    // the dock or notch dropped behind normal windows until the
+                    // periodic guard fires. Re-stamp topmost right away.
+                    if prev_shell == Some(true)
+                        && !shell_on_dock
+                        && !crate::game_boost::active()
+                        && !current_is_fs
+                    {
+                        for label in ["dock", "main"] {
+                            if let Some(w) = handle_visibility.get_webview_window(label) {
+                                if w.is_visible().unwrap_or(false) {
+                                    if let Ok(wh) = w.hwnd() {
+                                        crate::utils::re_assert_topmost(wh);
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 // A single odd tick (video controls, our own window taking focus,
                 // a fullscreen transition mid-flight) must not make the notch and
@@ -2120,13 +2148,9 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                     && last_taskbar_check.elapsed() >= Duration::from_secs(2)
                 {
                     last_taskbar_check = Instant::now();
-                    use windows::Win32::UI::WindowsAndMessaging::{FindWindowA, IsWindowVisible};
-                    let tray_class = windows::core::PCSTR(c"Shell_TrayWnd".as_ptr() as *const u8);
+                    use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
 
-                    let mut should_rehide = false;
-                    if let Ok(tray_hwnd) = FindWindowA(tray_class, windows::core::PCSTR::null()) {
-                        if IsWindowVisible(tray_hwnd).as_bool() { should_rehide = true; }
-                    }
+                    let mut should_rehide = !crate::utils::taskbar_is_hidden();
                     if !should_rehide {
                         should_rehide = crate::utils::secondary_taskbars().iter().any(|&hwnd| IsWindowVisible(hwnd).as_bool());
                     }
@@ -5446,6 +5470,7 @@ pub fn wire_window_events(app: &AppHandle, window: &tauri::WebviewWindow, kind: 
 
     if let Ok(hwnd) = window.hwnd() {
         crate::active_look::prevent_minimize(hwnd);
+        crate::utils::disable_win11_dwm_frame(hwnd);
     }
 
     let win_for_rect = window.clone();

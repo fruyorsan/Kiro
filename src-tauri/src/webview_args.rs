@@ -38,8 +38,8 @@ const BASE_ARGS: &str = concat!(
     "--process-per-site"
 );
 
-const NORMAL_MEM_ARGS: &str = " --js-flags=\"--max-old-space-size=112 --optimize-for-size\" --disk-cache-size=2097152 --media-cache-size=1048576 --gpu-program-cache-size-kb=2048";
-const LOW_MEM_ARGS: &str = " --js-flags=\"--max-old-space-size=80 --optimize-for-size\" --disk-cache-size=1048576 --media-cache-size=524288 --gpu-program-cache-size-kb=1024";
+const NORMAL_MEM_ARGS: &str = " --js-flags=\"--max-old-space-size=96 --optimize-for-size\" --disk-cache-size=1048576 --media-cache-size=524288 --gpu-program-cache-size-kb=1024";
+const LOW_MEM_ARGS: &str = " --js-flags=\"--max-old-space-size=72 --optimize-for-size\" --disk-cache-size=524288 --media-cache-size=262144 --gpu-program-cache-size-kb=512";
 
 const ULTRA_ARGS: &str = " --disable-gpu";
 
@@ -135,18 +135,18 @@ mod tests {
 
     #[test]
     fn renderer_heap_and_caches_are_capped() {
-        assert!(NORMAL_MEM_ARGS.contains("--max-old-space-size=112"));
+        assert!(NORMAL_MEM_ARGS.contains("--max-old-space-size=96"));
         assert!(NORMAL_MEM_ARGS.contains("--optimize-for-size"));
-        assert!(LOW_MEM_ARGS.contains("--max-old-space-size=80"));
+        assert!(LOW_MEM_ARGS.contains("--max-old-space-size=72"));
         assert!(LOW_MEM_ARGS.contains("--optimize-for-size"));
         assert!(!BASE_ARGS.contains("--num-raster-threads=1"));
         assert!(!BASE_ARGS.contains("--force-gpu-mem-available-mb"));
-        assert!(NORMAL_MEM_ARGS.contains("--disk-cache-size=2097152"));
-        assert!(NORMAL_MEM_ARGS.contains("--media-cache-size=1048576"));
-        assert!(NORMAL_MEM_ARGS.contains("--gpu-program-cache-size-kb=2048"));
-        assert!(LOW_MEM_ARGS.contains("--disk-cache-size=1048576"));
-        assert!(LOW_MEM_ARGS.contains("--media-cache-size=524288"));
-        assert!(LOW_MEM_ARGS.contains("--gpu-program-cache-size-kb=1024"));
+        assert!(NORMAL_MEM_ARGS.contains("--disk-cache-size=1048576"));
+        assert!(NORMAL_MEM_ARGS.contains("--media-cache-size=524288"));
+        assert!(NORMAL_MEM_ARGS.contains("--gpu-program-cache-size-kb=1024"));
+        assert!(LOW_MEM_ARGS.contains("--disk-cache-size=524288"));
+        assert!(LOW_MEM_ARGS.contains("--media-cache-size=262144"));
+        assert!(LOW_MEM_ARGS.contains("--gpu-program-cache-size-kb=512"));
         assert!(BASE_ARGS.contains("--disable-gpu-shader-disk-cache"));
         assert!(BASE_ARGS.contains("BackForwardCache"));
         assert!(BASE_ARGS.contains("SpareRendererForSitePerProcess"));

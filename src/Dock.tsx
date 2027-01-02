@@ -278,12 +278,12 @@ const ITEM_EXIT = { opacity: 0, scale: 0 };
 // Icons do not grow on hover or while dragging: the plate is already the icon's
 // frame, and scaling it made ordinary apps look like they were popping out.
 // A short lift plus a brightness change is enough feedback and costs no layout.
-const ICON_SPRING = { type: "spring", stiffness: 500, damping: 38 } as const;
+const ICON_SPRING = { type: "spring", stiffness: 520, damping: 32, mass: 0.7 } as const;
 const ICON_VARIANTS = {
   idle: { y: 0, scale: 1, filter: "brightness(1)", transition: ICON_SPRING },
-  hover: { y: -3, scale: 1, filter: "brightness(1.12)", transition: ICON_SPRING },
-  drag: { y: -3, scale: 1, opacity: 0.75, transition: ICON_SPRING },
-  tap: { scale: 0.96, transition: ICON_SPRING }
+  hover: { y: 0, scale: 1, filter: "brightness(1.14)", transition: ICON_SPRING },
+  drag: { y: -4, scale: 1.04, opacity: 0.8, transition: ICON_SPRING },
+  tap: { y: 2, scale: 0.9, filter: "brightness(0.96)", transition: { type: "spring" as const, stiffness: 650, damping: 30 } }
 };
 
 function SearchIcon() {
@@ -611,6 +611,57 @@ const Dock = memo(function Dock() {
   const isPreviewHoveredRef = useRef(false);
   const [mediaSessions, setMediaSessions] = useState<AppMediaSession[]>([]);
   const hoveredAppRef = useRef<string | null>(null);
+  const dockRowRef = useRef<HTMLDivElement>(null);
+  const waveItemsRef = useRef<Array<{ el: HTMLElement; cx: number }>>([]);
+  const waveRafRef = useRef(0);
+  const waveClientXRef = useRef<number | null>(null);
+
+  const measureWaveItems = useCallback(() => {
+    const row = dockRowRef.current;
+    if (!row) {
+      waveItemsRef.current = [];
+      return;
+    }
+    const wrappers = Array.from(row.querySelectorAll<HTMLElement>(".dock-icon-wrapper"));
+    waveItemsRef.current = wrappers.map((el) => {
+      const r = el.getBoundingClientRect();
+      return { el, cx: r.left + r.width * 0.5 };
+    });
+  }, []);
+
+  const resetDockWave = useCallback(() => {
+    if (waveRafRef.current) {
+      cancelAnimationFrame(waveRafRef.current);
+      waveRafRef.current = 0;
+    }
+    waveClientXRef.current = null;
+    waveItemsRef.current = [];
+    dockRef.current?.classList.remove("dock-wave-active");
+    const row = dockRowRef.current;
+    if (!row) return;
+    const wrappers = row.querySelectorAll<HTMLElement>(".dock-icon-wrapper");
+    for (let i = 0; i < wrappers.length; i++) {
+      wrappers[i].style.setProperty("--dock-wave", "0");
+    }
+  }, []);
+
+  const triggerIconPop = useCallback((target: EventTarget | null) => {
+    const node = target instanceof Element ? target : null;
+    const iconEl = node?.closest(".dock-icon") as HTMLElement | null;
+    if (!iconEl) return;
+    iconEl.classList.remove("dock-icon-pop");
+    void iconEl.offsetWidth;
+    iconEl.classList.add("dock-icon-pop");
+    let done = false;
+    const cleanup = () => {
+      if (done) return;
+      done = true;
+      iconEl.classList.remove("dock-icon-pop");
+      iconEl.removeEventListener("animationend", cleanup);
+    };
+    iconEl.addEventListener("animationend", cleanup);
+    window.setTimeout(cleanup, 450);
+  }, []);
 
   useEffect(() => {
     if (isAnyInteraction) {
@@ -1758,6 +1809,50 @@ const Dock = memo(function Dock() {
   const pinnedItems = useMemo(() => dockItems.filter(i => i.path !== 'start' && i.is_pinned), [dockItems]);
   const unpinnedItems = useMemo(() => dockItems.filter(i => !i.is_pinned), [dockItems]);
 
+  const applyDockWave = useCallback((clientX: number) => {
+    if (isDragging || isHidden || !isExpanded) {
+      resetDockWave();
+      return;
+    }
+    if (waveItemsRef.current.length === 0) {
+      measureWaveItems();
+    }
+    const items = waveItemsRef.current;
+    if (items.length === 0) return;
+    dockRef.current?.classList.add("dock-wave-active");
+    const sigma = 52 * (scale || 1);
+    const maxDist = sigma * 2.4;
+    const twoSigmaSq = 2 * sigma * sigma;
+    for (let i = 0; i < items.length; i++) {
+      const { el, cx } = items[i];
+      const dx = Math.abs(clientX - cx);
+      const w = dx < maxDist ? Math.exp(-(dx * dx) / twoSigmaSq) : 0;
+      el.style.setProperty("--dock-wave", w > 0.008 ? w.toFixed(3) : "0");
+    }
+  }, [isDragging, isHidden, isExpanded, scale, measureWaveItems, resetDockWave]);
+
+  const handleDockRowPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (isDragging || isHidden || !isExpanded) return;
+    waveClientXRef.current = e.clientX;
+    if (waveRafRef.current) return;
+    waveRafRef.current = requestAnimationFrame(() => {
+      waveRafRef.current = 0;
+      if (waveClientXRef.current !== null) {
+        applyDockWave(waveClientXRef.current);
+      }
+    });
+  }, [isDragging, isHidden, isExpanded, applyDockWave]);
+
+  useEffect(() => {
+    resetDockWave();
+    return () => {
+      if (waveRafRef.current) {
+        cancelAnimationFrame(waveRafRef.current);
+        waveRafRef.current = 0;
+      }
+    };
+  }, [isDragging, isHidden, isExpanded, dockItems.length, scale, resetDockWave]);
+
   // Latest state for the Win+Number listener, which subscribes only once.
   useEffect(() => {
     handleAppClickRef.current = handleAppClick;
@@ -2124,7 +2219,7 @@ const Dock = memo(function Dock() {
         onPointerDown={() => setPressedApp(id)}
         onPointerUp={() => setPressedApp(null)}
         onPointerCancel={() => setPressedApp(null)}
-        onClick={(e) => { e.stopPropagation(); onClick(e.currentTarget.getBoundingClientRect(), e); }}
+        onClick={(e) => { e.stopPropagation(); triggerIconPop(e.currentTarget); onClick(e.currentTarget.getBoundingClientRect(), e); }}
       >
         {icon}
       </motion.div>
@@ -2188,12 +2283,16 @@ const Dock = memo(function Dock() {
         <AnimatePresence>
           {isExpanded && (
             <motion.div
+              ref={dockRowRef}
               key="dock-content"
               initial={{ opacity: 0 }}
               animate={{ opacity: isHidden ? 0 : 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: isHidden ? 0.11 : 0.16 }}
               className="dock-reorder-container"
+              onPointerEnter={measureWaveItems}
+              onPointerMove={handleDockRowPointerMove}
+              onPointerLeave={resetDockWave}
             >
               {startItem && (
                 <motion.div
@@ -2217,6 +2316,7 @@ const Dock = memo(function Dock() {
                     onPointerCancel={() => setPressedApp(null)}
                     onClick={(e) => {
                       e.stopPropagation();
+                      triggerIconPop(e.currentTarget);
                       handleAppClick(startItem);
                     }}
                   >
@@ -2249,6 +2349,7 @@ const Dock = memo(function Dock() {
                     onPointerCancel={() => setPressedApp(null)}
                     onClick={(e) => {
                       e.stopPropagation();
+                      triggerIconPop(e.currentTarget);
                       if (dockSearchNative) {
                         // Instant in-dock launcher. Windows Search stays available
                         // as an option in Settings > Dock > Search.
@@ -2284,6 +2385,7 @@ const Dock = memo(function Dock() {
                     onPointerCancel={() => setPressedApp(null)}
                     onClick={(e) => {
                       e.stopPropagation();
+                      triggerIconPop(e.currentTarget);
                       invoke('open_calendar_window').catch((err) => console.error('Failed to open calendar:', err));
                     }}
                   >
@@ -2349,7 +2451,10 @@ const Dock = memo(function Dock() {
                     onAuxClick={(e) => handleMiddleClick(e, app)}
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (!isDragging) handleAppClick(app);
+                      if (!isDragging) {
+                        triggerIconPop(e.currentTarget);
+                        handleAppClick(app);
+                      }
                     }}
                   >
                     <motion.div
@@ -2457,7 +2562,10 @@ const Dock = memo(function Dock() {
                     onAuxClick={(e) => handleMiddleClick(e, app)}
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (!isDragging) handleAppClick(app);
+                      if (!isDragging) {
+                        triggerIconPop(e.currentTarget);
+                        handleAppClick(app);
+                      }
                     }}
                   >
                     <motion.div
@@ -2558,7 +2666,10 @@ const Dock = memo(function Dock() {
                     onAuxClick={(e) => handleMiddleClick(e, app)}
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (!isDragging) handleAppClick(app);
+                      if (!isDragging) {
+                        triggerIconPop(e.currentTarget);
+                        handleAppClick(app);
+                      }
                     }}
                   >
                     <motion.div

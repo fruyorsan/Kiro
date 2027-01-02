@@ -36,7 +36,11 @@ use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 // PC: hovering the notch or dock after a break stays instant with zero page-fault freeze.
 const SETTLE_MS: i64 = 90_000;
 
-const KIRO_SOFT_IDLE_MS: i64 = 35_000;
+const KIRO_SOFT_IDLE_MS: i64 = 25_000;
+
+const KIRO_HELPER_TRIM_IDLE_MS: i64 = 40_000;
+
+const HELPER_TRIM_MAX_WS_BYTES: usize = 75 * 1024 * 1024;
 
 const KIRO_SOFT_GC_COOLDOWN_MS: i64 = 180_000;
 
@@ -246,6 +250,45 @@ pub fn trim_tree() -> usize {
     trim_tree_pids(&pids)
 }
 
+/// Trims only small idle WebView2 helper processes (browser, network, storage,
+/// audio, crashpad) while leaving warm renderer and GPU processes resident so
+/// hovering stays instant with zero page-fault stutter.
+fn trim_idle_helpers(pids: &[u32]) -> usize {
+    let me = std::process::id();
+    let mut trimmed = 0;
+    unsafe {
+        for &pid in pids {
+            if pid == me {
+                continue;
+            }
+            let Ok(h) = OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA,
+                false,
+                pid,
+            ) else {
+                continue;
+            };
+            let mut pmc = PROCESS_MEMORY_COUNTERS_EX {
+                cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+                ..Default::default()
+            };
+            let ok_info = K32GetProcessMemoryInfo(
+                h,
+                &mut pmc as *mut PROCESS_MEMORY_COUNTERS_EX as *mut _,
+                pmc.cb,
+            )
+            .as_bool();
+            if ok_info && pmc.WorkingSetSize < HELPER_TRIM_MAX_WS_BYTES {
+                if EmptyWorkingSet(h).is_ok() {
+                    trimmed += 1;
+                }
+            }
+            let _ = CloseHandle(h);
+        }
+    }
+    trimmed
+}
+
 /// Memory priority is the per-process hint Windows' trimmer uses when RAM gets
 /// tight. Idle Kiro does not need to compete with the foreground game or app,
 /// so the whole tree drops to VERY_LOW once it settles. It is not a hard cap:
@@ -309,6 +352,74 @@ fn set_tree_priority(low: bool) {
         MEMORY_PRIORITY_NORMAL
     };
     set_tree_priority_pids_level(&pids, level);
+}
+
+/// Throttle Kiro's entire process tree (kiro.exe + its own WebView2 children)
+/// while a fullscreen game owns the display, restoring NORMAL on exit.
+pub fn set_tree_game_throttle(on: bool) {
+    use windows::Win32::System::Threading::{
+        ProcessPowerThrottling, SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS,
+        NORMAL_PRIORITY_CLASS, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
+    };
+    let me = std::process::id();
+    let pids = tree_pids();
+    let prio_class = if on {
+        BELOW_NORMAL_PRIORITY_CLASS
+    } else {
+        NORMAL_PRIORITY_CLASS
+    };
+    let throttle = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        StateMask: if on {
+            PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+        } else {
+            0
+        },
+    };
+    for &pid in &pids {
+        let mem_level = if !on {
+            MEMORY_PRIORITY_NORMAL
+        } else if pid == me {
+            MEMORY_PRIORITY_LOW
+        } else {
+            MEMORY_PRIORITY_VERY_LOW
+        };
+        let mem_info = MEMORY_PRIORITY_INFORMATION {
+            MemoryPriority: mem_level,
+        };
+        unsafe {
+            let handle = if pid == me {
+                GetCurrentProcess()
+            } else {
+                match OpenProcess(
+                    PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION,
+                    false,
+                    pid,
+                ) {
+                    Ok(h) => h,
+                    Err(_) => continue,
+                }
+            };
+            let _ = SetPriorityClass(handle, prio_class);
+            let _ = SetProcessInformation(
+                handle,
+                ProcessPowerThrottling,
+                &throttle as *const _ as *const core::ffi::c_void,
+                std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+            );
+            let _ = SetProcessInformation(
+                handle,
+                ProcessMemoryPriority,
+                &mem_info as *const _ as *const core::ffi::c_void,
+                std::mem::size_of::<MEMORY_PRIORITY_INFORMATION>() as u32,
+            );
+            if pid != me {
+                let _ = CloseHandle(handle);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -410,6 +521,7 @@ pub fn start_reclaim_worker(app: tauri::AppHandle) {
         .spawn(move || {
             let mut last_trim = 0i64;
             let mut soft_done = false;
+            let mut helpers_trimmed = false;
             let mut last_soft_gc = 0i64;
             let mut last_forced_trim = 0i64;
             let mut backoff_ms = RETRIM_MS;
@@ -445,6 +557,7 @@ pub fn start_reclaim_worker(app: tauri::AppHandle) {
 
                 if busy {
                     soft_done = false;
+                    helpers_trimmed = false;
                     mark_interaction();
                     continue;
                 }
@@ -461,7 +574,8 @@ pub fn start_reclaim_worker(app: tauri::AppHandle) {
                 // Never evicts working set pages so the next hover stays instant.
                 if !forced && kiro_idle >= KIRO_SOFT_IDLE_MS && idle < DEEP_IDLE_MS && !modal_visible {
                     let should_gc = now.saturating_sub(last_soft_gc) >= KIRO_SOFT_GC_COOLDOWN_MS;
-                    if !soft_done || should_gc {
+                    let should_trim_helpers = !helpers_trimmed && kiro_idle >= KIRO_HELPER_TRIM_IDLE_MS;
+                    if !soft_done || should_gc || should_trim_helpers {
                         soft_done = true;
                         if should_gc {
                             last_soft_gc = now;
@@ -471,17 +585,26 @@ pub fn start_reclaim_worker(app: tauri::AppHandle) {
                         set_tree_priority_pids_level(&pids, MEMORY_PRIORITY_LOW);
                         LOW_PRIORITY.store(true, Ordering::Relaxed);
                         crate::idle_freeze::apply_low_memory_all(&app, should_gc);
-                        crate::diagnostics::log(if should_gc {
-                            "kiro-idle reclaim (soft+gc): lowered priority, low memory level & GC"
+                        if should_trim_helpers {
+                            helpers_trimmed = true;
+                            let trimmed = trim_idle_helpers(&pids);
+                            crate::diagnostics::log(&format!(
+                                "kiro-idle reclaim (helpers): trimmed {trimmed} helper processes"
+                            ));
                         } else {
-                            "kiro-idle reclaim (soft): lowered priority & pruned caches"
-                        });
+                            crate::diagnostics::log(if should_gc {
+                                "kiro-idle reclaim (soft+gc): lowered priority, low memory level & GC"
+                            } else {
+                                "kiro-idle reclaim (soft): lowered priority & pruned caches"
+                            });
+                        }
                     }
                     continue;
                 }
 
                 if !forced && idle < SETTLE_MS {
                     soft_done = false;
+                    helpers_trimmed = false;
                     backoff_ms = RETRIM_MS;
                     continue;
                 }

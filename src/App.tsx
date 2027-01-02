@@ -4157,12 +4157,19 @@ function App() {
       boxes.push({ w: rw, h: rh, corners });
     };
 
-    // Keep prewarm strictly to the 2 hottest states (resting pill + active/primary panel)
-    // to avoid upfront rasterization and GPU canvas texture bloat at launch.
+    // Smart idle prewarm for the 3 hottest Notch states (deduplicated) to keep
+    // GPU canvas VRAM low while ensuring instant landing on common panels.
     let pillW = 140 + dualClockExtra;
     if (clockSeconds) pillW += 34;
     if (isPomoNotchBadge) pillW += 68;
     addBox(pillW, 36, defaultCorners);
+
+    let activePillW = pillW + (agentWings ? (isMusicMode ? 24 : 34) : 0);
+    if (isMusicMode) {
+      if (settingsVisualizerEnabled && isPlaying) activePillW += 30;
+      if (settingsAlbumArtEnabled) activePillW += 30;
+    }
+    addBox(activePillW, 36, defaultCorners);
 
     if (panelControlCenter) {
       const totalWidgets = statusWidgets.left.length + statusWidgets.right.length;
@@ -4173,16 +4180,15 @@ function App() {
       const slidersH = ccResolved.sliders.length ? ccResolved.sliders.length * 22 + (ccResolved.sliders.length - 1) * 12 + 14 : 0;
       const ccH = Math.max(220, 46 + tilesH + buttonsH + slidersH);
       addBox(ccW, ccH, defaultCorners);
-    } else {
-      let activePillW = pillW + (agentWings ? (isMusicMode ? 24 : 34) : 0);
-      if (isMusicMode) {
-        if (settingsVisualizerEnabled && isPlaying) activePillW += 30;
-        if (settingsAlbumArtEnabled) activePillW += 30;
-      }
-      addBox(activePillW, 36, defaultCorners);
     }
 
-    return boxes;
+    if (boxes.length < 3) {
+      const musicExpW = mediaLayout === 'compact' ? 300 : 340;
+      const musicExpH = mediaLayout === 'compact' ? 132 : 120;
+      addBox(musicExpW, musicExpH, defaultCorners);
+    }
+
+    return boxes.slice(0, 3);
   }, [
     isImpacted,
     notchBottomRight,
@@ -4200,6 +4206,7 @@ function App() {
     settingsVisualizerEnabled,
     isPlaying,
     settingsAlbumArtEnabled,
+    mediaLayout,
   ]);
 
   return (

@@ -88,11 +88,14 @@ struct SavedProcess {
 struct Session {
     pid: u32,
     exe: String,
-    /// None while `game_compat` is active: the game process is left untouched.
+    /// None when skipped (kernel anti-cheat) or protected/elevated.
     saved: Option<SavedProcess>,
     /// Previous global toast setting, if we changed it.
     previous_toasts: Option<u32>,
     toasts_changed: bool,
+    /// Previous Windows power mode overlay GUID, if we switched to Best Performance.
+    previous_power: Option<windows::core::GUID>,
+    power_changed: bool,
     /// Boost+ only: the system gaming tweaks were forced on for this session
     /// and have to be put back when the game exits.
     tweaks_forced: bool,
@@ -308,6 +311,10 @@ fn boostable(exe: &str) -> bool {
             | "searchapp.exe"
             | "startmenuexperiencehost.exe"
             | "shellexperiencehost.exe"
+            | "shellhost.exe"
+            | "widgets.exe"
+            | "widgetservice.exe"
+            | "webviewhost.exe"
             | "applicationframehost.exe"
             | "runtimebroker.exe"
             | "lockapp.exe"
@@ -383,6 +390,214 @@ fn profile_allowed(exe: &str) -> bool {
         return false;
     }
     boostable(&normalized)
+}
+
+/// Pure path heuristic for titles/folders protected by kernel anti-cheat.
+fn is_anticheat_exe_path(exe: &str) -> bool {
+    let lower = exe.replace('/', "\\").to_ascii_lowercase();
+    const PATH_MARKERS: [&str; 14] = [
+        "\\valorant\\",
+        "\\riot games\\",
+        "easyanticheat",
+        "battleye",
+        "\\fortnite\\",
+        "r5apex",
+        "\\cod.exe",
+        "bf2042",
+        "fc24",
+        "fc25",
+        "genshinimpact",
+        "starrail",
+        "\\wuthering waves\\",
+        "faceit",
+    ];
+    PATH_MARKERS.iter().any(|m| lower.contains(m))
+}
+
+/// Detect whether the game uses kernel-mode anti-cheat (either by path or by
+/// an active anti-cheat service/process) so we never open its process handle.
+fn has_kernel_anticheat(exe: &str) -> bool {
+    if is_anticheat_exe_path(exe) {
+        return true;
+    }
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    const AC_PROCS: [&str; 13] = [
+        "vgc.exe",
+        "vgtray.exe",
+        "easyanticheat.exe",
+        "easyanticheat_eos.exe",
+        "beservice.exe",
+        "bedaisy.exe",
+        "faceitservice.exe",
+        "faceitclient.exe",
+        "eaanticheat.gameservice.exe",
+        "eaanticheat.gameservicelauncher.exe",
+        "gamemon.des",
+        "gamemon64.des",
+        "sguard64.exe",
+    ];
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return false;
+        };
+        if snapshot.is_invalid() {
+            return false;
+        }
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut found = false;
+        if Process32FirstW(snapshot, &mut entry).is_ok() {
+            loop {
+                let len = entry
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                let name = String::from_utf16_lossy(&entry.szExeFile[..len]).to_ascii_lowercase();
+                if AC_PROCS.contains(&name.as_str()) {
+                    found = true;
+                    break;
+                }
+                if Process32NextW(snapshot, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snapshot);
+        found
+    }
+}
+
+// --- Windows Power Mode Overlay (Best Performance) --------------------------
+
+const GUID_BEST_PERFORMANCE_OVERLAY: windows::core::GUID =
+    windows::core::GUID::from_u128(0xded574b5_45a0_4f42_8737_46345c09c238);
+const GUID_POWER_SAVER_OVERLAY: windows::core::GUID =
+    windows::core::GUID::from_u128(0x961cc777_2547_4f9d_8174_7d86181b8a7a);
+
+type PowerGetOverlayFn = unsafe extern "system" fn(*mut windows::core::GUID) -> u32;
+type PowerSetOverlayFn = unsafe extern "system" fn(*const windows::core::GUID) -> u32;
+
+fn powrprof_fns() -> Option<(PowerGetOverlayFn, PowerSetOverlayFn)> {
+    use std::sync::OnceLock;
+    use windows::core::PCSTR;
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
+    static FNS: OnceLock<Option<(PowerGetOverlayFn, PowerSetOverlayFn)>> = OnceLock::new();
+    *FNS.get_or_init(|| unsafe {
+        let lib = LoadLibraryA(PCSTR(c"powrprof.dll".as_ptr() as *const u8)).ok()?;
+        let get_p = GetProcAddress(lib, PCSTR(c"PowerGetActualOverlayScheme".as_ptr() as *const u8))?;
+        let set_p = GetProcAddress(lib, PCSTR(c"PowerSetActiveOverlayScheme".as_ptr() as *const u8))?;
+        Some((std::mem::transmute(get_p), std::mem::transmute(set_p)))
+    })
+}
+
+fn current_power_overlay() -> Option<windows::core::GUID> {
+    let (get_fn, _) = powrprof_fns()?;
+    let mut guid = windows::core::GUID::zeroed();
+    let status = unsafe { get_fn(&mut guid) };
+    if status == 0 {
+        Some(guid)
+    } else {
+        None
+    }
+}
+
+fn guid_to_string(g: &windows::core::GUID) -> String {
+    format!(
+        "{:08x}-{:04x}-{:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        g.data1,
+        g.data2,
+        g.data3,
+        g.data4[0],
+        g.data4[1],
+        g.data4[2],
+        g.data4[3],
+        g.data4[4],
+        g.data4[5],
+        g.data4[6],
+        g.data4[7]
+    )
+}
+
+fn guid_from_string(s: &str) -> Option<windows::core::GUID> {
+    let hex: String = s.chars().filter(|c| *c != '-').collect();
+    if hex.len() != 32 {
+        return None;
+    }
+    let val = u128::from_str_radix(&hex, 16).ok()?;
+    Some(windows::core::GUID::from_u128(val))
+}
+
+#[derive(Serialize, Deserialize)]
+struct PowerBackup {
+    previous_guid: String,
+    changed: bool,
+}
+
+fn power_backup_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_config_dir()
+        .ok()
+        .map(|p| p.join("fps-power-backup.json"))
+}
+
+fn engage_power_overlay(app: &AppHandle) -> (Option<windows::core::GUID>, bool) {
+    let Some((_, set_fn)) = powrprof_fns() else {
+        return (None, false);
+    };
+    let prev = current_power_overlay();
+    if prev == Some(GUID_BEST_PERFORMANCE_OVERLAY) {
+        return (prev, false);
+    }
+    // Persist backup BEFORE switching so a hard kill restores the user's mode.
+    if let (Some(path), Some(prev_guid)) = (power_backup_path(app), prev) {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let backup = PowerBackup {
+            previous_guid: guid_to_string(&prev_guid),
+            changed: true,
+        };
+        if let Ok(json) = serde_json::to_string(&backup) {
+            let _ = std::fs::write(path, json);
+        }
+    }
+    let status = unsafe { set_fn(&GUID_BEST_PERFORMANCE_OVERLAY) };
+    if status == 0 {
+        (prev, true)
+    } else {
+        if let Some(path) = power_backup_path(app) {
+            let _ = std::fs::remove_file(path);
+        }
+        (prev, false)
+    }
+}
+
+fn restore_power_overlay(app: &AppHandle, previous: Option<windows::core::GUID>) {
+    let Some((_, set_fn)) = powrprof_fns() else {
+        if let Some(path) = power_backup_path(app) {
+            let _ = std::fs::remove_file(path);
+        }
+        return;
+    };
+    // Only restore if Best Performance is still active (respect user changes mid-game).
+    if current_power_overlay() != Some(GUID_BEST_PERFORMANCE_OVERLAY) {
+        if let Some(path) = power_backup_path(app) {
+            let _ = std::fs::remove_file(path);
+        }
+        return;
+    }
+    if let Some(prev) = previous {
+        let _ = unsafe { set_fn(&prev) };
+    }
+    if let Some(path) = power_backup_path(app) {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// Foreground check shared by the automatic performance mode and the native
@@ -584,19 +799,23 @@ fn apply_registry_profile(exe: &str) -> Result<(), String> {
         reg_set_string(HKEY_CURRENT_USER, GPU_KEY, exe, "GpuPreference=2;")?;
     }
 
-    let current_layers = reg_get_string(HKEY_CURRENT_USER, LAYERS_KEY, exe).unwrap_or_default();
-    if !current_layers
-        .to_ascii_uppercase()
-        .contains("DISABLEDXMAXIMIZEDWINDOWEDMODE")
-    {
-        let next = if current_layers.trim().is_empty() {
-            "~ DISABLEDXMAXIMIZEDWINDOWEDMODE".to_string()
-        } else if current_layers.trim_start().starts_with('~') {
-            format!("{current_layers} DISABLEDXMAXIMIZEDWINDOWEDMODE")
-        } else {
-            format!("~ DISABLEDXMAXIMIZEDWINDOWEDMODE {current_layers}")
-        };
-        reg_set_string(HKEY_CURRENT_USER, LAYERS_KEY, exe, &next)?;
+    // On Windows 11, DX12 Independent Flip, VRR, and AutoHDR work best with
+    // Windowed Optimizations instead of legacy DISABLEDXMAXIMIZEDWINDOWEDMODE.
+    if !crate::utils::is_windows_11() {
+        let current_layers = reg_get_string(HKEY_CURRENT_USER, LAYERS_KEY, exe).unwrap_or_default();
+        if !current_layers
+            .to_ascii_uppercase()
+            .contains("DISABLEDXMAXIMIZEDWINDOWEDMODE")
+        {
+            let next = if current_layers.trim().is_empty() {
+                "~ DISABLEDXMAXIMIZEDWINDOWEDMODE".to_string()
+            } else if current_layers.trim_start().starts_with('~') {
+                format!("{current_layers} DISABLEDXMAXIMIZEDWINDOWEDMODE")
+            } else {
+                format!("~ DISABLEDXMAXIMIZEDWINDOWEDMODE {current_layers}")
+            };
+            reg_set_string(HKEY_CURRENT_USER, LAYERS_KEY, exe, &next)?;
+        }
     }
     Ok(())
 }
@@ -825,19 +1044,28 @@ pub fn init(app: &AppHandle) {
     // profile marked `auto` came from a build that did it silently. Undo those.
     revert_auto_profiles(app);
     prune_profiles(app);
-    let Some(path) = toast_backup_path(app) else {
-        return;
-    };
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return;
-    };
-    if let Ok(backup) = serde_json::from_str::<ToastBackup>(&text) {
-        if backup.changed {
-            restore_toasts(app, backup.previous);
-            crate::diagnostics::log("fps boost: restored notifications from a previous session");
+    if let Some(path) = toast_backup_path(app) {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            if let Ok(backup) = serde_json::from_str::<ToastBackup>(&text) {
+                if backup.changed {
+                    restore_toasts(app, backup.previous);
+                    crate::diagnostics::log("fps boost: restored notifications from a previous session");
+                }
+            }
         }
+        let _ = std::fs::remove_file(path);
     }
-    let _ = std::fs::remove_file(path);
+    if let Some(path) = power_backup_path(app) {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            if let Ok(backup) = serde_json::from_str::<PowerBackup>(&text) {
+                if backup.changed {
+                    restore_power_overlay(app, guid_from_string(&backup.previous_guid));
+                    crate::diagnostics::log("fps boost: restored power mode from a previous session");
+                }
+            }
+        }
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// Called from the quit path so nothing stays muted when Kiro exits mid-game.
@@ -853,30 +1081,25 @@ fn engage(app: &AppHandle, pid: u32) {
     if !boostable(&exe) {
         return;
     }
-    // Anti-cheat compatibility: never open or modify the game's own process
-    // (priority, power throttling, memory priority) while game_compat runs.
-    // Kernel anti-cheats can treat a foreign process with SET_INFORMATION
-    // rights on the game as tampering. The registry/toast parts below stay,
-    // since they do not touch the game process at all.
-    let saved = if crate::game_compat::active() {
+    // Anti-cheat compatibility: never open or modify a kernel-anti-cheat game's
+    // own process (priority, power throttling, memory priority). Non-AC games
+    // are boosted normally even while `game_compat` removes global input hooks;
+    // protected/elevated games simply skip process boosting instead of aborting
+    // toast muting, power overlay, and sighting tracking.
+    let kernel_ac = has_kernel_anticheat(&exe);
+    let saved = if kernel_ac {
         None
     } else {
-        match set_process_boost(pid) {
-            Some(saved) => Some(saved),
-            None => {
-                // Protected (anti-cheat) or elevated process: leave it alone.
-                // That is a normal outcome, never an error the user needs to see.
-                return;
-            }
-        }
+        set_process_boost(pid)
     };
     let (previous_toasts, toasts_changed) = mute_toasts(app);
+    let (previous_power, power_changed) = engage_power_overlay(app);
 
     // Boost+ (lifetime tier): do immediately what the free tier only suggests.
-    // Force the per-app "high performance GPU + no fullscreen optimisations"
-    // profile on the first sighting, flip the Game DVR / Game Bar tweaks on for
-    // the duration, and raise the game one class above ABOVE_NORMAL. All three
-    // are restored in `release`.
+    // Force the per-app "high performance GPU" profile on the first sighting,
+    // flip the Game DVR / Game Bar tweaks on for the duration, and raise the
+    // game one class above ABOVE_NORMAL (non-AC only). All three are restored
+    // in `release`.
     let plus = boost_plus(app);
     let mut tweaks_forced = false;
     if plus {
@@ -886,7 +1109,7 @@ fn engage(app: &AppHandle, pid: u32) {
         if !gaming_tweaks_active() && fps_boost_set_system_tweaks(app.clone(), true).unwrap_or(false) {
             tweaks_forced = true;
         }
-        if !crate::game_compat::active() {
+        if !kernel_ac && saved.is_some() {
             if let Ok(process) = unsafe {
                 OpenProcess(
                     PROCESS_SET_INFORMATION | PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION,
@@ -909,14 +1132,22 @@ fn engage(app: &AppHandle, pid: u32) {
             saved,
             previous_toasts,
             toasts_changed,
+            previous_power,
+            power_changed,
             tweaks_forced,
         });
     }
     ACTIVE.store(true, Ordering::Relaxed);
+    let proc_status = if saved.is_some() {
+        "boosted"
+    } else if kernel_ac {
+        "skipped (anti-cheat)"
+    } else {
+        "protected"
+    };
     crate::diagnostics::log(&format!(
-        "fps boost: on for {exe} (pid {pid}, {} cores, game process {})",
-        std::thread::available_parallelism().map(|c| c.get()).unwrap_or(0),
-        if saved.is_some() { "boosted" } else { "untouched" }
+        "fps boost: on for {exe} (pid {pid}, {} cores, game process {proc_status}, power_overlay={power_changed})",
+        std::thread::available_parallelism().map(|c| c.get()).unwrap_or(0)
     ));
     // Count a sighting once per process, not once per alt-tab.
     let count_this = LAST_PROFILE_PID
@@ -947,6 +1178,9 @@ fn release(app: &AppHandle) {
         }
         if session.toasts_changed {
             restore_toasts(app, session.previous_toasts);
+        }
+        if session.power_changed {
+            restore_power_overlay(app, session.previous_power);
         }
         if session.tweaks_forced {
             // Only the tweaks Boost+ turned on for this game, never the ones the
@@ -1517,13 +1751,33 @@ fn build_findings(report: &AuditReport) -> Vec<Finding> {
         );
     }
 
+    if current_power_overlay() == Some(GUID_POWER_SAVER_OVERLAY) {
+        push(
+            "bad",
+            "Güç modu 'En İyi Güç Verimliliği'nde",
+            "Windows güç modu tasarruf profilinde. CPU/GPU frekansları kısılır ve kare süreleri dalgalanır. Oyun sırasında Kiro bunu otomatik 'En İyi Performans'a alır; sistem ayarından da yükseltebilirsin.",
+            "+10-25%",
+        );
+    }
+
+    if crate::utils::is_windows_11()
+        && reg_get_u32(HKEY_CURRENT_USER, DX_GRAPHICS_KEY, "SwapEffectUpgradeEnable") != Some(1)
+    {
+        push(
+            "info",
+            "Windows 11 Pencereli Oyun Optimizasyonu kapalı",
+            "DX11/DX10 oyunlarda Independent Flip ve düşük gecikme için Ayarlar > Sistem > Ekran > Grafik > Varsayılan grafik ayarları altından 'Pencereli oyunlar için iyileştirmeler'i aç (veya yukarıdaki Sistem oyun ayarlarını etkinleştir).",
+            "+2-8% (1% low)",
+        );
+    }
+
     if let Some(drive) = &report.game_drive {
-        if drive.contains("SSD/HDD") {
+        if drive.contains("çıkarılabilir") || drive.contains("ağ sürücüsü") {
             push(
-                "info",
-                "Oyun diski",
-                &format!("Oyun {drive} üzerinde. Doku akışı kaynaklı takılmalar için oyunu SSD'ye taşımak frametime kuyruğunu düzeltir."),
-                "0-5%",
+                "warn",
+                "Oyun yavaş disk üzerinde",
+                &format!("Oyun {drive} üzerinde çalışıyor. Doku akışı kaynaklı takılmalar için oyunu dahili NVMe/SATA SSD'ye taşımak frametime kuyruğunu düzeltir."),
+                "0-10%",
             );
         }
     }
@@ -1588,6 +1842,25 @@ mod tests {
     fn games_are_still_boostable() {
         assert!(boostable(r"D:\SteamLibrary\steamapps\common\Elden Ring\eldenring.exe"));
         assert!(boostable(r"C:\Games\Valorant\VALORANT.exe"));
+        assert!(!boostable(r"C:\Windows\SystemApps\ShellHost.exe"));
+        assert!(!boostable(r"C:\Program Files\WindowsApps\MicrosoftWindows.Client.WebExperience\Widgets.exe"));
+    }
+
+    #[test]
+    fn anticheat_path_detection() {
+        assert!(is_anticheat_exe_path(r"C:\Riot Games\VALORANT\live\VALORANT.exe"));
+        assert!(is_anticheat_exe_path(r"C:\Games\Fortnite\FortniteClient-Win64-Shipping.exe"));
+        assert!(is_anticheat_exe_path(r"C:\Games\Apex\EasyAntiCheat\easyanticheat.exe"));
+        assert!(is_anticheat_exe_path(r"C:\Games\DayZ\BattlEye\BEService.exe"));
+        assert!(!is_anticheat_exe_path(r"D:\SteamLibrary\steamapps\common\Elden Ring\eldenring.exe"));
+        assert!(!is_anticheat_exe_path(r"D:\Games\Cyberpunk 2077\bin\x64\Cyberpunk2077.exe"));
+        assert!(!is_anticheat_exe_path(r"C:\Games\Minecraft\javaw.exe"));
+    }
+
+    #[test]
+    fn guid_string_roundtrip() {
+        let s = guid_to_string(&GUID_BEST_PERFORMANCE_OVERLAY);
+        assert_eq!(guid_from_string(&s), Some(GUID_BEST_PERFORMANCE_OVERLAY));
     }
 }
 

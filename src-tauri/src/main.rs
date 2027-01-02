@@ -492,10 +492,13 @@ fn main() {
             #[cfg(kiro_windows)]
             for label in ["main", "dock", "overlay", "pet"] {
                 if let Some(w) = app.get_webview_window(label) {
-                    if label == "pet" {
-                        let _ = w.set_ignore_cursor_events(true);
-                    } else if let Ok(hwnd) = w.hwnd() {
-                        crate::utils::set_click_through(hwnd, true);
+                    if let Ok(hwnd) = w.hwnd() {
+                        crate::utils::disable_win11_dwm_frame(hwnd);
+                        if label == "pet" {
+                            let _ = w.set_ignore_cursor_events(true);
+                        } else {
+                            crate::utils::set_click_through(hwnd, true);
+                        }
                     } else {
                         let _ = w.set_ignore_cursor_events(true);
                     }
