@@ -15,6 +15,15 @@ what came back lives in [outreach-log.md](outreach-log.md).
 - SEO & AI-search discoverability files live on GitHub Pages (`robots.txt`,
   `sitemap.xml`, `llms.txt`, JSON-LD `softwareVersion`).
 - Repository description refreshed for global discovery (v1.20.49).
+- Global launch kit written (2 Jan 2027): [global-launch-kit.md](global-launch-kit.md)
+  — Product Hunt, Show HN, Reddit, X, LinkedIn, Mastodon/Bluesky, itch.io, a full
+  Dev.to/Medium article, directory blurbs, press pitches, a soft-launch week, D-day
+  timeline (Tue 12 Jan 2027), and the SignPath reapply trigger. Stale "twelve themes"
+  and missing paid-add-on disclosures fixed in [launch-copy.md](launch-copy.md).
+- English vertical reels ready in `reels-global-en/` (also copied to `Downloads\`):
+  `Kiro-2027-Global-Reels-EN.mp4` (~20 s, VO + music) and
+  `Kiro-7sn-Theme-Loop-EN.mp4` (~8.4 s, no VO), with covers and captions in
+  `reels-global-en/PAYLASIM-PAKETI-EN.md`.
 - winget manifest for 1.20.41 generated and validated
   (`packaging/winget/manifests/f/fruyorsan/Kiro/1.20.41`), submitted as
   <https://github.com/microsoft/winget-pkgs/pull/517982>.
@@ -47,14 +56,28 @@ what came back lives in [outreach-log.md](outreach-log.md).
    - Softpedia (`https://www.softpedia.com/user/submit.php` — Cloudflare check)
    - AlternativeTo (`https://alternativeto.net/` — login required)
    - MajorGeeks (`submit_a_file.html` returned empty; check current contact route)
-2. Cut a 15-second vertical clip from the 28-second promo: taskbar → notch,
-   game going fullscreen and the notch stepping aside, one theme change.
-3. Post the clip on the Kiro accounts (TikTok / Reels / Shorts) — the account's
-   own reach beats cold DMs (see outreach-log.md, rounds 1–2: 0 replies).
-4. Soft launch: Tauri Discord `#showcase`, r/coolgithubprojects, r/SideProject.
-   Collect feedback before the big day.
-5. Big day, same day, same clip: Show HN, Product Hunt, r/desktopmods and
-   r/software (Linux: r/unixporn). Read each community's self-promotion rule
-   first.
+2. Capture English UI screenshots (the current gallery is mostly Turkish) for the
+   Product Hunt gallery and Reddit image posts; set the GitHub Social Preview to
+   `docs/social-preview.png`. List is in [global-launch-kit.md](global-launch-kit.md)
+   section 2.
+3. Post the English reels on the Kiro accounts (TikTok / Reels / Shorts) in the
+   18:00–21:00 TRT window — the account's own reach beats cold DMs (see
+   outreach-log.md, rounds 1–2: 0 replies).
+4. Soft launch (week of 4 Jan): Tauri Discord `#showcase`, r/coolgithubprojects,
+   r/SideProject, Dev.to article. Collect feedback before the big day.
+5. D-day, Tuesday 12 January 2027: Product Hunt + Show HN + X thread +
+   r/desktopmods, then r/software, r/opensource, itch.io, press pitches. Copy and
+   time slots are in [global-launch-kit.md](global-launch-kit.md). Read each
+   community's self-promotion rule first; X, Reddit, Product Hunt and Hacker News
+   logins were not present in the browser on 2 January, so a logged-in session is
+   needed (or paste the copy manually).
 6. Signing: SmartScreen still warns on the unsigned installer. See
-   [SIGNING.md](SIGNING.md).
+   [SIGNING.md](SIGNING.md). Before any SignPath reapply, fix the outdated
+   "no paid tier" wording in [signpath-application.md](signpath-application.md).
+
+## Baseline for the launch (2 January 2027)
+
+52 stars · 6 forks · 4 watchers · 8 contributors · 32 releases · 6,818 total
+release-asset downloads · v1.20.51 published 1 Jan 2027 (313 downloads on day 1) ·
+winget PR #517982 pending · 1 awesome-list PR merged, 6 open · 0 independent
+articles/videos tracked.

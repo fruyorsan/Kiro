@@ -11,22 +11,27 @@ desktop widgets with an Audio Mixer, seasonal themes, AI in the notch, and a gam
 
 ## Three lines
 
-Kiro replaces the Windows taskbar with a notch and a dock. It is themed rather
-than skinned — four surface styles and twelve seasonal themes — and Claude,
-ChatGPT and Gemini answer inside the notch. When a game goes fullscreen,
-everything hides at the OS level so the game keeps its direct-to-screen flip.
+Kiro Taskbar replaces the Windows taskbar with a notch and a dock. It is themed
+rather than skinned — four surface styles and 23 seasonal themes — and seven AI
+providers answer inside the notch alongside a J.A.R.V.I.S.-style voice assistant.
+When a game goes fullscreen, everything hides at the OS level so the game keeps its
+direct-to-screen flip.
 
 ## Paragraph
 
-Kiro is a desktop shell for Windows 10 and 11, written in Rust with Tauri. The
-taskbar is replaced by two pieces of furniture: a spring-animated notch holding
-music, system controls, a calendar, notes and a file shelf, and a dock that
-mirrors the apps the user actually runs. Appearance is first-class — solid,
-frosted or liquid glass, a Material You palette, twelve seasonal themes and a
-custom mascot. AI lives in the notch, including a coding agent that reports its
-state there. A performance layer raises the game's priority, mutes toasts and
-hides Kiro's windows when a fullscreen game starts, then reverts everything on
-exit. GPLv3, no telemetry, no account. Windows and Linux.
+Kiro Taskbar is a desktop shell for Windows 10/11 and Linux, written in Rust with
+Tauri. The taskbar is replaced by two pieces of furniture: a spring-animated notch
+holding music with synced and fullscreen lyrics, a reorderable Control Center, a
+calendar, notes, a file shelf and widgets, and a dock that mirrors the apps the user
+actually runs. Appearance is first-class — solid, frosted or liquid glass, a Material
+You palette, 23 seasonal themes (8 free, 15 optional premium) and a custom mascot. AI
+lives in the notch: seven providers (Claude, ChatGPT, Gemini, OpenRouter, Groq,
+DeepSeek, Mistral) plus the J.A.R.V.I.S. voice assistant (beta, 1 free hour/day). A
+QR phone bridge (Kiro Drop) moves files and clipboard text over local Wi-Fi, and a
+built-in Audio Mixer controls per-app volume. A performance layer raises the game's
+priority, mutes toasts and hides Kiro's windows at the OS level when a fullscreen game
+starts, then reverts everything on exit. GPLv3 core, no telemetry, no account.
+Windows and Linux.
 
 ## Facts
 
