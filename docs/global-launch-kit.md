@@ -94,28 +94,24 @@ winget package, and downloads.** Everything below is written for that.
 | Theme loop reel, ~8.4 s, English captions, no VO | `reels-global-en/Kiro-7sn-Theme-Loop-EN.mp4` (copy in `Downloads\`) |
 | Reel covers, 1080×1920 | `reels-global-en/cover-reel1-2027-global-en.png`, `cover-reel2-7sn-loop-en.png` |
 | Long promo, ~70 s, 1080p | `Kiro-Promo-v10-GitHub.mp4` (check current version in repo `marketing/youtube/`) |
-| Screenshots (WebP) | `docs/screenshots/` (hero: `desktop-hero.webp`, `season-winter.webp`, `control-center.webp`, `music.webp`, `kiro-jarvis.webp`, `fps-boost.webp`, `season-sakura.webp`) |
+| **English 1920×1080 stills, ready to post** (extracted from `Kiro-Promo-v10-GitHub.mp4`, English overlay text) | `marketing/global-launch/`: `01-control-center.png`, `02-focus-pomodoro.png`, `03-fullscreen-lyrics.png`, `04-kiro-drop-qr.png`, `05-ai-in-notch.png`, `06-notes-dock.png`, `07-fps-boost.png`, `08-themes.png`, `09-end-card.png` |
+| Product Hunt 240×240 thumbnail | `marketing/global-launch/ph-thumb-240.png` |
+| Screenshots (WebP, Turkish UI) | `docs/screenshots/` (use for the repo/README; not as the first global gallery images) |
 | Logo / social card | `docs/logo.png`, `docs/social-preview.png` |
 | Press kit | `PRESS.md` |
 
-**Capture before launch day (30 minutes, needed for global audiences)**
+**Before launch day**
 
-Many existing screenshots show the Turkish UI. Switch Kiro to English and take these as
-PNG, 16:10 or 4:3, at least 1600 px wide:
-
-1. Clean desktop with notch closed + dock (hero) — English.
-2. Control Center open on the notch.
-3. J.A.R.V.I.S. panel with an English answer.
-4. Fullscreen animated lyrics over a music track.
-5. Audio Mixer widget + one desktop widget.
-6. Kiro Drop QR panel.
-7. FPS Boost settings page in English.
-8. A theme grid / 3-theme collage (Snow & Ice, Sakura, a dark theme) with English labels.
-9. Dock with window previews open.
-
-Also: **set the GitHub repo Social Preview** to `docs/social-preview.png`
-(Settings → General → Social preview), and update the `PRESS.md` theme count
-(it still says twelve; the app has 23).
+- The `marketing/global-launch/` stills are the English gallery for Product Hunt,
+  Reddit image posts and press mail. Gallery order: `01` Control Center → `03`
+  Fullscreen lyrics → `07` FPS Boost → `08` Themes → `04` Kiro Drop → `05` AI in the
+  notch → `02` Focus → `06` Notes → `09` end card. `ph-thumb-240.png` is the square
+  Product Hunt thumbnail.
+- Optional polish: switch Kiro to English and capture native English UI screenshots
+  (clean desktop hero, J.A.R.V.I.S. panel, Audio Mixer widget, dock window previews).
+  The promo stills carry the launch until then.
+- **Set the GitHub repo Social Preview** to `docs/social-preview.png`
+  (Settings → General → Social preview).
 
 ---
 
